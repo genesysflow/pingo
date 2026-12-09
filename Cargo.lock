@@ -6100,9 +6100,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rxferrix"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "664405c6e1aa5f2cf9d3e6633e452d1af7f28391901cb7e237cbe30ab3ca65b2"
+checksum = "bf274b55aa146423e02491cad3be0197af7250ace8bd686fcf3ba13232b010bb"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6159,9 +6159,9 @@ dependencies = [
 
 [[package]]
 name = "rxferrix-macros"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39d2a91557359e63658652102f7f06adccf426285b09b1e07ed29873b0d010c9"
+checksum = "1f5f8fd709c2ca89fcd5367c05ce4c54e6ed2f40c791a9ea78249e1acf4fc1b1"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
