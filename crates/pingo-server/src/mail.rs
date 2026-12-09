@@ -7,7 +7,8 @@
 //!   mount the URL as a file and name it in `RXFERRIX_SMTP_URL_FILE`.
 //! - `smtp://host:587` means STARTTLS to most mail tools, but lettre speaks plain text on it
 //!   unless the URL says `?tls=required`, and a submission server will not take a password
-//!   without TLS.
+//!   without TLS. Since 0.22, RxFerrix adds `?tls=required` itself to `smtp://` URLs for any
+//!   non-loopback host; Pingo keeps doing it for port 587 so the rule doesn't depend on that.
 //!
 //! [`prepare_env`] settles both before RxFerrix reads the variable.
 
