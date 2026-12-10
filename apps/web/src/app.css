@@ -2625,8 +2625,12 @@ kbd {
 }
 .stage-tiles.with-share {
   width: 100%;
-  grid-template-columns: repeat(var(--cols), minmax(0, 160px));
-  justify-content: center;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(100px, 16%, 160px);
+  justify-content: safe center;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 .stage-tiles.with-share .tile-label {
   left: 5px;
@@ -2644,19 +2648,51 @@ kbd {
   align-items: center;
   gap: 10px;
 }
-.screen-share-header > span {
-  flex: 1 1 240px;
-  min-width: 0;
+.presenter-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  color: var(--text);
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in oklab, var(--live) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--live) 8%, var(--surface));
 }
-.screen-share-header > span .muted {
-  font: 400 11px/1 var(--font-mono);
+.presenter-bar > svg {
+  color: var(--live);
+}
+.presenter-detail {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  font-size: 13px;
+}
+.presenter-detail span, .share-notice {
+  font-size: 12px;
   color: var(--muted);
-  margin-left: 4px;
+}
+.presenter-bar .stop-presenting {
+  color: var(--text);
+  background: var(--danger-tint);
+  border-color: color-mix(in oklab, var(--danger) 45%, transparent);
+}
+.share-title, .presenter-select {
+  min-width: 0;
+  max-width: 100%;
+  margin-right: auto;
+  font-size: 13px;
+}
+.share-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.presenter-select {
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface);
 }
 .share-tools button {
   display: inline-flex;
@@ -3916,9 +3952,6 @@ button.dock-chip:hover {
   .right-panel {
     width: 100%;
   }
-  .stage-tiles.with-share {
-    grid-template-columns: repeat(var(--cols), minmax(0, 120px));
-  }
   /* Portrait phones have height to spare; square tiles use it. */
   .stage-tiles:not(.with-share) {
     width: min(
@@ -3932,9 +3965,6 @@ button.dock-chip:hover {
   }
   .stage-tiles:not(.with-share) .stage-tile {
     aspect-ratio: 1;
-  }
-  .screen-share-header > span .muted {
-    display: none;
   }
   .share-tools button span {
     display: none;

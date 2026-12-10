@@ -42,6 +42,9 @@ export interface CallController {
   readonly muted: boolean;
   readonly deafened: boolean;
   readonly sharing: boolean;
+  readonly shareBusy: boolean;
+  readonly shareError: string;
+  changeShareSource?(): void;
   readonly quality: 'Great' | 'OK' | 'Poor';
   readonly levels: Record<string, number>;
   readonly raised: string[];
@@ -100,6 +103,8 @@ export class CallState implements CallController {
   muted = $state(false);
   deafened = $state(false);
   sharing = $state(false);
+  shareBusy = $state(false);
+  shareError = $state('');
   quality = $state<'Great' | 'OK' | 'Poor'>('Great');
   levels = $state<Record<string, number>>({});
   raised = $state<string[]>([]);
@@ -166,6 +171,7 @@ export class CallState implements CallController {
     if (this.room) this.durable(this.room, null);
     this.connection = 'idle';
     this.room = null;
+    this.shareError = '';
     this.sharing = false;
     this.raised = [];
     this.reactions = [];

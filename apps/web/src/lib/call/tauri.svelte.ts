@@ -191,7 +191,7 @@ export class TauriCallController extends CallState {
     if (!this.sessionId) return;
     void this.command('call_video_quality', { sessionId: this.sessionId, mid, maxHeight: Math.max(0, Math.min(4320, Math.round(maxHeight))) }).catch(e => { this.error = String(e); });
   }
-  override toggleShare() { this.error = 'Native screen sending is not available in this build.'; }
+  override toggleShare() { this.shareError = 'To present your screen, join this call in the web app.'; }
   override toggleCamera() { this.error = 'Native camera sending is not available in this build.'; }
   override backgroundBlurSupported = false;
   override destroy() {
