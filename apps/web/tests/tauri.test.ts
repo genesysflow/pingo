@@ -45,6 +45,23 @@ describe('native call controller', () => {
     event('disconnected');
     expect(call.media).toEqual([]); expect(call.participants).toEqual([]);
   });
+  test('presents through the native call and keeps a cancelled replacement on the original screen', async () => {
+    await call.join('room', 'Friends'); event('connected');
+    const { sessionId } = joinArgs();
+    call.toggleShare(); call.toggleShare(); await flush();
+    const actions = () => bridge.invoke.mock.calls.filter(([name]) => name === 'call_screen_share').map(([, args]) => args);
+    expect(actions()).toEqual([{ sessionId, action: 'choose', mode: 'Text' }]);
+    expect(call.shareBusy).toBe(true);
+    event('screenShare', { sharing: true }); event('localScreenMid', { mid: '2' });
+    call.setShareMode('Motion'); call.changeShareSource(); await flush();
+    expect(actions().slice(1)).toEqual([{ sessionId, action: 'setMode', mode: 'Motion' }, { sessionId, action: 'choose', mode: 'Motion' }]);
+    event('screenShare', { sharing: true, message: 'Picker cancelled' });
+    expect(call.sharing).toBe(true); expect(call.screenMid).toBe('2'); expect(call.shareBusy).toBe(false);
+    call.toggleShare(); await flush(); expect(actions().at(-1)).toMatchObject({ action: 'stop' });
+    event('screenShare', { sharing: false }); expect(call.sharing).toBe(false);
+    call.leave(); event('screenShare', { sharing: true }, sessionId);
+    expect(call.sharing).toBe(false); expect(call.screenMid).toBe('');
+  });
   test('reconnect obtains fresh admission and ignores old session events', async () => {
     await call.join('room', 'Friends'); const old = joinArgs(); event('connected'); event('disconnected');
     expect(call.connection).toBe('reconnecting');

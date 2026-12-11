@@ -23,7 +23,7 @@
             local: true,
             stream: call.localScreen,
             mid: call.screenMid,
-            native: false,
+            native: !!call.attachVideo,
           },
         ]
       : []),
@@ -130,7 +130,7 @@
       <div class="presenter-detail">
         <strong>You’re presenting</strong>
         {#if call.localScreen}<span>{sourceLabel} · {sharingAudio ? 'Sharing audio' : 'No shared audio'}</span
-          >{/if}
+          >{:else if call.attachVideo}<span>Screen or window · No shared audio</span>{/if}
       </div>
       {#if call.changeShareSource}<button
           class="button small"
@@ -211,6 +211,7 @@
         stream={screen.stream}
         mid={screen.mid}
         native={screen.native}
+        localPreview={screen.local && screen.native}
         {drawing}
         {zoom}
         participantName={(user) => people.find((p) => p.user === user)?.name.split(' ')[0] ?? user}

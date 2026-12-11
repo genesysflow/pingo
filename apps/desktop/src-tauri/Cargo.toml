@@ -37,6 +37,9 @@ url = "2"
 str0m = { version = "0.24", default-features = false, features = ["unversioned", "rust-crypto"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+pingo-media = { workspace = true, features = ["linux-capture"] }
+
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 tempfile = "3"

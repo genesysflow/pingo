@@ -81,7 +81,12 @@ impl Native {
                     return event;
                 }
                 assert!(
-                    !matches!(event, RtcEvent::Error { .. } | RtcEvent::DeviceError(_)),
+                    !matches!(
+                        event,
+                        RtcEvent::Error { .. }
+                            | RtcEvent::VideoError { .. }
+                            | RtcEvent::DeviceError(_)
+                    ),
                     "{event:?}"
                 );
             }
@@ -166,7 +171,7 @@ async fn exercise(url: &str, a_token: String, b_token: String, mode: VideoMode) 
             event = b.events.recv() => match event.unwrap() {
                 RtcEvent::VideoFrame { frame, .. } => frames.push(frame),
                 RtcEvent::Error { code, message } => panic!("{code}: {message}"),
-                RtcEvent::DeviceError(error) => panic!("{error}"),
+                RtcEvent::VideoError { message: error, .. } | RtcEvent::DeviceError(error) => panic!("{error}"),
                 _ => {}
             }
         }
@@ -310,7 +315,7 @@ async fn failed_video_start_keeps_the_call_connected() {
                 })
                 .await
                 .unwrap();
-            a.wait(|e| matches!(e, RtcEvent::DeviceError(_))).await;
+            a.wait(|e| matches!(e, RtcEvent::VideoError { .. })).await;
             // ICE Connected precedes SCTP channel readiness. Use authoritative
             // signaling state to prove that a failed encoder did not kill the call.
             a.commands
@@ -399,7 +404,7 @@ async fn native_camera_and_stereo_screen_audio_have_independent_tracks() {
                             decoded_frames += 1;
                         }
                     }
-                    RtcEvent::DeviceError(error) => panic!("{error}"),
+                    RtcEvent::VideoError { message: error, .. } | RtcEvent::DeviceError(error) => panic!("{error}"),
                     RtcEvent::Error { code, message } => panic!("{code}: {message}"),
                     _ => {}
                 }

@@ -18,7 +18,7 @@ export interface NativeEvent {
   event: {
     type: string; participantId?: string; participants?: ParticipantInfo[]; participant?: ParticipantInfo;
     data?: DataMsg; quality?: 'Great' | 'OK' | 'Poor'; message?: string; code?: string;
-    track?: TrackInfo; mid?: string; receivedPackets?: number;
+    track?: TrackInfo; mid?: string; receivedPackets?: number; sharing?: boolean;
   };
 }
 
@@ -47,6 +47,7 @@ export class TauriCallController extends CallState {
   ) {
     super(async () => {}, () => {}, false);
     this.userId = '';
+    this.screenMid = '';
     try { this.audio = { ...this.audio, ...JSON.parse(localStorage.getItem('pingo-audio') ?? '{}') }; } catch { /* defaults */ }
     this.ready = Promise.all([
       listen<NativeEvent>('native-call', e => this.receive(e.payload)),
@@ -129,6 +130,15 @@ export class TauriCallController extends CallState {
         clearTimeout(this.connectTimer); this.connection = 'connected'; this.error = ''; this.retry.connected(); break;
       case 'disconnected': this.reconnect(); break;
       case 'error': this.reconnect(event.message); break;
+      case 'screenShare':
+        this.sharing = event.sharing === true;
+        this.shareBusy = false;
+        this.shareError = event.message ?? '';
+        if (!this.sharing) this.screenMid = '';
+        break;
+      case 'localScreenMid':
+        this.screenMid = event.mid ?? '';
+        break;
       case 'deviceError': this.error = `Audio device: ${event.message}`; break;
       case 'quality': this.quality = event.quality!; break;
       case 'playout': this.receivedPackets = event.receivedPackets ?? 0; break;
@@ -159,6 +169,10 @@ export class TauriCallController extends CallState {
     clearTimeout(this.connectTimer);
     if (this.sessionId) void this.command('call_leave', { sessionId: this.sessionId }).catch(() => {});
     this.sessionId = '';
+    this.shareBusy = false;
+    this.sharing = false;
+    this.screenMid = '';
+    this.shareError = '';
   }
   override leave() {
     ++this.generation; clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined;
@@ -188,10 +202,31 @@ export class TauriCallController extends CallState {
   }
   attachVideo(mid: string, canvas: HTMLCanvasElement) { return nativeVideo(this.sessionId, mid, canvas, e => { this.error = String(e); }); }
   override setVideoQuality(mid: string, maxHeight: number) {
-    if (!this.sessionId) return;
+    if (!this.sessionId || mid === 'local-screen') return;
     void this.command('call_video_quality', { sessionId: this.sessionId, mid, maxHeight: Math.max(0, Math.min(4320, Math.round(maxHeight))) }).catch(e => { this.error = String(e); });
   }
-  override toggleShare() { this.shareError = 'To present your screen, join this call in the web app.'; }
+  private shareAction(action: 'choose' | 'stop' | 'setMode') {
+    const sessionId = this.sessionId;
+    if (!sessionId || this.connection !== 'connected') return;
+    if (action !== 'setMode') this.shareBusy = true;
+    this.shareError = '';
+    void this.command('call_screen_share', { sessionId, action, mode: this.shareMode }).catch(error => {
+      if (this.sessionId !== sessionId) return;
+      this.shareBusy = false;
+      this.shareError = String(error);
+    });
+  }
+  changeShareSource() {
+    if (!this.shareBusy) this.shareAction('choose');
+  }
+  override toggleShare() {
+    if (this.sharing) this.shareAction('stop');
+    else this.changeShareSource();
+  }
+  override setShareMode(mode: 'Text' | 'Motion') {
+    super.setShareMode(mode);
+    if (this.sharing) this.shareAction('setMode');
+  }
   override toggleCamera() { this.error = 'Native camera sending is not available in this build.'; }
   override backgroundBlurSupported = false;
   override destroy() {

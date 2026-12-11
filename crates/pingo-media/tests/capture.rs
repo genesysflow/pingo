@@ -14,7 +14,11 @@ async fn portal_capture_encodes_a_real_frame() {
     let mut capture = PortalScreen::default();
     let started = tokio::time::timeout(
         Duration::from_secs(45),
-        capture.start(CaptureOptions::default()),
+        capture.start(CaptureOptions {
+            source: "desktop".into(),
+            max_fps: 60,
+            ..Default::default()
+        }),
     )
     .await;
     if started.is_err() {

@@ -128,16 +128,27 @@ impl ScreenCapturer for PortalScreen {
             if !(1..=60).contains(&options.max_fps) {
                 return Err(VideoError::Invalid("fps must be 1..60"));
             }
+            let portal = Screencast::new().await.map_err(capture_error)?;
             let source = match options.source.as_str() {
-                "monitor" => SourceType::Monitor,
-                "window" => SourceType::Window,
+                "desktop" => {
+                    let available = portal
+                        .available_source_types()
+                        .await
+                        .map_err(capture_error)?;
+                    let desktop = available & (SourceType::Monitor | SourceType::Window);
+                    if desktop.is_empty() {
+                        return Err(VideoError::Unsupported("no monitor or window sources"));
+                    }
+                    desktop
+                }
+                "monitor" => SourceType::Monitor.into(),
+                "window" => SourceType::Window.into(),
                 _ => {
                     return Err(VideoError::Invalid(
-                        "portal source must be monitor or window",
+                        "portal source must be desktop, monitor or window",
                     ));
                 }
             };
-            let portal = Screencast::new().await.map_err(capture_error)?;
             let session = portal
                 .create_session(Default::default())
                 .await
@@ -162,7 +173,7 @@ impl ScreenCapturer for PortalScreen {
                     .select_sources(
                         session,
                         SelectSourcesOptions::default()
-                            .set_sources(Some(source.into()))
+                            .set_sources(Some(source))
                             .set_multiple(false)
                             .set_cursor_mode(cursor)
                             .set_persist_mode(PersistMode::ExplicitlyRevoked)
@@ -417,9 +428,14 @@ fn run_video(
     let errors = tx.clone();
     let _listener = stream
         .add_local_listener_with_user_data(spa::param::video::VideoInfoRaw::default())
-        .state_changed(move |_, _, _, state| {
-            if let pw::stream::StreamState::Error(error) = state {
-                errors.push(Err(capture_error(error)));
+        .state_changed(move |_, _, old, state| {
+            use pw::stream::StreamState;
+            match state {
+                StreamState::Error(error) => errors.push(Err(capture_error(error))),
+                StreamState::Unconnected if !matches!(old, StreamState::Unconnected) => {
+                    errors.push(Err(capture_error("Screen capture disconnected")));
+                }
+                _ => {}
             }
         })
         .param_changed(|_, info, id, param| {

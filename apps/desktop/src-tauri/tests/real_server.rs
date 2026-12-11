@@ -1,6 +1,7 @@
 //! Explicit localhost integration: build pingo-server, then run with --ignored.
 use pingo_desktop::calls::{CallManager, JoinRequest, Settings};
-use pingo_media::rtc::{Client, ClientConfig, Command};
+use pingo_desktop::share::{Action, Mode};
+use pingo_media::rtc::{Client, ClientConfig, Command, RtcEvent};
 use serde_json::{Value, json};
 use std::{
     process::{Child, Command as Process, Stdio},
@@ -154,6 +155,7 @@ async fn native_manager_receives_real_remote_audio_and_durable_participants() {
                 relay_only: false,
                 settings: Settings::default(),
                 video_sink: None,
+                preview: None,
             },
             Arc::new(move |event| {
                 let _ = events.send(event);
@@ -164,6 +166,7 @@ async fn native_manager_receives_real_remote_audio_and_durable_participants() {
     let mut config = ClientConfig::new(format!("ws://{address}/rtc"), tokens[1].clone());
     config.settings.noise_level = pingo_media::audio::denoise::NoiseLevel::Off;
     let peer = Client::connect(config).await.unwrap();
+    let mut peer_events = peer.events.subscribe();
     let (commands, rx) = mpsc::channel(32);
     let run = peer.run(None, rx);
     tokio::pin!(run);
@@ -213,6 +216,35 @@ async fn native_manager_receives_real_remote_audio_and_durable_participants() {
     println!(
         "Native smoke: {pcm} non-silent decoded PCM bytes; {packets} remote Opus packets; 2 durable participants"
     );
+    manager
+        .screen_share("desktop-smoke", Action::Choose, Mode::Text)
+        .unwrap();
+    // Only the source and microphone are synthetic. Exercise the desktop owner,
+    // native encoder, RTC signaling, SFU and a separate receiver.
+    let published_mid = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            tokio::select! {
+                result = &mut run => panic!("peer stopped: {result:?}"),
+                event = peer_events.recv() => if let RtcEvent::VideoFrame { track, frame } = event.unwrap()
+                    && track.kind == pingo_proto::TrackKind::Screen && frame.keyframe && !frame.data.is_empty() {
+                    break track.mid;
+                },
+            }
+        }
+    }).await.expect("receiver did not get a screen keyframe");
+    manager
+        .screen_share("desktop-smoke", Action::Stop, Mode::Text)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            tokio::select! {
+                result = &mut run => panic!("peer stopped: {result:?}"),
+                event = peer_events.recv() => if matches!(event.unwrap(), RtcEvent::TrackUnpublished { mid, .. } if mid == published_mid) {
+                    break;
+                }
+            }
+        }
+    }).await.expect("receiver still has the desktop track");
     manager.leave(None);
     commands.send(Command::Leave).await.unwrap();
     run.await.unwrap();

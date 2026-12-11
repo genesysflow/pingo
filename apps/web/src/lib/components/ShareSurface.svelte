@@ -8,6 +8,7 @@
     stream,
     mid,
     native = false,
+    localPreview = false,
     drawing,
     zoom,
     participantName,
@@ -16,6 +17,7 @@
     stream: MediaStream | null;
     mid: string;
     native?: boolean;
+    localPreview?: boolean;
     drawing: boolean;
     zoom: number;
     participantName: (user: string) => string;
@@ -53,6 +55,7 @@
     ];
   }
   function point(pos: [number, number] | null) {
+    if (!mid) return;
     call.send({ type: 'pointer', participantId: call.userId, shareMid: mid, pos });
   }
   function hidePointer() {
@@ -62,6 +65,7 @@
     point(null);
   }
   function draw(points: [number, number][]) {
+    if (!mid) return;
     call.send({ type: 'stroke', participantId: call.userId, shareMid: mid, points, color: '#ffcc33' });
   }
   function flushStroke() {
@@ -152,7 +156,13 @@
       role="presentation"
     >
       {#if stream || native}
-        <CallVideo {stream} {mid} {call} onDimensions={dimensions} minHeight={2160} />
+        <CallVideo
+          {stream}
+          mid={localPreview ? 'local-screen' : mid}
+          {call}
+          onDimensions={dimensions}
+          minHeight={2160}
+        />
       {:else}
         <img src="/direction.svg" alt="Shared screen preview" draggable="false" onload={imageLoaded} />
       {/if}

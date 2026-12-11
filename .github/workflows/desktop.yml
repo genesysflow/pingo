@@ -43,7 +43,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config file patchelf clang cmake nasm python3-pip \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
-            libopus-dev libasound2-dev
+            libopus-dev libasound2-dev libpipewire-0.3-dev
           # webrtc-audio-processing needs a newer meson than Ubuntu 22.04 ships.
           pip3 install --user meson ninja
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

@@ -1,4 +1,5 @@
 //! Call and loopback workers own CPAL and RTC on a dedicated current-thread runtime.
+use crate::share::{Action, Control, Mode, Preview, Share};
 use pingo_media::{
     audio::{
         codec::Profile,
@@ -159,6 +160,7 @@ struct Active {
     commands: mpsc::Sender<Command>,
     stop: watch::Sender<bool>,
     loopback: bool,
+    share: Option<Share>,
 }
 #[derive(Default)]
 struct State {
@@ -174,6 +176,7 @@ pub struct JoinRequest<'a> {
     pub relay_only: bool,
     pub settings: Settings,
     pub video_sink: Option<crate::video::PacketSink>,
+    pub preview: Option<Preview>,
 }
 #[derive(Default)]
 pub struct CallManager {
@@ -267,6 +270,18 @@ impl CallManager {
             .as_ref()
             .is_some_and(|a| a.id == id)
     }
+    pub fn screen_share(&self, id: &str, action: Action, mode: Mode) -> Result<(), CallError> {
+        let state = self.state.lock().unwrap();
+        state
+            .active
+            .as_ref()
+            .filter(|a| a.id == id)
+            .and_then(|a| a.share.as_ref())
+            .ok_or(CallError::Idle)?
+            .controls
+            .send(Control::User(action, mode))
+            .map_err(|_| CallError::Busy)
+    }
     pub fn video_quality(&self, id: &str, mid: String, height: u32) -> Result<(), CallError> {
         if mid.is_empty() || mid.len() > 64 || height > 4320 {
             return Err(CallError::Invalid("Invalid video quality preference"));
@@ -312,6 +327,7 @@ impl CallManager {
             relay_only,
             settings,
             video_sink,
+            preview,
         } = request;
         let url = rtc_url(origin, url)?;
         if token.is_empty() || token.len() > 16_384 || id.is_empty() || id.len() > 128 {
@@ -321,9 +337,9 @@ impl CallManager {
         self.start(
             id,
             settings,
-            false,
+            Some((!hardware, preview)),
             sink,
-            move |commands, stop, sink, id| {
+            move |commands, stop, sink, id, share| {
                 Box::pin(async move {
                     let mut config = ClientConfig::new(url, token);
                     config.settings = audio.clone();
@@ -343,7 +359,7 @@ impl CallManager {
                     } else {
                         None
                     };
-                    let forward = forward_events(events, sink.clone(), id.clone(), video_sink);
+                    let forward = forward_events(events, sink.clone(), id.clone(), video_sink, share);
                     tokio::pin!(forward);
                     let (playback, mut frames) = mpsc::channel::<pingo_media::rtc::PlaybackFrame>(8);
                     let observe = async {
@@ -385,7 +401,7 @@ impl CallManager {
         settings.push_to_talk = false;
         let mut audio = settings.audio()?;
         audio.gate = Gate::Open;
-        self.start(id, settings, true, sink, move |_, stop, sink, id| Box::pin(async move {
+        self.start(id, settings, None, sink, move |_, stop, sink, id, _| Box::pin(async move {
             let mut io = DeviceIo::open(audio.input_device.clone(), audio.output_device.clone()).map_err(|e| e.to_string())?;
             let mut sender = SendPipeline::new(audio.clone()).map_err(|e| e.to_string())?;
             let mut receiver = ReceivePipeline::new(audio);
@@ -422,7 +438,7 @@ impl CallManager {
         &self,
         id: String,
         settings: Settings,
-        loopback: bool,
+        capture: Option<(bool, Option<Preview>)>,
         sink: EventSink,
         run: F,
     ) -> Result<(), CallError>
@@ -432,6 +448,7 @@ impl CallManager {
                 watch::Receiver<bool>,
                 EventSink,
                 String,
+                Option<mpsc::UnboundedSender<Control>>,
             )
                 -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>>>>
             + Send
@@ -440,12 +457,26 @@ impl CallManager {
         // The future is deliberately !Send: DeviceIo and all CPAL streams stay on this thread.
         let (commands, rx) = mpsc::channel(64);
         let (stop, mut stopped) = watch::channel(false);
+        let loopback = capture.is_none();
         let mut state = self.state.lock().unwrap();
         if loopback && state.active.is_some() {
             return Err(CallError::Invalid(
                 "Leave the call before starting sound check",
             ));
         }
+        let share = capture
+            .map(|(headless, preview)| {
+                Share::spawn(
+                    commands.clone(),
+                    sink.clone(),
+                    id.clone(),
+                    preview,
+                    headless,
+                )
+            })
+            .transpose()
+            .map_err(|_| CallError::Invalid("Could not start screen capture worker"))?;
+        let controls = share.as_ref().map(|share| share.controls.clone());
         if let Some(old) = state.active.take() {
             let _ = old.stop.send(true);
         }
@@ -455,7 +486,7 @@ impl CallManager {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
             let result = match runtime {
                 Ok(runtime) => runtime.block_on(async {
-                    tokio::select! { result = run(rx, stopped.clone(), sink.clone(), worker_id.clone()) => result, _ = stopped.changed() => Ok(()) }
+                    tokio::select! { result = run(rx, stopped.clone(), sink.clone(), worker_id.clone(), controls) => result, _ = stopped.changed() => Ok(()) }
                 }),
                 Err(e) => Err(e.to_string()),
             };
@@ -471,6 +502,7 @@ impl CallManager {
             commands,
             stop,
             loopback,
+            share,
         });
         Ok(())
     }
@@ -514,6 +546,7 @@ async fn forward_events(
     sink: EventSink,
     id: String,
     video_sink: Option<crate::video::PacketSink>,
+    share: Option<mpsc::UnboundedSender<Control>>,
 ) {
     loop {
         let event = match events.recv().await {
@@ -553,6 +586,16 @@ async fn forward_events(
             RtcEvent::Data(data) => json!({"type":"data","data":data}),
             RtcEvent::Quality(q) => {
                 json!({"type":"quality","quality":q.quality.to_string(),"lossPercent":q.loss_percent,"jitterMs":q.jitter_ms,"rttMs":q.rtt_ms,"delayMs":q.delay_ms})
+            }
+            RtcEvent::LocalScreenMid(mid) => json!({"type":"localScreenMid","mid":mid}),
+            RtcEvent::VideoError {
+                source: pingo_media::video::simulcast::VideoSource::Screen,
+                message,
+            } => {
+                if let Some(controls) = &share {
+                    let _ = controls.send(Control::Failed(message));
+                }
+                continue;
             }
             RtcEvent::DeviceError(message) => json!({"type":"deviceError","message":message}),
             RtcEvent::Error { code, message } => {
@@ -625,6 +668,7 @@ mod tests {
             commands,
             stop,
             loopback: false,
+            share: None,
         });
         manager.leave(Some("old"));
         assert!(manager.state.lock().unwrap().active.is_some());
