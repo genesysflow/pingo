@@ -61,7 +61,10 @@ impl Native {
 
     fn remember(&mut self, event: RtcEvent) {
         assert!(
-            !matches!(event, RtcEvent::Error { .. } | RtcEvent::DeviceError(_)),
+            !matches!(
+                event,
+                RtcEvent::Error { .. } | RtcEvent::VideoError { .. } | RtcEvent::DeviceError(_)
+            ),
             "{event:?}"
         );
         self.observed.push(event);

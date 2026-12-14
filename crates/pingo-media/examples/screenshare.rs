@@ -242,7 +242,7 @@ async fn main() -> anyhow::Result<()> {
                 Ok(RtcEvent::Connected)=>println!("native publisher connected"),
                 Ok(RtcEvent::Negotiated { .. })=>println!("native tracks negotiated"),
                 Ok(RtcEvent::Error { code,message })=>break Err(anyhow::anyhow!("{code}: {message}")),
-                Ok(RtcEvent::DeviceError(error))=>break Err(anyhow::anyhow!(error)),
+                Ok(RtcEvent::DeviceError(error) | RtcEvent::VideoError { message: error, .. })=>break Err(anyhow::anyhow!(error)),
                 Err(broadcast::error::RecvError::Closed)=>break Ok(()),
                 _=>{}
             },

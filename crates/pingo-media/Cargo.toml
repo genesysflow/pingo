@@ -46,7 +46,7 @@ ffmpeg-next = { version = "9", default-features = false, features = ["codec", "f
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", features = ["screencast"], optional = true }
-pipewire = { version = "0.10", features = ["v0_3_65"], optional = true }
+pipewire = { version = "0.10", features = ["v0_3_44"], optional = true }
 
 [dev-dependencies]
 pingo-media-test-server = { path = "tests/backend-fixture" }

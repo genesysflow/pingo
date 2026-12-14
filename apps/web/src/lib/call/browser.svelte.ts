@@ -21,6 +21,8 @@ export class BrowserCallController extends CallState implements CallController {
   private channel?: RTCDataChannel;
   private microphone?: Microphone;
   private display?: MediaStream;
+  private shareRequest = 0;
+  private pendingDisplay?: MediaStream;
   private webcam?: MediaStream;
   private cameraSource?: MediaStream;
   private cameraBlur?: BackgroundBlur;
@@ -436,14 +438,14 @@ export class BrowserCallController extends CallState implements CallController {
       }
       if (track.kind === 'video')
         track.onended = () => {
-          if (kind === 'screen' && this.sharing) this.toggleShare();
+          if (kind === 'screen' && this.display === stream) this.stopShare();
           if (kind === 'camera' && this.camera) this.stopFailedCamera('The camera disconnected.');
         };
     }
   }
-  private async removeMedia(kinds: TrackKind[]) {
+  private async removeMedia(kinds: TrackKind[], stream?: MediaStream) {
     for (const [transceiver, kind] of this.published)
-      if (kinds.includes(kind)) {
+      if (kinds.includes(kind) && (!stream || stream.getTracks().some(track => track === transceiver.sender.track))) {
         transceiver.sender.track?.stop();
         await transceiver.sender.replaceTrack(null);
         transceiver.direction = 'inactive';
@@ -451,50 +453,92 @@ export class BrowserCallController extends CallState implements CallController {
       }
   }
   override toggleShare() {
-    if (!this.room || !this.pc) return;
-    // Capture is requested during the user's gesture, before waiting on a negotiation queue.
-    if (!this.sharing) {
-      const generation = this.generation;
-      const capture = navigator.mediaDevices.getDisplayMedia({
+    if (this.sharing) this.stopShare();
+    else this.changeShareSource();
+  }
+
+  private cancelShareRequest() {
+    ++this.shareRequest;
+    this.pendingDisplay?.getTracks().forEach(track => track.stop());
+    this.pendingDisplay = undefined;
+    this.shareBusy = false;
+  }
+
+  private stopShare() {
+    const stream = this.display;
+    if (!stream) return;
+    this.cancelShareRequest();
+    this.display = undefined;
+    this.localScreen = null;
+    this.sharing = false;
+    this.shareError = '';
+    this.screenMid = '';
+    stream.getTracks().forEach(track => track.stop());
+    if (this.pc) this.control(async () => {
+      await this.removeMedia(['screen', 'screenAudio'], stream);
+      await this.offer();
+    });
+  }
+
+  async changeShareSource() {
+    if (!this.room || !this.pc || this.shareBusy) return;
+    this.shareError = '';
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.shareError = 'Screen capture is unavailable here. Open Pingo in a browser that supports sharing over HTTPS.';
+      return;
+    }
+    const request = ++this.shareRequest;
+    const generation = this.generation;
+    const previous = this.display;
+    this.shareBusy = true;
+    try {
+      // Open the picker in the click gesture. Keep sending the previous source while it is open.
+      const stream = await navigator.mediaDevices.getDisplayMedia({
         video: screenConstraints(this.shareMode),
         audio: true,
       });
-      void capture
-        .then((stream) => {
-          if (generation !== this.generation || !this.room) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          this.control(
-            async () => {
-              if (generation !== this.generation) {
-                stream.getTracks().forEach((t) => t.stop());
-                return;
-              }
-              this.display = stream;
-              this.localScreen = stream;
-              this.sharing = true;
-              stream
-                .getVideoTracks()
-                .forEach((t) => (t.contentHint = this.shareMode === 'Text' ? 'detail' : 'motion'));
-              await this.addVideo(stream, 'screen');
-              await this.offer();
-            },
-            () => stream.getTracks().forEach((t) => t.stop()),
-          );
-        })
-        .catch((error) => {
-          if (generation === this.generation) this.error = errorMessage(error);
-        });
-    } else
+      const discard = () => stream.getTracks().forEach(track => track.stop());
+      if (request !== this.shareRequest) return discard();
+      this.pendingDisplay = stream;
       this.control(async () => {
-        this.sharing = false;
-        this.localScreen = null;
-        this.display?.getTracks().forEach((t) => t.stop());
-        this.display = undefined;
-        await this.removeMedia(['screen', 'screenAudio']);
-        await this.offer();
-      });
+        if (request !== this.shareRequest) return discard();
+        try {
+          const video = stream.getVideoTracks()[0];
+          if (!video) throw new Error('The selected screen is no longer available.');
+          video.contentHint = this.shareMode === 'Text' ? 'detail' : 'motion';
+          await this.addVideo(stream, 'screen');
+          if (request !== this.shareRequest || video.readyState === 'ended') {
+            throw new Error('The screen share ended.');
+          }
+          if (previous) await this.removeMedia(['screen', 'screenAudio'], previous);
+          if (request !== this.shareRequest) throw new Error('The screen share ended.');
+          this.pendingDisplay = undefined;
+          this.display = this.localScreen = stream;
+          this.sharing = true;
+          await this.offer();
+          if (this.display === stream && stream.getVideoTracks()[0]?.readyState !== 'live') this.stopShare();
+        } catch (error) {
+          discard();
+          if (generation !== this.generation) return;
+          const currentRequest = request === this.shareRequest;
+          if (this.display === stream) this.stopShare();
+          else await this.removeMedia(['screen', 'screenAudio'], stream);
+          if (currentRequest) this.shareError = errorMessage(error);
+        } finally {
+          if (request === this.shareRequest) {
+            this.pendingDisplay = undefined;
+            this.shareBusy = false;
+          }
+        }
+      }, discard);
+    } catch (error) {
+      if (request !== this.shareRequest) return;
+      this.shareBusy = false;
+      // Browsers use NotAllowedError for both cancelling the picker and denying permission.
+      this.shareError = error instanceof DOMException && error.name === 'NotAllowedError'
+        ? previous ? 'Still sharing your original screen.' : 'No screen was shared. Choose a source and allow capture to present.'
+        : errorMessage(error);
+    }
   }
   override toggleCamera() {
     if (!this.room || !this.pc || this.cameraBusy) return;
@@ -723,6 +767,8 @@ export class BrowserCallController extends CallState implements CallController {
     }, delay);
   }
   private cleanup(preserveCapture = false) {
+    this.cancelShareRequest();
+    this.shareError = '';
     clearTimeout(this.renewalTimer);
     clearInterval(this.statsTimer);
     clearTimeout(this.disconnectTimer);

@@ -13,35 +13,77 @@
     drawing = $state(false),
     zoom = $state(1),
     expanded = $state(false);
-  const screen = $derived(call.media.find((m) => m.kind === 'screen'));
-  const screenStream = $derived(screen?.stream ?? call.localScreen);
-  const screenMid = $derived(screen?.mid ?? call.screenMid);
-  const hasShare = $derived(!!screen || !!screenStream || call.sharing);
+  const people = $derived(participants.data ?? []);
+  const shares = $derived([
+    ...(call.sharing
+      ? [
+          {
+            id: 'local',
+            name: 'Your screen',
+            local: true,
+            stream: call.localScreen,
+            mid: call.screenMid,
+            native: !!call.attachVideo,
+          },
+        ]
+      : []),
+    ...call.media
+      .filter((m) => m.kind === 'screen')
+      .map((m) => ({
+        id: `remote-${m.mid}`,
+        name: `${people.find((p) => p.user === m.user)?.name ?? 'Participant'}’s screen`,
+        local: false,
+        stream: m.stream,
+        mid: m.mid,
+        native: m.native,
+      })),
+  ]);
+  let selected = $state('');
+  const screen = $derived(shares.find((share) => share.id === selected) ?? shares[0]);
+  const hasShare = $derived(!!screen);
   $effect(() => {
-    if (!hasShare) {
-      expanded = false;
-      zoom = 1;
-      drawing = false;
-    }
+    // Keep watching the same presenter as others join, and fall back when they stop.
+    selected = screen?.id ?? '';
   });
+  const surfaceKey = $derived(screen && `${screen.id}/${screen.mid}`);
+  $effect(() => {
+    // A replacement source gets its own annotation coordinates and fit.
+    if (!surfaceKey) expanded = false;
+    zoom = 1;
+    drawing = false;
+  });
+  let sharingAudio = $state(false);
+  $effect(() => {
+    const stream = call.localScreen;
+    const tracks = stream?.getAudioTracks() ?? [];
+    const update = () => {
+      sharingAudio = !!stream?.getAudioTracks().some((track) => track.readyState === 'live');
+    };
+    update();
+    stream?.addEventListener('removetrack', update);
+    for (const track of tracks) track.addEventListener('ended', update);
+    return () => {
+      stream?.removeEventListener('removetrack', update);
+      for (const track of tracks) track.removeEventListener('ended', update);
+    };
+  });
+  const sourceType = $derived(call.localScreen?.getVideoTracks()[0]?.getSettings().displaySurface);
+  const sourceLabel = $derived(
+    sourceType === 'browser'
+      ? 'Browser tab'
+      : sourceType === 'window'
+        ? 'Window'
+        : sourceType === 'monitor'
+          ? 'Entire screen'
+          : 'Screen',
+  );
   const seconds = $derived(Math.max(0, Math.floor((call.clock - call.startedAt) / 1000)));
   const clock = $derived(
     `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`,
   );
-  const people = $derived(participants.data ?? []);
   // A grid that keeps tiles at 16:10 and as large as the stage allows.
-  const columns = $derived(
-    hasShare
-      ? Math.min(Math.max(people.length, 1), 6)
-      : people.length <= 1
-        ? 1
-        : people.length <= 4
-          ? 2
-          : people.length <= 9
-            ? 3
-            : 4,
-  );
-  const rows = $derived(hasShare ? 1 : Math.max(1, Math.ceil(people.length / columns)));
+  const columns = $derived(people.length <= 1 ? 1 : people.length <= 4 ? 2 : people.length <= 9 ? 3 : 4);
+  const rows = $derived(Math.max(1, Math.ceil(people.length / columns)));
   const suppressionOrder = ['Off', 'Gentle', 'Strong'] as const;
   function cycleSuppression() {
     const next = suppressionOrder[(suppressionOrder.indexOf(call.audio.suppression) + 1) % 3];
@@ -81,19 +123,46 @@
         >Resume call audio</button
       >
     </div>{/if}
-  {#if hasShare}<div class="screen-share-header">
-      <span
-        ><Icon name="share" size={14} />{call.sharing ? 'You’re sharing your screen' : 'Shared screen'}<span
-          class="muted">Move to point · draw to annotate</span
-        ></span
-      >
-      <div class="segmented" role="group" aria-label="Share mode">
-        {#each ['Text', 'Motion'] as mode}<button
-            class:active={call.shareMode === mode}
-            title={mode === 'Text' ? 'Sharp text, up to 4K at 15 fps' : 'Smooth motion, 1080p at 60 fps'}
-            onclick={() => call.setShareMode(mode as 'Text' | 'Motion')}>{mode}</button
-          >{/each}
+  {#if call.shareError}<p class="share-notice" role="status">{call.shareError}</p>{/if}
+  {#if call.sharing}
+    <div class="presenter-bar">
+      <Icon name="share" size={18} />
+      <div class="presenter-detail">
+        <strong>You’re presenting</strong>
+        {#if call.localScreen}<span>{sourceLabel} · {sharingAudio ? 'Sharing audio' : 'No shared audio'}</span
+          >{:else if call.attachVideo}<span>Screen or window · No shared audio</span>{/if}
       </div>
+      {#if call.changeShareSource}<button
+          class="button small"
+          disabled={call.shareBusy}
+          onclick={() => call.changeShareSource?.()}>Switch source</button
+        >{/if}
+      <button class="button small stop-presenting" onclick={() => call.toggleShare()}>Stop sharing</button>
+    </div>
+  {/if}
+  {#if screen}<div class="screen-share-header">
+      {#if shares.length > 1}
+        <select
+          class="presenter-select"
+          aria-label="Screen to view"
+          value={screen.id}
+          onchange={(event) => (selected = event.currentTarget.value)}
+        >
+          {#each shares as share (share.id)}<option value={share.id}>{share.name}</option>{/each}
+        </select>
+      {:else}
+        <strong class="share-title">{screen.name}</strong>
+      {/if}
+      {#if screen.local}
+        <div class="segmented" role="group" aria-label="Share mode">
+          {#each ['Text', 'Motion'] as mode}<button
+              class:active={call.shareMode === mode}
+              aria-pressed={call.shareMode === mode}
+              title={mode === 'Text' ? 'Sharp text, up to 4K at 15 fps' : 'Smooth motion, 1080p at 60 fps'}
+              onclick={() => call.setShareMode(mode as 'Text' | 'Motion')}>{mode}</button
+            >{/each}
+        </div>
+      {/if}
       <div class="segmented share-tools" role="group" aria-label="Screen annotations">
         <button
           class:active={!drawing}
@@ -137,11 +206,12 @@
         ><Icon name={expanded ? 'collapse' : 'expand'} size={16} /></button
       >
     </div>
-    {#key screenMid}<ShareSurface
+    {#key surfaceKey}<ShareSurface
         {call}
-        stream={screenStream}
-        mid={screenMid}
-        native={screen?.native}
+        stream={screen.stream}
+        mid={screen.mid}
+        native={screen.native}
+        localPreview={screen.local && screen.native}
         {drawing}
         {zoom}
         participantName={(user) => people.find((p) => p.user === user)?.name.split(' ')[0] ?? user}
@@ -246,7 +316,8 @@
         ><Icon name={call.deafened ? 'deafen' : 'headphones'} size={18} /></button
       ><CameraControl {call} /><button
         class:control-on={call.sharing}
-        aria-label={call.sharing ? 'Stop sharing' : 'Share your screen'}
+        disabled={call.shareBusy && !call.sharing}
+        aria-label={call.sharing ? 'Stop presenting' : 'Share your screen'}
         title={call.sharing ? 'Stop sharing' : 'Share your screen'}
         onclick={() => call.toggleShare()}><Icon name="share" size={18} /></button
       ><button

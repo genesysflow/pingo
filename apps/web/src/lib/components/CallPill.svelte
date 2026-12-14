@@ -38,7 +38,7 @@
 
 {#if call.error}<div class="toast" role="alert">
     {call.error}<button class="button small" onclick={() => call.resumeAudio()}>Resume audio</button>
-  </div>{/if}
+  </div>{:else if call.shareError}<div class="toast" role="status">{call.shareError}</div>{/if}
 
 <svelte:window
   onresize={() => {
@@ -84,7 +84,7 @@
       /><button class="pill-room" onclick={expand}
         ><strong>{call.roomName}</strong><span
           ><i class="live-dot"></i><span class="readout">{time}</span><span class="pill-quality"
-            >{call.quality}</span
+            >{call.sharing ? 'Presenting' : call.quality}</span
           ></span
         ></button
       ><Meter level={call.muted ? 0 : (call.levels[call.userId] ?? 0)} segments={5} /><button
@@ -110,12 +110,14 @@
         ><Icon name={call.deafened ? 'deafen' : 'headphones'} size={16} /></button
       ><button
         class:control-on={call.sharing}
+        disabled={call.shareBusy && !call.sharing}
         aria-label={call.sharing ? 'Stop screen sharing' : 'Share screen'}
         title={call.sharing ? 'Stop sharing' : 'Share screen'}
         aria-pressed={call.sharing}
         onclick={() => {
+          const starting = !call.sharing;
           call.toggleShare();
-          if (call.sharing) expand();
+          if (starting) expand();
         }}><Icon name="share" size={16} /></button
       ><button class="leave-control" aria-label="Leave call" title="Leave" onclick={() => call.leave()}
         ><Icon name="leave" size={16} /></button

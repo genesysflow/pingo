@@ -112,8 +112,10 @@ an incomplete participant map. Quality includes loss, jitter, RTT and current pl
 Sound check lists CPAL devices and runs mic → send DSP/Opus → receive jitter/mix → selected speakers for
 five seconds, showing the resulting level. It does not use WebKit's microphone or recording APIs. Leave
 an active call before using loopback. Duplicate device names retain pingo-media's existing ambiguity.
-Native screen/camera **sending** is intentionally left to the concurrent pingo-media video implementation;
-unsupported controls show an error rather than simulating a successful share.
+On Linux, **Share your screen** opens the system ScreenCast portal. Choose a window or monitor to
+publish it over the native call and see a local preview. Switch source opens the picker again while
+the original share continues. Text and Motion use the native H.264 encoder. Stop sharing, leaving,
+and disconnecting release the capture session. Shared audio and native camera sending are unavailable.
 
 ## Video display spike
 
@@ -189,7 +191,7 @@ cargo test -p pingo-desktop --lib -- --ignored --nocapture
 ```
 
 The first explicit integration test launches a temporary development backend and drives CallManager plus a
-second native client with synthetic audio. It requires `target/debug/pingo-server` (or `PINGO_SERVER`). The
+second native client with synthetic audio and a captured test pattern. It verifies screen keyframe delivery and unpublishing. It requires `target/debug/pingo-server` (or `PINGO_SERVER`). The
 second checks live H.264/VP8 RTP depacketization and FFmpeg decoding before EOF. Both are ignored in the
 ordinary hardware-free suite because they require external binaries.
 
@@ -198,6 +200,8 @@ creates a space, joins a second native Rust peer, asserts non-silent decoded PCM
 and saves `screenshots/native-call.png` plus `screenshots/smoke.json`. Optional video adds a Chromium
 publisher and asserts decoded pixels in the native Stage and removal after unpublish. Only screen capture
 is replaced with an animated canvas; signaling, SFU forwarding and native decoding are real.
+Set `PINGO_SMOKE_NATIVE_SHARE=1` on a debug build to also present from the desktop, check its local
+preview, decode the stream in Chromium, switch sources, and stop sharing.
 
 ```sh
 cd apps/desktop
@@ -216,8 +220,7 @@ Linux release targets are AppImage and `.deb` under `target/release/bundle/`. GS
 disabled because calls and video use native media; GTK/WebKit dependencies still bundle automatically.
 This also avoids the optional GStreamer bundler's external `patchelf` requirement on this machine.
 macOS and Windows settings exist; build on those hosts with `bun run tauri build --bundles dmg` or `--bundles nsis` to override the Linux
-target list. Both are unverified, and the release workflow builds Linux only. Native screen/camera sending belongs
-to the parallel media work, and OAuth browser return remains unimplemented.
+target list. Both are unverified, and the release workflow builds Linux only. Their native screen capture backends and OAuth browser return remain unimplemented.
 
 Verified on 2026-10-25 after resumption: `cargo test --workspace` passed 77 tests (four explicitly ignored
 external/hardware checks); `cargo clippy --workspace --all-targets -- -D warnings` and

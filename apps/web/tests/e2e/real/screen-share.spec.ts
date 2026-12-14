@@ -1,7 +1,7 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Browser } from '@playwright/test';
 import { signup, createSpace, invite, accept } from './helpers';
 
-test('screen annotations stay aligned and share controls reset between shares', async ({ browser }) => {
+async function joinPresenters(browser: Browser) {
   const contexts = await Promise.all(
     [1440, 1000].map((width) =>
       browser.newContext({
@@ -17,22 +17,32 @@ test('screen annotations stay aligned and share controls reset between shares', 
         'pingo-audio',
         JSON.stringify({ suppression: 'Off', studio: false, microphone: 'default', speaker: 'default' }),
       );
+      let captures = 0;
       navigator.mediaDevices.getDisplayMedia = async () => {
+        captures++;
         const canvas = document.createElement('canvas');
-        canvas.width = 1280;
-        canvas.height = 720;
+        canvas.width = captures === 1 ? 1280 : 720;
+        canvas.height = captures === 1 ? 720 : 1280;
         const ctx = canvas.getContext('2d')!;
         const draw = () => {
           ctx.fillStyle = '#242427';
-          ctx.fillRect(0, 0, 1280, 720);
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = 'white';
           ctx.font = '32px sans-serif';
           ctx.fillText(`Readable shared text ${Date.now()}`, 100, 100);
         };
         draw();
         const stream = canvas.captureStream(15);
-        const timer = setInterval(draw, 100);
-        stream.getVideoTracks()[0].addEventListener('ended', () => clearInterval(timer));
+        const video = stream.getVideoTracks()[0];
+        const timer = setInterval(() => {
+          if (video.readyState === 'ended') clearInterval(timer);
+          else draw();
+        }, 100);
+        if (captures === 2) {
+          const audio = new AudioContext();
+          const destination = audio.createMediaStreamDestination();
+          stream.addTrack(destination.stream.getAudioTracks()[0]);
+        }
         return stream;
       };
     });
@@ -46,6 +56,16 @@ test('screen annotations stay aligned and share controls reset between shares', 
     await bob.getByRole('button', { name: /^(Start a call|Join call)$/ }).click();
     await expect(alice.locator('.stage-tile')).toHaveCount(2);
     await expect(bob.getByText('Connecting…', { exact: true })).toHaveCount(0);
+    return { contexts, alice, bob };
+  } catch (error) {
+    await Promise.all(contexts.map((c) => c.close()));
+    throw error;
+  }
+}
+
+test('screen annotations stay aligned and share controls reset between shares', async ({ browser }) => {
+  const { contexts, alice, bob } = await joinPresenters(browser);
+  try {
     await alice.getByRole('button', { name: 'Share your screen', exact: true }).click();
     const video = bob.getByLabel('Shared screen', { exact: true });
     await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.videoWidth)).toBeGreaterThan(0);
@@ -117,6 +137,76 @@ test('screen annotations stay aligned and share controls reset between shares', 
       );
       await expect(participant.locator('.stage-tile').first()).toBeVisible();
     }
+  } finally {
+    await Promise.all(contexts.map((c) => c.close()));
+  }
+});
+
+test('presenters switch sources and viewers choose between simultaneous shares', async ({ browser }) => {
+  const { contexts, alice, bob } = await joinPresenters(browser);
+  try {
+    await alice.getByRole('button', { name: 'Share your screen', exact: true }).click();
+    await expect(bob.getByText('ShareAlice’s screen')).toBeVisible();
+    await expect(alice.getByText(/No shared audio/)).toBeVisible();
+    await expect(bob.getByRole('group', { name: 'Share mode' })).toHaveCount(0);
+    const video = bob.getByLabel('Shared screen', { exact: true });
+    const portrait = () => video.evaluate((v: HTMLVideoElement) => v.videoHeight > v.videoWidth);
+    const firstCapture = await alice
+      .locator('.share-frame video')
+      .evaluateHandle((v: HTMLVideoElement) => (v.srcObject as MediaStream).getVideoTracks()[0]);
+    // Cancel once, then use the regular synthetic picker to select a portrait source.
+    await alice.evaluate(() => {
+      const capture = navigator.mediaDevices.getDisplayMedia;
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        navigator.mediaDevices.getDisplayMedia = capture;
+        throw new DOMException('Picker dismissed', 'NotAllowedError');
+      };
+    });
+    const change = alice.getByRole('button', { name: 'Switch source' });
+    await change.click();
+    await expect(alice.getByText('Still sharing your original screen.')).toBeVisible();
+    expect(await firstCapture.evaluate((track) => track.readyState)).toBe('live');
+    await change.click();
+    await expect.poll(portrait).toBe(true);
+    await expect(alice.getByText(/Sharing audio/)).toBeVisible();
+    expect(await firstCapture.evaluate((track) => track.readyState)).toBe('ended');
+
+    await bob.getByRole('button', { name: 'Share your screen', exact: true }).click();
+    const picker = bob.getByRole('combobox', { name: 'Screen to view' });
+    await expect(picker.locator('option:checked')).toHaveText('ShareAlice’s screen');
+    await picker.selectOption({ label: 'Your screen' });
+    await expect(bob.getByRole('group', { name: 'Share mode' })).toBeVisible();
+    await expect.poll(portrait).toBe(false);
+    await picker.selectOption({ label: 'ShareAlice’s screen' });
+    await expect.poll(portrait).toBe(true);
+    // A picker can return after Stop sharing. Its result must never restart capture.
+    const finishPicker = await alice.evaluateHandle(() => {
+      const capture = navigator.mediaDevices.getDisplayMedia;
+      let finish!: () => void;
+      let track: MediaStreamTrack;
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const stream = await capture();
+        track = stream.getVideoTracks()[0];
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return stream;
+      };
+      return () => {
+        finish();
+        return track;
+      };
+    });
+    await change.click();
+    await expect(change).toBeDisabled();
+    await alice.getByRole('button', { name: 'Stop sharing', exact: true }).click();
+    const discardedCapture = await finishPicker.evaluateHandle((finish) => finish());
+    await expect.poll(() => discardedCapture.evaluate((track) => track.readyState)).toBe('ended');
+    await expect(alice.getByRole('button', { name: 'Share your screen', exact: true })).toBeVisible();
+    await expect(picker).toHaveCount(0);
+    await expect(bob.getByText('Your screen', { exact: true })).toBeVisible();
+    await expect(bob.getByText('You’re presenting')).toBeVisible();
+    await expect.poll(portrait).toBe(false);
   } finally {
     await Promise.all(contexts.map((c) => c.close()));
   }

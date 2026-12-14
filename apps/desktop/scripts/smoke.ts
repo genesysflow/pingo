@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
 
 const root = resolve(import.meta.dirname, '../../..');
-const artifacts = resolve(root, 'apps/desktop/screenshots');
+const artifacts = resolve(process.env.PINGO_SMOKE_ARTIFACTS ?? join(root, 'apps/desktop/screenshots'));
 const work = await mkdtemp(join(tmpdir(), 'pingo-desktop-smoke-'));
 const children: ReturnType<typeof Bun.spawn>[] = [];
 let session = '', driverOrigin = '', passed = false;
@@ -99,7 +99,7 @@ try {
   await click('Create an account');
   await fill('Your name', 'Desktop Smoke');
   await fill('Email address', 'desktop@pingo.test'); await fill('Password', 'correct-horse-pingo');
-  await click('Make yourself at home');
+  await click('Create account');
   await fill('Space name', 'Native smoke'); await click('Create space');
   await until('general room', () => evaluate('return !!document.querySelector(".room-heading") || [...document.querySelectorAll("h1,h2")].some(e=>e.textContent.trim()==="general")'));
   const auth = await evaluate('return JSON.parse(localStorage.getItem(arguments[0])).accessToken', [`rxferrix.auth:${origin}`]);
@@ -120,7 +120,7 @@ try {
       if(payload.event.type==='playout') window.__nativeSmoke.packets=payload.event.receivedPackets;
       if(payload.event.type==='playback') window.__nativeSmoke.pcmBytes=payload.event.receivedPcmBytes;
     })}); return true;`);
-  const joinButton = await element('return [...document.querySelectorAll("button")].find(e=>/^Start a call|people in general call/.test(e.getAttribute("aria-label")??e.textContent.trim()))');
+  const joinButton = await element('return [...document.querySelectorAll("button")].find(e=>/^(?:Start a call|Join call)$/.test(e.getAttribute("aria-label")??e.textContent.trim()))');
   await command(`/element/${joinButton}/click`, {});
   const result = await until('native remote PCM and two UI participants', () => evaluate(`
     const state=window.__nativeSmoke;
@@ -151,13 +151,13 @@ try {
     await page.getByLabel('Your name', { exact: true }).fill('Screen Peer');
     await page.getByLabel('Email address', { exact: true }).fill('screen@pingo.test');
     await page.getByLabel('Password', { exact: true }).fill('correct-horse-pingo');
-    await page.getByRole('button', { name: 'Make yourself at home', exact: true }).click();
-    await page.getByRole('heading', { name: 'Make a little space.' }).waitFor();
+    await page.getByRole('button', { name: 'Create account', exact: true }).click();
+    await page.getByRole('heading', { name: 'Create your first space' }).waitFor();
     const screenAuth = await page.evaluate((key: string) => JSON.parse(localStorage.getItem(key)!).accessToken, `rxferrix.auth:${origin}`);
     await fn(origin, 'mutation', 'invites:accept', { code: invite }, screenAuth);
     await page.goto(origin + await evaluate('return location.pathname'));
-    await page.getByRole('button', { name: 'Start a call', exact: true }).click();
-    await page.waitForFunction(() => !!document.querySelector('.stage-view') && !document.querySelector('.stage-view > [role="status"]'));
+    await page.getByRole('button', { name: /^(Start a call|Join call)$/ }).click();
+    await page.waitForFunction(() => !!document.querySelector('.stage-view') && !document.querySelector('.stage-status'));
     await page.getByRole('button', { name: 'Share your screen', exact: true }).click();
     result.video = await until('remote screen decoded into the native Stage canvas', () => evaluate(`
       const canvas=document.querySelector('canvas[aria-label="Shared screen"]');
@@ -168,6 +168,33 @@ try {
     await writeFile(join(artifacts, 'native-screen.png'), Buffer.from(screen, 'base64'));
     await page.getByRole('button', { name: 'Stop sharing', exact: true }).click();
     await until('remote screen removed after unpublish', () => evaluate('return !document.querySelector(\'canvas[aria-label="Shared screen"]\')'));
+    if (process.env.PINGO_SMOKE_NATIVE_SHARE === '1') {
+      await click('Share your screen');
+      await until('native capture preview', () => evaluate(`
+        const canvas = document.querySelector('.share-frame canvas');
+        return canvas?.width === 320 && canvas.getContext('2d').getImageData(0,0,1,1).data[3] === 255;
+      `));
+      const remote = page.getByLabel('Shared screen', { exact: true });
+      await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>('video[aria-label="Shared screen"]');
+        return video && video.videoWidth > 0 && video.currentTime > 0;
+      });
+      result.desktopShare = await remote.evaluate((v: HTMLVideoElement) => ({width: v.videoWidth, height: v.videoHeight}));
+      await click('Switch source');
+      await until('replacement source ready', () => evaluate(`
+        const change = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Switch source');
+        return change && !change.disabled && !document.querySelector('.share-notice');
+      `));
+      const textMid = await page.locator('.shared-screen').getAttribute('data-share-mid');
+      await click('Motion');
+      await page.waitForFunction((previous: string) => {
+        const surface = document.querySelector<HTMLElement>('[data-share-mid]');
+        const video = surface?.querySelector('video');
+        return surface?.dataset.shareMid && surface.dataset.shareMid !== previous && video && video.videoWidth > 0;
+      }, textMid);
+      await click('Stop sharing');
+      await remote.waitFor({state: 'detached'});
+    }
   }
   await writeFile(join(artifacts, 'smoke.json'), JSON.stringify({ ...result, durableParticipants: participants.length }, null, 2) + '\n');
   console.log('Desktop UI smoke passed:', JSON.stringify(result));

@@ -2,6 +2,7 @@ pub mod calls;
 mod config;
 mod probe;
 mod server;
+pub mod share;
 mod updates;
 mod video;
 
@@ -130,7 +131,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![desktop_config, desktop_save_config, desktop_invites, desktop_notify, call_join, call_leave, call_configure, call_data, call_ptt, call_devices, call_loopback, video_subscribe, video_unsubscribe, video_ack, call_video_quality, probe::desktop_probe, probe::desktop_probe_report, probe::video_spike, server::desktop_server_check, updates::desktop_app_info, updates::desktop_update_status, updates::desktop_update_check, updates::desktop_update_install])
+        .invoke_handler(tauri::generate_handler![desktop_config, desktop_save_config, desktop_invites, desktop_notify, call_join, call_leave, call_configure, call_data, call_ptt, call_devices, call_loopback, call_screen_share, video_subscribe, video_unsubscribe, video_ack, call_video_quality, probe::desktop_probe, probe::desktop_probe_report, probe::video_spike, server::desktop_server_check, updates::desktop_app_info, updates::desktop_update_status, updates::desktop_update_check, updates::desktop_update_install])
         .setup(|app| {
             app.manage(calls::CallManager::default());
             app.manage(updates::Updates::default());
@@ -211,6 +212,8 @@ fn call_join(
         .inner()
         .clone();
     let video_session = session_id.clone();
+    let preview_key = format!("{session_id}:local-screen");
+    let preview_hub = hub.clone();
     manager
         .join(
             calls::JoinRequest {
@@ -221,6 +224,9 @@ fn call_join(
                 ice_servers: ice_servers.unwrap_or_default(),
                 relay_only: relay_only.unwrap_or(false),
                 settings,
+                preview: Some(std::sync::Arc::new(move |width, height, rgba| {
+                    preview_hub.raw(&preview_key, width, height, rgba, video::now_ms());
+                })),
                 video_sink: Some(std::sync::Arc::new(move |packet| {
                     hub.push(&video_session, packet)
                 })),
@@ -229,6 +235,17 @@ fn call_join(
             !(cfg!(debug_assertions)
                 && std::env::var("PINGO_DESKTOP_TEST_HEADLESS").ok().as_deref() == Some("1")),
         )
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn call_screen_share(
+    manager: tauri::State<'_, calls::CallManager>,
+    session_id: String,
+    action: share::Action,
+    mode: share::Mode,
+) -> Result<(), String> {
+    manager
+        .screen_share(&session_id, action, mode)
         .map_err(|e| e.to_string())
 }
 #[tauri::command]

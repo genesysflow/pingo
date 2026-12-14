@@ -75,7 +75,9 @@
             email,
             password,
             name,
-            redirectTo: inviteCode ? location.href : location.origin,
+            redirectTo: nativeDesktop
+              ? new URL(inviteCode ? `/invite/${encodeURIComponent(inviteCode)}` : '/', serverOrigin()).href
+              : inviteCode ? location.href : location.origin,
           });
           if (result.verificationRequired) {
             error = 'Check your email to verify your address, then sign in.';

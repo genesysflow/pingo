@@ -86,6 +86,11 @@ pub enum RtcEvent {
     Data(DataMsg),
     Quality(QualityReport),
     DeviceError(String),
+    VideoError {
+        source: VideoSource,
+        message: String,
+    },
+    LocalScreenMid(Option<String>),
     Error {
         code: String,
         message: String,
@@ -242,7 +247,16 @@ impl Session {
                     .accept_answer(pending, answer)
                     .map_err(rtc_error)?;
                 self.negotiated_audio = self.offered_audio;
-                for publication in self.publications.values_mut() {
+                for (kind, publication) in &mut self.publications {
+                    if *kind == TrackKind::Screen && publication.negotiated != publication.offered {
+                        self.events.push_back(RtcEvent::LocalScreenMid(
+                            publication
+                                .offered
+                                .as_ref()
+                                .and(publication.mid)
+                                .map(|mid| mid.to_string()),
+                        ));
+                    }
                     publication.negotiated = publication.offered.clone();
                 }
                 self.events.push_back(RtcEvent::Negotiated {
@@ -829,7 +843,7 @@ impl Client {
                         }
                         Err(error) => {
                             desired_video.insert(source, video_configs.get(&source).cloned());
-                            let _ = self.events.send(RtcEvent::DeviceError(error.to_string()));
+                            let _ = self.events.send(RtcEvent::VideoError { source, message: error.to_string() });
                         }
                     }
                 }
@@ -868,7 +882,7 @@ impl Client {
                         while let Some(packet)=worker.next() {
                             match packet {
                                 Ok(frame)=>{ self.session.send_video(*source,frame,now)?; }
-                                Err(error)=>{ let _=self.events.send(RtcEvent::DeviceError(error.to_string())); }
+                                Err(error)=>{ let _=self.events.send(RtcEvent::VideoError {source: *source, message: error.to_string()}); }
                             }
                         }
                     }
@@ -918,7 +932,7 @@ impl Client {
                                 Some("video source/config mismatch".to_owned())
                             } else { config.layers().err().map(|error| error.to_string()) };
                             if let Some(error) = error {
-                                let _ = self.events.send(RtcEvent::DeviceError(error));
+                                let _ = self.events.send(RtcEvent::VideoError { source, message: error });
                                 continue;
                             }
                         } else {
