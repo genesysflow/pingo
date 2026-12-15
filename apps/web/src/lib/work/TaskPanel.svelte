@@ -128,8 +128,38 @@
   function close() {
     workUi.peek = null;
   }
+  /** S, A, P, D, L: jump to status, assignee, priority, due date or labels (work plan §4.3). */
+  const fieldKeys: Record<string, string> = {
+    s: 'Status',
+    a: 'Assignee',
+    p: 'Priority',
+    d: 'Due date',
+    l: 'Labels',
+  };
+  function fieldKey(e: KeyboardEvent) {
+    const t = e.target;
+    if (e.ctrlKey || e.metaKey || e.altKey || !fieldKeys[e.key] || !panel || !task?.canEdit) return;
+    if (
+      t instanceof HTMLInputElement ||
+      t instanceof HTMLTextAreaElement ||
+      t instanceof HTMLSelectElement ||
+      (t instanceof HTMLElement && t.isContentEditable) ||
+      document.querySelector('[role="dialog"]')
+    )
+      return;
+    const field = panel.querySelector<HTMLElement>(`[aria-label="${fieldKeys[e.key]}"]`);
+    if (!field) return;
+    e.preventDefault();
+    field.focus();
+    try {
+      if (field instanceof HTMLSelectElement) field.showPicker?.();
+    } catch {
+      // Not every browser opens a select from script; the focus alone is enough.
+    }
+  }
 </script>
 
+<svelte:window onkeydown={fieldKey} />
 {#if task}<aside
     class="right-panel thread-panel task-panel"
     aria-label={`Task ${task.key}`}

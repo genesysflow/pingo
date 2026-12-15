@@ -443,3 +443,33 @@ test('views: saved tabs, List layout grouped and filtered, save and remove a vie
   await expect(tabs.getByRole('tab', { name: 'All tasks' })).toHaveAttribute('aria-selected', 'true');
   await expect(board.getByRole('button', { name: /^FW-2 / })).toBeVisible();
 });
+
+test('keyboard: C adds a task to the intake column, S/A/P/D/L jump to the peek fields', async ({ page }) => {
+  await page.goto('/s/fieldwork/b/b-roadmap');
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+  await expect(board.getByRole('button', { name: /^FW-5 / })).toBeVisible();
+  await page.keyboard.press('c');
+  await expect(page.getByRole('textbox', { name: 'New task in Next' })).toBeFocused();
+  await page.keyboard.type('Write the roadmap post');
+  await page.keyboard.press('Enter');
+  const card = board
+    .getByRole('region', { name: 'Next' })
+    .getByRole('button', { name: /^FW-17 Write the roadmap post/ });
+  await expect(card).toBeVisible();
+  await page.keyboard.press('Escape');
+  await card.click();
+  const panel = page.getByRole('complementary', { name: 'Task FW-17' });
+  await expect(panel).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (const [key, field] of [
+    ['p', 'Priority'],
+    ['a', 'Assignee'],
+    ['s', 'Status'],
+    ['d', 'Due date'],
+    ['l', 'Labels'],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(panel.getByLabel(field, { exact: true })).toBeFocused();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  }
+});

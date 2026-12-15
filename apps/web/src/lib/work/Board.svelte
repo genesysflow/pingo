@@ -306,7 +306,34 @@
     newColumn = null;
     if (name) addColumn({ board: id, name }).catch((e) => say(errorMessage(e)));
   }
+  const typing = (t: EventTarget | null) =>
+    t instanceof HTMLInputElement ||
+    t instanceof HTMLTextAreaElement ||
+    t instanceof HTMLSelectElement ||
+    (t instanceof HTMLElement && !!t.closest('[contenteditable="true"]'));
   function windowKey(e: KeyboardEvent) {
+    // `C`: a new task in the board's intake column (or its first open one), as in §4.3 of the work plan.
+    if (
+      e.key === 'c' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !embedded &&
+      board?.canEdit &&
+      view.layout === 'board' &&
+      !typing(e.target) &&
+      !document.querySelector('[role="dialog"]')
+    ) {
+      const col =
+        columns.find((c) => c._id === board.intake) ??
+        columns.find((c) => c.category === 'todo') ??
+        columns[0];
+      if (!col) return;
+      e.preventDefault();
+      adding = col._id;
+      void tick().then(() => root?.querySelector<HTMLInputElement>('.quick-add')?.focus());
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && toast?.run) {
       const t = e.target;
       // Inside a page the editor owns Ctrl+Z.
