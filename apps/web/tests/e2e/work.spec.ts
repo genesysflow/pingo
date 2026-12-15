@@ -365,3 +365,41 @@ test('`/task` creates a task from the composer, `#` links one, and link clicks o
     page.getByRole('complementary', { name: 'Task FW-3' }).getByRole('textbox', { name: 'Task title' }),
   ).toHaveValue('Connection indicator copy: Great, OK, Poor');
 });
+
+test('multi-select: Ctrl-click or `x`, then move, prioritise or archive together, with one undo', async ({
+  page,
+}) => {
+  await page.goto('/s/fieldwork/b/b-design');
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+  const col = (name: string) => board.getByRole('region', { name, exact: true });
+  const card = (key: string) => board.getByRole('button', { name: new RegExp(`^${key} `) });
+  await expect(col('Doing').getByRole('button', { name: /^FW-1 / })).toBeVisible();
+  await card('FW-1').click({ modifiers: ['Control'] });
+  await card('FW-6').click({ modifiers: ['Shift'] });
+  await expect(page.getByRole('complementary', { name: /^Task / })).toHaveCount(0);
+  const bar = page.getByRole('toolbar', { name: 'Selected tasks' });
+  await expect(bar).toContainText('2 selected');
+  await bar.getByRole('combobox', { name: 'Move selected to' }).selectOption({ label: 'Done' });
+  await expect(col('Done').getByRole('button', { name: /^FW-(1|6) / })).toHaveCount(2);
+  await expect(bar).toHaveCount(0);
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+  await expect(col('Doing').getByRole('button', { name: /^FW-(1|6) / })).toHaveCount(2);
+
+  // Keyboard: `x` selects the focused card; archive both, then undo brings them back.
+  await card('FW-2').focus();
+  await page.keyboard.press('x');
+  await card('FW-10').focus();
+  await page.keyboard.press('x');
+  await expect(card('FW-10')).toHaveAccessibleName(/, selected$/);
+  await bar.getByRole('combobox', { name: 'Set priority of selected' }).selectOption('urgent');
+  await expect(card('FW-2')).toContainText('Urgent');
+  await expect(card('FW-10')).toContainText('Urgent');
+  await card('FW-2').click({ modifiers: ['Control'] });
+  await card('FW-10').click({ modifiers: ['Control'] });
+  await bar.getByRole('button', { name: 'Archive' }).click();
+  await expect(card('FW-2')).toHaveCount(0);
+  await expect(card('FW-10')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(card('FW-2')).toBeVisible();
+  await expect(card('FW-10')).toBeVisible();
+});

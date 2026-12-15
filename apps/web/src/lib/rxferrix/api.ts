@@ -100,6 +100,12 @@ export const api = {
     /** Open tasks assigned to me, across spaces. */
     mine: makeFunctionReference<"query", Record<string, never>, Array<TaskHit>>("query", "tasks:mine"),
     /**
+     * Bulk edit for multi-select: up to 100 tasks on one board. Moving to a column puts them at its edge in
+     * their current order (the end of an open column, the top of a closed one); tasks already there stay put.
+     * `assignee` adds that person. Each field is optional; unchanged values write nothing.
+     */
+    moveMany: makeFunctionReference<"mutation", { tasks: Array<Id<"tasks">>, status?: Id<"task_statuses"> | null, priority?: Priority | null, assignee?: Id<"_users"> | null, archived?: boolean | null, }, null>("mutation", "tasks:moveMany"),
+    /**
      * Moves a task into `status`, between its new neighbours' ranks as the mover's view shows them
      * (one `None` = that end of the column; both = the column's edge). Returns the new rank.
      */

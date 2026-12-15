@@ -778,3 +778,107 @@ async fn messages_show_chips_for_linked_and_created_tasks() {
             .await;
     assert_eq!(code(err.unwrap_err()), "forbidden");
 }
+
+#[tokio::test]
+async fn bulk_edits_keep_order_and_stay_on_one_board() {
+    let f = fixture().await;
+    let b = board(&f, f.ann, "Design", None).await;
+    let mut ids = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        ids.push(task(&f, f.ann, &b, title).await.id);
+    }
+    let (todo, doing, done) = (b.columns[0].id, b.columns[1].id, b.columns[2].id);
+    let ann = f.t.as_user(f.ann);
+    let bulk = |tasks: Vec<Id<tasks::Task>>,
+                status: Option<Id<boards::TaskStatus>>,
+                priority: Option<Priority>,
+                assignee: Option<Id<User>>,
+                archived: Option<bool>| {
+        ann.mutation::<tasks::moveMany>((tasks, status, priority, assignee, archived))
+    };
+    // Picked out of order, they land in board order at the end of an open column.
+    task(&f, f.ann, &b, "Already doing").await;
+    let already = column(&f, f.ann, &b, 0).await.cards[4].id;
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveTask>((already, doing, None, None))
+        .await
+        .unwrap();
+    bulk(vec![ids[2], ids[0], ids[0]], Some(doing), None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        titles(&column(&f, f.ann, &b, 1).await),
+        ["Already doing", "One", "Three"]
+    );
+    // A closed column puts the batch on top, still in order.
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveTask>((ids[3], done, None, None))
+        .await
+        .unwrap();
+    bulk(vec![ids[2], ids[1]], Some(done), None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        titles(&column(&f, f.ann, &b, 2).await),
+        ["Two", "Three", "Four"]
+    );
+    assert_eq!(titles(&column(&f, f.ann, &b, 0).await), Vec::<&str>::new());
+    // Priority, an assignee and archive in one call.
+    bulk(
+        vec![ids[0], ids[1]],
+        None,
+        Some(Priority::High),
+        Some(f.bob),
+        None,
+    )
+    .await
+    .unwrap();
+    let one =
+        f.t.as_user(f.ann)
+            .query::<tasks::get>((ids[0],))
+            .await
+            .unwrap();
+    assert_eq!(
+        (one.card.priority, one.card.assignees),
+        (Priority::High, vec![f.bob])
+    );
+    // Bob's My work has the open one only: "Two" is done.
+    let mine = f.t.as_user(f.bob).query::<tasks::mine>(()).await.unwrap();
+    assert_eq!(mine.iter().map(|h| h.card.id).collect::<Vec<_>>(), [ids[0]]);
+    bulk(vec![ids[0], ids[1]], None, None, None, Some(true))
+        .await
+        .unwrap();
+    assert_eq!(titles(&column(&f, f.ann, &b, 1).await), ["Already doing"]);
+    assert_eq!(titles(&column(&f, f.ann, &b, 2).await), ["Three", "Four"]);
+    assert!(
+        f.t.as_user(f.bob)
+            .query::<tasks::mine>(())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // One board per call, a column of that board, at most 100 tasks.
+    let other = board(&f, f.ann, "Releases", None).await;
+    let far = task(&f, f.ann, &other, "Elsewhere").await.id;
+    let err = bulk(vec![ids[2], far], None, Some(Priority::Low), None, None).await;
+    assert_eq!(code(err.unwrap_err()), "not_found");
+    let err = bulk(vec![ids[2]], Some(other.columns[0].id), None, None, None).await;
+    assert_eq!(code(err.unwrap_err()), "not_found");
+    // (Two creators: task creation is rate-limited per person.)
+    let mut many = Vec::new();
+    for i in 0..101 {
+        let who = if i < 50 { f.ann } else { f.bob };
+        many.push(task(&f, who, &b, &format!("Card {i}")).await.id);
+    }
+    let err = bulk(many, Some(todo), None, None, None).await;
+    assert_eq!(code(err.unwrap_err()), "too_large");
+    // Without EDIT_WORK, nothing changes.
+    f.t.mutation::<everyone>((f.space, (Perm::VIEW | Perm::SEND).bits()))
+        .await
+        .unwrap();
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<tasks::moveMany>((vec![ids[2]], Some(todo), None, None, None))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+}

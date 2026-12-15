@@ -879,6 +879,17 @@ pub async fn discussion(ctx: &MutationCtx, task: Id<Task>) -> Result<Id<Room>> {
 pub async fn assign(ctx: &MutationCtx, task: Id<Task>, user: Id<User>, on: bool) -> Result<()> {
     let me = ctx.auth.require_user()?;
     let (t, _, _) = require_task(&ctx.db, task, me, Perm::EDIT_WORK).await?;
+    set_assignee(ctx, me, &t, user, on).await
+}
+
+async fn set_assignee(
+    ctx: &MutationCtx,
+    me: Id<User>,
+    t: &Doc<Task>,
+    user: Id<User>,
+    on: bool,
+) -> Result<()> {
+    let task = t.id;
     let row = ctx
         .db
         .query::<TaskAssignee>()
@@ -913,6 +924,85 @@ pub async fn assign(ctx: &MutationCtx, task: Id<Task>, user: Id<User>, on: bool)
             log(ctx, task, me, "unassigned", user.to_string()).await?;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// Most tasks one bulk edit touches: a multi-select, not an import.
+const BULK_MAX: usize = 100;
+
+/// Bulk edit for multi-select: up to 100 tasks on one board. Moving to a column puts them at its edge in
+/// their current order (the end of an open column, the top of a closed one); tasks already there stay put.
+/// `assignee` adds that person. Each field is optional; unchanged values write nothing.
+#[mutation]
+#[allow(non_snake_case)]
+pub async fn moveMany(
+    ctx: &MutationCtx,
+    tasks: Vec<Id<Task>>,
+    status: Option<Id<TaskStatus>>,
+    priority: Option<Priority>,
+    assignee: Option<Id<User>>,
+    archived: Option<bool>,
+) -> Result<()> {
+    let user = ctx.auth.require_user()?;
+    let mut ids = tasks;
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(*id));
+    if ids.len() > BULK_MAX {
+        return Err(user_error("too_large", "Edit at most 100 tasks at once"));
+    }
+    let mut all = Vec::with_capacity(ids.len());
+    for id in &ids {
+        all.push(require_task(&ctx.db, *id, user, Perm::EDIT_WORK).await?.0);
+    }
+    let Some(first) = all.first() else {
+        return Ok(());
+    };
+    let board = first.board;
+    if all.iter().any(|t| t.board != board) {
+        return Err(user_error("not_found", "Pick tasks from one board"));
+    }
+    if let Some(status) = status {
+        let to = boards::column(&ctx.db, status).await?;
+        if to.board != board {
+            return Err(user_error("not_found", "That column isn't on this board"));
+        }
+        // Their order on the board: by column, then by rank within it.
+        let mut order = Vec::new();
+        for t in all.iter().filter(|t| t.status != status) {
+            order.push((boards::column(&ctx.db, t.status).await?.rank.clone(), t));
+        }
+        order.sort_by(|a, b| (&a.0, &a.1.rank).cmp(&(&b.0, &b.1.rank)));
+        let stale = || user_error("stale_rank", "The board changed; try again");
+        if to.category.closed() {
+            let mut next = first_rank(&ctx.db, board, status).await?;
+            for (_, t) in order.iter().rev() {
+                let rank = between(None, next.as_deref()).ok_or_else(stale)?;
+                place(ctx, t, user, &to, rank.clone()).await?;
+                next = Some(rank);
+            }
+        } else {
+            let mut prev = last_rank(&ctx.db, board, status).await?;
+            for (_, t) in &order {
+                let rank = between(prev.as_deref(), None).ok_or_else(stale)?;
+                place(ctx, t, user, &to, rank.clone()).await?;
+                prev = Some(rank);
+            }
+        }
+    }
+    for t in &all {
+        if let Some(p) = priority
+            && p != t.priority
+        {
+            log(ctx, t.id, user, "priority", format!("{p:?}").to_lowercase()).await?;
+            ctx.db.patch(t.id, json!({ "priority": p })).await?;
+        }
+        if let Some(who) = assignee {
+            set_assignee(ctx, user, t, who, true).await?;
+        }
+        if let Some(archived) = archived {
+            set_archived(ctx, t.id, archived).await?;
+        }
     }
     Ok(())
 }

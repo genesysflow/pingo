@@ -3,10 +3,19 @@
   // FLIP on every card that shifts, click to peek, keyboard moves, quick-add per column and undo.
   // Moves show at once: a local override holds the card's new place until its column's result agrees.
   import { tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { flip } from 'svelte/animate';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
-  import { api, errorMessage, useMutation, useQuery, type ColumnCards, type TaskCard } from '../data';
+  import {
+    api,
+    errorMessage,
+    useMutation,
+    useQuery,
+    type ColumnCards,
+    type Priority,
+    type TaskCard,
+  } from '../data';
   import { between } from '../logic/rank';
   import ColumnFeed from './ColumnFeed.svelte';
   import { workIcons } from './icons';
@@ -33,7 +42,10 @@
     setRoom = useMutation(api.boards.setRoom),
     addColumn = useMutation(api.boards.addColumn),
     updateColumn = useMutation(api.boards.updateColumn),
-    removeColumn = useMutation(api.boards.removeColumn);
+    removeColumn = useMutation(api.boards.removeColumn),
+    moveMany = useMutation(api.tasks.moveMany),
+    updateTask = useMutation(api.tasks.update),
+    assign = useMutation(api.tasks.assign);
 
   const feeds = $state<Record<string, ColumnCards | undefined>>({});
   /** Card id → where the user just put it, until the server's columns show the same. */
@@ -79,7 +91,50 @@
     target: { column: number; index: number } | null;
   };
   let drag = $state<Drag | null>(null);
-  let pressed: { card: TaskCard; x: number; y: number; el: HTMLElement } | null = null;
+  let pressed: { card: TaskCard; x: number; y: number; el: HTMLElement; multi: boolean } | null = null;
+  /** Multi-select: Shift/Ctrl/Cmd-click or `x` on a focused card; the toolbar acts on all of them at once. */
+  const selected = new SvelteSet<string>();
+  const picked = $derived(columns.flatMap((c) => c.cards).filter((t) => selected.has(t._id)));
+  // Cards that left the board (archived, moved away) drop out of the selection.
+  $effect(() => {
+    if (picked.length !== selected.size) {
+      const here = new Set(picked.map((t) => t._id));
+      for (const id of [...selected]) if (!here.has(id)) selected.delete(id);
+    }
+  });
+  function toggle(card: string) {
+    if (selected.has(card)) selected.delete(card);
+    else selected.add(card);
+  }
+  /** One call for the batch, one Undo that puts every card back as it was. */
+  async function bulk(
+    patch: { status?: string; priority?: Priority; assignee?: string; archived?: boolean },
+    text: string,
+  ) {
+    const was = picked.map((t) => ({ ...t }));
+    const tasks = was.map((t) => t._id);
+    try {
+      await moveMany({ tasks, ...patch });
+    } catch (e) {
+      return say(errorMessage(e));
+    }
+    selected.clear();
+    say(text, () => {
+      toast = null;
+      const undo: Promise<unknown>[] = [];
+      if (patch.archived) undo.push(moveMany({ tasks, archived: false }));
+      if (patch.status) for (const t of was) if (t.status !== patch.status) putBack(t, t.status, t.rank);
+      if (patch.priority)
+        for (const t of was)
+          if (t.priority !== patch.priority) undo.push(updateTask({ task: t._id, priority: t.priority }));
+      if (patch.assignee)
+        for (const t of was)
+          if (!t.assignees.includes(patch.assignee))
+            undo.push(assign({ task: t._id, user: patch.assignee, on: false }));
+      Promise.all(undo).catch((e) => say(errorMessage(e)));
+    });
+  }
+  const plural = (n: number) => `${n} task${n === 1 ? '' : 's'}`;
   let bodies: HTMLElement[] = $state([]);
   let mids: number[][] = [];
   let rects: DOMRect[] = [];
@@ -135,7 +190,13 @@
 
   function down(e: PointerEvent, card: TaskCard) {
     if (e.button !== 0) return;
-    pressed = { card, x: e.clientX, y: e.clientY, el: e.currentTarget as HTMLElement };
+    pressed = {
+      card,
+      x: e.clientX,
+      y: e.clientY,
+      el: e.currentTarget as HTMLElement,
+      multi: e.shiftKey || e.ctrlKey || e.metaKey,
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp, { once: true });
   }
@@ -181,7 +242,8 @@
     drag = null;
     pressed = null;
     if (!d) {
-      if (p) workUi.peek = p.card._id;
+      if (p?.multi) toggle(p.card._id);
+      else if (p) workUi.peek = p.card._id;
       return;
     }
     if (d.target) place(d.card, d.target.column, d.target.index);
@@ -191,6 +253,13 @@
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       workUi.peek = card._id;
+    } else if (e.key === 'x' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      toggle(card._id);
+    } else if (e.key === 'Escape' && selected.size) {
+      // Clear the selection first; the next Escape closes the peek as usual.
+      e.stopPropagation();
+      selected.clear();
     } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       const next = c + (e.key === 'ArrowLeft' ? -1 : 1);
@@ -348,8 +417,9 @@
                 class="work-card"
                 class:gap={drag?.target?.column === c && drag.target.index === i}
                 class:peeked={workUi.peek === card._id}
+                class:selected={selected.has(card._id)}
                 tabindex="0"
-                aria-label={`${card.key} ${card.title}`}
+                aria-label={`${card.key} ${card.title}${selected.has(card._id) ? ', selected' : ''}`}
                 animate:flip={{ duration: 160 }}
                 onpointerdown={(e) => down(e, card)}
                 onkeydown={(e) => keydown(e, card, c, i)}
@@ -434,6 +504,50 @@
     <p>{drag.card.title}</p>
   </article>
 {/if}
+{#if picked.length && board}<div class="bulk-bar" role="toolbar" aria-label="Selected tasks">
+    <strong>{picked.length} selected</strong>
+    {#if board.canEdit}<select
+        aria-label="Move selected to"
+        value=""
+        onchange={(e) => {
+          const col = board.columns.find((c) => c._id === e.currentTarget.value);
+          if (col) void bulk({ status: col._id }, `Moved ${plural(picked.length)} to ${col.name}`);
+        }}
+        ><option value="" disabled>Move to…</option>{#each board.columns as col}<option value={col._id}
+            >{col.name}</option
+          >{/each}</select
+      ><select
+        aria-label="Set priority of selected"
+        value=""
+        onchange={(e) => {
+          const p = e.currentTarget.value as Priority;
+          if (p) void bulk({ priority: p }, `Set ${plural(picked.length)} to ${p} priority`);
+        }}
+        ><option value="" disabled>Priority…</option
+        >{#each ['urgent', 'high', 'medium', 'low', 'none'] as p}<option value={p}
+            >{p[0].toUpperCase() + p.slice(1)}</option
+          >{/each}</select
+      ><select
+        aria-label="Assign selected"
+        value=""
+        onchange={(e) => {
+          const who = members.data?.find((m) => m.user === e.currentTarget.value);
+          if (who)
+            void bulk(
+              { assignee: who.user },
+              `Assigned ${who.name.split(' ')[0]} to ${plural(picked.length)}`,
+            );
+        }}
+        ><option value="" disabled>Assign…</option>{#each members.data ?? [] as m}<option value={m.user}
+            >{m.name}</option
+          >{/each}</select
+      ><button
+        class="button small"
+        onclick={() => void bulk({ archived: true }, `Archived ${plural(picked.length)}`)}>Archive</button
+      >{/if}<button class="icon-button" aria-label="Clear selection" onclick={() => selected.clear()}
+      ><Icon name="close" size={15} /></button
+    >
+  </div>{/if}
 {#if toast}<div class="toast work-undo" role="status">
     {toast.text}{#if toast.run}<button class="button small" onclick={() => toast?.run?.()}>Undo</button>{/if}
   </div>{/if}
@@ -725,5 +839,28 @@
   }
   .work-undo {
     z-index: 60;
+  }
+  .work-card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .bulk-bar {
+    position: fixed;
+    left: 50%;
+    bottom: 72px;
+    transform: translateX(-50%);
+    z-index: 55;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px 8px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--raised);
+    box-shadow: var(--shadow, 0 8px 24px rgb(0 0 0 / 0.18));
+    font-size: 13px;
+  }
+  .bulk-bar select {
+    font-size: 13px;
   }
 </style>

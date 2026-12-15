@@ -128,6 +128,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | tasks | `update` | mutation | `task, title?, priority?, due?, clearDue?, labels?` | – (EDIT_WORK; skips no-op writes) |
 | tasks | `moveTask` | mutation | `task, status, before?, after?` | new rank (EDIT_WORK; `before`/`after` = neighbours' ranks in the mover's view; `stale_rank` if out of order; neither = the column's edge: the top of a closed column, the bottom of an open one) |
 | tasks | `moveToBoard` | mutation | `task, board` | – (same space; keeps the key; same-named column, else the intake for to-do work, else the same category) |
+| tasks | `moveMany` | mutation | `tasks: Id<"tasks">[], status?, priority?, assignee?, archived?` | `null` (multi-select; EDIT_WORK on each; ≤ 100 tasks, all on one board, else `too_large` / `not_found`; a column move puts them at its edge in board order and skips tasks already there; `assignee` adds that person) |
 | tasks | `assign` | mutation | `task, user, on` | – (assignees must be space members; ≤ 10) |
 | tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |
 | tasks | `discussion` | mutation | `task` | `Id<"rooms">` (the task's comment room, created on first call; needs SEND. Comments notify the task's creator and assignees as `reply` items) |

@@ -576,6 +576,38 @@ export class WorkMock {
         this.place(t, to, rank);
         return rank;
       }
+      case 'tasks:moveMany': {
+        const ids = [...new Set(a.tasks as string[])];
+        if (ids.length > 100) fail('Edit at most 100 tasks at once');
+        const all = ids.map((id) => this.task(id));
+        if (!all.length) return null;
+        if (all.some((t) => t.board !== all[0].board)) fail('Pick tasks from one board');
+        if (a.status) {
+          const to = this.column(a.status as string);
+          if (to.board !== all[0].board) fail("That column isn't on this board");
+          // Board order (column, then rank), at the column's edge: on top of a closed one, after an open one.
+          const order = all
+            .filter((t) => t.status !== to._id)
+            .map((t) => ({ t, col: this.column(t.status).rank }))
+            .sort((x, y) => (x.col !== y.col ? (x.col < y.col ? -1 : 1) : x.t.rank < y.t.rank ? -1 : 1))
+            .map((x) => x.t);
+          const cards = this.cards(all[0].board, to._id);
+          if (closed(to.category)) {
+            let next = cards[0]?.rank;
+            for (const t of order.reverse()) this.place(t, to, (next = between(undefined, next)!));
+          } else {
+            let prev = cards.at(-1)?.rank;
+            for (const t of order) this.place(t, to, (prev = between(prev, undefined)!));
+          }
+        }
+        for (const t of all) {
+          if (a.priority) this.mutate('tasks:update', { task: t._id, priority: a.priority });
+          if (a.assignee) this.mutate('tasks:assign', { task: t._id, user: a.assignee, on: true });
+          if (typeof a.archived === 'boolean')
+            this.mutate(a.archived ? 'tasks:archive' : 'tasks:restore', { task: t._id });
+        }
+        return null;
+      }
       case 'tasks:moveToBoard': {
         const t = this.task(a.task as string);
         const b = this.board(a.board as string);

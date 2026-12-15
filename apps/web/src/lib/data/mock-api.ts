@@ -158,6 +158,16 @@ export const api = {
       'tasks:moveTask',
     ),
     moveToBoard: m<{ task: string; board: string }, null>('tasks:moveToBoard'),
+    moveMany: m<
+      {
+        tasks: string[];
+        status?: string | null;
+        priority?: Priority | null;
+        assignee?: string | null;
+        archived?: boolean | null;
+      },
+      null
+    >('tasks:moveMany'),
     assign: m<{ task: string; user: string; on: boolean }, null>('tasks:assign'),
     archive: m<{ task: string }, null>('tasks:archive'),
     restore: m<{ task: string }, null>('tasks:restore'),
