@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pingo docs spike</title>
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 46rem; padding: 0 1rem; }
+      #status { font-size: 12px; color: #666; }
+      .ProseMirror { min-height: 12rem; outline: 1px solid #ddd; padding: 1rem; border-radius: 6px; }
+      .collaboration-carets__caret { border-left: 1px solid; border-right: 1px solid; margin: 0 -1px; position: relative; }
+      .collaboration-carets__label { position: absolute; top: -1.3em; left: -1px; font-size: 11px; padding: 0 3px; color: #fff; white-space: nowrap; border-radius: 3px 3px 3px 0; }
+    </style>
+  </head>
+  <body>
+    <p id="status">connecting…</p>
+    <div id="editor"></div>
+    <script type="module" src="/src/spike/docs.ts"></script>
+  </body>
+</html>
