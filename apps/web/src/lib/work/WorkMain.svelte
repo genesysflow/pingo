@@ -1,16 +1,27 @@
 <script lang="ts">
-  // W0 prototype: the main area for the Work board, a room's Board and Docs tabs, and a page.
+  // W0 prototype: the main area for a board (on its own or in a room's Board tab), a room's Docs tab,
+  // and a page.
   import Icon from '../components/Icon.svelte';
   import Board from './Board.svelte';
   import PageView from './PageView.svelte';
   import type { Work } from './store.svelte';
   import { workNav, type WorkView } from './ui.svelte';
 
-  let { work, space, view }: { work: Work; space: string; view: WorkView } = $props();
+  let {
+    work,
+    space,
+    view,
+    rooms,
+  }: { work: Work; space: string; view: WorkView; rooms: { _id: string; name: string }[] } = $props();
+
+  const roomBoards = $derived(view.kind === 'board' && view.room ? work.boardsForRoom(view.room) : []);
+  const boardId = $derived(view.kind === 'board' ? (view.id ?? roomBoards[0]?.id) : undefined);
   const roomPages = $derived(
     view.kind === 'docs'
       ? work.pages
-          .filter((p) => p.space === space && p.room === view.room)
+          .filter(
+            (p) => p.space === space && p.room === view.room && work.page(p.parent ?? '')?.room !== view.room,
+          )
           .sort((a, b) => b.createdAt - a.createdAt)
       : [],
   );
@@ -18,9 +29,36 @@
     const p = work.createPage({ space, room });
     workNav.go({ kind: 'page', id: p.id });
   }
+  function newBoard(room?: string) {
+    const b = work.createBoard({ space, room });
+    workNav.go(room ? { kind: 'board', room, id: b.id } : { kind: 'board', id: b.id });
+  }
 </script>
 
-{#if view.kind === 'board'}{#key view.room}<Board {work} {space} room={view.room} />{/key}
+{#if view.kind === 'board'}<div class="board-view">
+    {#if view.room && roomBoards.length}<div
+        class="board-switcher"
+        role="tablist"
+        aria-label="Boards in this room"
+      >
+        {#each roomBoards as b (b.id)}<button
+            role="tab"
+            aria-selected={b.id === boardId}
+            onclick={() => workNav.go({ kind: 'board', room: view.room, id: b.id })}
+            >{b.icon} {b.name || 'Untitled board'}</button
+          >{/each}<button
+          class="new"
+          aria-label={`New board in #${work.roomName(view.room)}`}
+          onclick={() => newBoard(view.room)}><Icon name="plus" size={13} />New board</button
+        >
+      </div>{/if}
+    {#if boardId && work.board(boardId)}{#key boardId}<Board {work} id={boardId} {rooms} />{/key}
+    {:else}<div class="empty-state">
+        <h2>No board here yet</h2>
+        <p>Boards keep this room's work in one place, next to the conversation.</p>
+        <button class="button primary" onclick={() => newBoard(view.room)}>Create a board</button>
+      </div>{/if}
+  </div>
 {:else if view.kind === 'docs'}<div class="docs-list">
     <div class="docs-head">
       <h2>Pages in #{work.roomName(view.room)}</h2>
@@ -31,7 +69,8 @@
     {#each roomPages as p (p.id)}{@const who = work.person(p.author)}<button
         class="doc-row"
         onclick={() => workNav.go({ kind: 'page', id: p.id })}
-        ><Icon name="page" size={16} /><strong>{p.title || 'Untitled'}</strong><span class="muted"
+        ><span class="doc-icon">{p.icon ?? '📄'}</span><strong>{p.title || 'Untitled'}</strong><span
+          class="muted"
           >{who?.name} · {new Date(p.createdAt).toLocaleDateString(undefined, {
             month: 'short',
             day: 'numeric',
@@ -44,6 +83,37 @@
 {:else}{#key view.id}<PageView {work} {space} id={view.id} />{/key}{/if}
 
 <style>
+  .board-view {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .board-switcher {
+    display: flex;
+    gap: 4px;
+    padding: 10px 20px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .board-switcher button {
+    padding: 6px 10px;
+    border-radius: 7px 7px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  .board-switcher button[aria-selected='true'] {
+    color: var(--text);
+    font-weight: 600;
+    border-bottom-color: var(--accent);
+  }
+  .board-switcher .new {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--faint);
+  }
   .docs-list {
     flex: 1;
     overflow: auto;
@@ -81,7 +151,10 @@
     flex: 1;
     font-weight: 600;
   }
-  .doc-row span {
+  .doc-row span.muted {
     font-size: 13px;
+  }
+  .doc-icon {
+    font-size: 17px;
   }
 </style>

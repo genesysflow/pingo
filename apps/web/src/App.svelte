@@ -38,7 +38,8 @@
   initializeData();
   // W0 work prototype: demo mode only, loaded lazily so the chat bundle stays the same.
   const workMain = isDemo ? import('./lib/work/WorkMain.svelte') : null,
-    taskPanel = isDemo ? import('./lib/work/TaskPanel.svelte') : null;
+    taskPanel = isDemo ? import('./lib/work/TaskPanel.svelte') : null,
+    workSidebar = isDemo ? import('./lib/work/Sidebar.svelte') : null;
   if (isDemo) {
     loadWork();
     workUi.view = parseWorkPath(location.pathname);
@@ -151,7 +152,7 @@
     !isDemo || !workUi.view
       ? null
       : workUi.view.kind === 'board' && !workUi.view.room
-        ? 'Work'
+        ? 'Boards'
         : workUi.view.kind === 'page' && !workUi.store?.page(workUi.view.id)?.room
           ? 'Docs'
           : null,
@@ -543,15 +544,7 @@
           ><Icon name="inbox" size={16} /><span>Inbox</span>{#if inboxCount.data}<span class="count"
               >{inboxCount.data}</span
             >{/if}</button
-        >{#if isDemo}<button
-            class="nav-row"
-            class:active={view === 'chat' && workUi.view?.kind === 'board' && !workUi.view.room}
-            aria-label="Work"
-            aria-current={view === 'chat' && workUi.view?.kind === 'board' && !workUi.view.room
-              ? 'page'
-              : undefined}
-            onclick={() => goWork({ kind: 'board' })}><Icon name="board" size={16} /><span>Work</span></button
-          >{/if}
+        >
       </div>
       <div class="sidebar-scroll">
         <div class="section-label">
@@ -571,7 +564,7 @@
             >
               <button
                 class="room-link"
-                class:active={roomId === r._id && view === 'chat' && !stage}
+                class:active={roomId === r._id && view === 'chat' && !stage && !workTitle}
                 class:unread={r.unread > 0 || r.mentions > 0}
                 aria-label={r.name}
                 aria-describedby={r.unread || r.mentions ? `unread-${r._id}` : undefined}
@@ -617,26 +610,12 @@
                   >{/if}</button
               >{/each}
           </nav>{/if}
-        {#if isDemo && workUi.store}<div class="section-label">
-            <span>Docs</span><button
-              aria-label="New page"
-              title="New page"
-              onclick={() => goWork({ kind: 'page', id: workUi.store!.createPage({ space }).id })}
-              ><Icon name="plus" size={14} /></button
-            >
-          </div>
-          <nav class="room-list" aria-label="Docs">
-            {#each workUi.store.pages.filter((p) => p.space === space) as p (p.id)}<button
-                class="room-link"
-                class:active={view === 'chat' && workUi.view?.kind === 'page' && workUi.view.id === p.id}
-                aria-current={view === 'chat' && workUi.view?.kind === 'page' && workUi.view.id === p.id
-                  ? 'page'
-                  : undefined}
-                onclick={() => goWork({ kind: 'page', id: p.id })}
-                ><Icon name="page" size={15} /><span class="conversation-name">{p.title || 'Untitled'}</span
-                ></button
-              >{/each}
-          </nav>{/if}
+        {#if isDemo && workUi.store && workSidebar}{#await workSidebar then S}<S.default
+              work={workUi.store}
+              {space}
+              view={view === 'chat' ? workUi.view : null}
+              go={goWork}
+            />{/await}{/if}
         <div class="section-label">
           <span>Direct messages</span><button
             aria-label="New direct message"
@@ -699,19 +678,23 @@
         <div class="room-heading">
           <span class="header-room-icon"
             ><Icon
-              name={view === 'inbox'
-                ? 'inbox'
-                : view === 'settings'
-                  ? 'settings'
-                  : stage
-                    ? 'headphones'
-                    : currentRoom.data?.kind === 'lounge'
-                      ? 'radio'
-                      : currentRoom.data?.kind === 'dm'
-                        ? 'mail'
-                        : currentRoom.data?.kind === 'stage'
-                          ? 'radio'
-                          : 'hash'}
+              name={isDemo && workTitle && view === 'chat' && !stage
+                ? workTitle === 'Boards'
+                  ? 'board'
+                  : 'page'
+                : view === 'inbox'
+                  ? 'inbox'
+                  : view === 'settings'
+                    ? 'settings'
+                    : stage
+                      ? 'headphones'
+                      : currentRoom.data?.kind === 'lounge'
+                        ? 'radio'
+                        : currentRoom.data?.kind === 'dm'
+                          ? 'mail'
+                          : currentRoom.data?.kind === 'stage'
+                            ? 'radio'
+                            : 'hash'}
               size={17}
             /></span
           >
@@ -820,6 +803,7 @@
               work={workUi.store}
               {space}
               view={workUi.view}
+              rooms={(rooms.data ?? []).filter((r) => r.kind === 'chat' || r.kind === 'stage')}
             />{/await}{:else if currentRoom.data?.kind === 'lounge'}<Lounge
             room={currentRoom.data}
             {call}

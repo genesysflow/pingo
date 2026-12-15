@@ -7,7 +7,7 @@
   import Composer from '../components/Composer.svelte';
   import Icon from '../components/Icon.svelte';
   import Message from '../components/Message.svelte';
-  import { priorities, statuses, type Work } from './store.svelte';
+  import { priorities, type Work } from './store.svelte';
   import { workNav, workUi } from './ui.svelte';
 
   let { work, space, id }: { work: Work; space: string; id: string } = $props();
@@ -19,12 +19,8 @@
   const source = $derived(
     task?.source ? backend.state.messages.find((m) => m._id === task.source) : undefined,
   );
-  const embeddedIn = $derived(
-    Object.entries(work.embeds)
-      .filter(([, ids]) => ids.includes(id))
-      .map(([page]) => work.page(page))
-      .filter((p) => !!p),
-  );
+  const embeddedIn = $derived(work.pagesEmbedding('tasks', id));
+  const board = $derived(task ? work.board(task.board) : undefined);
   const who = $derived(work.person(task?.assignee));
   let titleInput: HTMLTextAreaElement | undefined = $state();
   // Grow the title box with its text, so long titles never scroll inside it.
@@ -84,7 +80,7 @@
             aria-label="Status"
             value={task.status}
             onchange={(e) => work.update(id, { status: e.currentTarget.value })}
-            >{#each statuses as s}<option value={s.id}>{s.name}</option>{/each}</select
+            >{#each board?.columns ?? [] as s}<option value={s.id}>{s.name}</option>{/each}</select
           >
         </dd>
         <dt>Assignee</dt>
@@ -107,11 +103,18 @@
             >{#each priorities as p, i}<option value={String(i)}>{p}</option>{/each}</select
           >
         </dd>
-        <dt>Room</dt>
+        <dt>Board</dt>
         <dd>
-          {#if task.room}<button class="text-link" onclick={() => workNav.room(task.room!)}
-              >#{work.roomName(task.room)}</button
-            >{:else}<span class="muted">None</span>{/if}
+          <select
+            aria-label="Board"
+            value={task.board}
+            onchange={(e) => work.moveToBoard(id, e.currentTarget.value)}
+            >{#each work.boardsIn(task.space) as b}<option value={b.id}
+                >{b.icon} {b.name || 'Untitled board'}</option
+              >{/each}</select
+          >{#if board?.room}<button class="text-link" onclick={() => workNav.room(board.room!)}
+              >#{work.roomName(board.room)}</button
+            >{/if}
         </dd>
       </dl>
       {#if source || embeddedIn.length}<section class="task-refs" aria-label="Referenced in">

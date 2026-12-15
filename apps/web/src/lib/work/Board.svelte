@@ -1,16 +1,35 @@
 <script lang="ts">
   // W0 prototype board: pointer drag lifted from the spike (rects measured once per drag, FLIP on every
   // card that shifts), click to peek, keyboard moves, quick-add per column and an undo toast.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
-  import { statuses, priorities, type Task, type Work } from './store.svelte';
-  import { workUi } from './ui.svelte';
+  import { pageIcons, priorities, type Task, type Work } from './store.svelte';
+  import { workNav, workUi } from './ui.svelte';
 
-  let { work, space, room }: { work: Work; space: string; room?: string } = $props();
+  let {
+    work,
+    id,
+    embedded = false,
+    rooms = [],
+  }: {
+    work: Work;
+    id: string;
+    /** Rendered inside a page: compact, with a link to the full board. */
+    embedded?: boolean;
+    /** Rooms the board can be homed in (full view only). */
+    rooms?: { _id: string; name: string }[];
+  } = $props();
 
-  const columns = $derived(statuses.map((s) => ({ ...s, cards: work.column(space, s.id, room) })));
+  const board = $derived(work.board(id));
+  const columns = $derived((board?.columns ?? []).map((c) => ({ ...c, cards: work.column(id, c.id) })));
+  let root: HTMLElement | undefined = $state();
+  let renaming = $state<string | null>(null),
+    newColumn = $state<string | null>(null),
+    iconMenu = $state(false);
+  // svelte-ignore state_referenced_locally
+  if (!embedded) work.lastBoard = id;
 
   type Drag = {
     card: Task;
@@ -138,7 +157,7 @@
   }
   function refocus(id: string) {
     // The card is a new element in its new column; focus it as soon as the DOM is updated.
-    void tick().then(() => document.querySelector<HTMLElement>(`.work-board [data-id="${id}"]`)?.focus());
+    void tick().then(() => root?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus());
   }
 
   function add(status: string) {
@@ -146,13 +165,15 @@
       adding = null;
       return;
     }
-    work.createTask({ space, title: draft, status, room });
+    work.createTask({ board: id, title: draft, status });
     draft = '';
   }
   function windowKey(e: KeyboardEvent) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undo) {
       const t = e.target;
+      // Inside a page the editor owns Ctrl+Z.
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
+      if (t instanceof HTMLElement && t.closest('[contenteditable="true"]')) return;
       e.preventDefault();
       undo.run();
     }
@@ -160,78 +181,177 @@
 </script>
 
 <svelte:window onkeydown={windowKey} />
-<div class="work-board" class:dragging={drag !== null} role="region" aria-label="Board">
-  {#each columns as col, c (col.id)}
-    <section class="work-column" aria-label={col.name}>
-      <h2>{col.name} <span class="count">{col.cards.length}</span></h2>
-      <div class="work-cards" bind:this={bodies[c]}>
-        {#each col.cards.filter((x) => x.id !== drag?.card.id) as card, i (card.id)}
-          {@const who = work.person(card.assignee)}
-          {@const comments = work.comments(card.id)}
-          <div
-            data-id={card.id}
-            role="button"
-            class="work-card"
-            class:gap={drag?.target?.column === c && drag.target.index === i}
-            class:peeked={workUi.peek === card.id}
-            tabindex="0"
-            aria-label={`${work.key(card)} ${card.title}`}
-            animate:flip={{ duration: 160 }}
-            onpointerdown={(e) => down(e, card)}
-            onkeydown={(e) => keydown(e, card, c, i)}
-          >
-            <p>{card.title}</p>
-            <footer>
-              <span class="key">{work.key(card)}</span>
-              {#if card.priority >= 2}<span class="prio" class:high={card.priority === 3}
-                  >{priorities[card.priority]}</span
-                >{/if}
-              {#if card.source}<span class="tag" title="Created from a message"
-                  ><Icon name="link" size={12} /></span
-                >{/if}
-              {#if comments}<span class="tag" title={`${comments} comments`}
-                  ><Icon name="thread" size={12} />{comments}</span
-                >{/if}
-              {#if !room && card.room}<span class="tag">#{work.roomName(card.room)}</span>{/if}
-              <span class="spacer"></span>
-              {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}
-            </footer>
+{#if board}<div
+    class="board-shell"
+    class:embedded
+    bind:this={root}
+    role="region"
+    aria-label={embedded ? `Board ${board.name || 'Untitled board'}` : 'Board'}
+  >
+    <header class="board-head">
+      {#if embedded}<button class="board-title-link" onclick={() => workNav.go({ kind: 'board', id })}
+          ><span>{board.icon}</span><strong>{board.name || 'Untitled board'}</strong><Icon
+            name="upRight"
+            size={13}
+          /></button
+        ><span class="muted">{columns.reduce((n, c) => n + c.cards.length, 0)} tasks</span>
+      {:else}<div class="icon-wrap">
+          <button class="board-icon" aria-label="Change board icon" onclick={() => (iconMenu = !iconMenu)}
+            >{board.icon}</button
+          >{#if iconMenu}<div class="icon-menu" role="group" aria-label="Board icons">
+              {#each pageIcons as icon}<button
+                  onclick={() => {
+                    work.updateBoard(id, { icon });
+                    iconMenu = false;
+                  }}>{icon}</button
+                >{/each}
+            </div>{/if}
+        </div>
+        <input
+          class="board-name"
+          aria-label="Board name"
+          placeholder="Untitled board"
+          maxlength="60"
+          value={board.name}
+          {@attach (el) => {
+            // A new board starts with its name. Not `autofocus`: Svelte skips that while the
+            // button that made the board still holds focus.
+            if (!untrack(() => work.board(id)?.name)) el.focus();
+          }}
+          oninput={(e) => work.updateBoard(id, { name: e.currentTarget.value })}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+        />
+        <label class="board-room"
+          >Shows in <select
+            aria-label="Home room"
+            value={board.room ?? ''}
+            onchange={(e) => work.updateBoard(id, { room: e.currentTarget.value || undefined })}
+            ><option value="">No room</option>{#each rooms as r}<option value={r._id}>#{r.name}</option
+              >{/each}</select
+          ></label
+        >{/if}
+    </header>
+    <div class="work-board" class:dragging={drag !== null}>
+      {#each columns as col, c (col.id)}
+        <section class="work-column" aria-label={col.name}>
+          <h2 class="column-head">
+            {#if renaming === col.id}<!-- svelte-ignore a11y_autofocus --><input
+                class="column-name"
+                aria-label="Column name"
+                value={col.name}
+                autofocus
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') renaming = null;
+                }}
+                onblur={(e) => {
+                  if (renaming === col.id) work.renameColumn(id, col.id, e.currentTarget.value);
+                  renaming = null;
+                }}
+              />{:else}<button
+                class="column-title"
+                title="Rename column"
+                ondblclick={() => (renaming = col.id)}
+                onclick={() => !embedded && (renaming = col.id)}>{col.name}</button
+              >{/if}<span class="count">{col.cards.length}</span>
+            {#if !embedded && !col.cards.length && columns.length > 1}<button
+                class="column-remove"
+                aria-label={`Remove column ${col.name}`}
+                onclick={() => work.removeColumn(id, col.id)}><Icon name="close" size={13} /></button
+              >{/if}
+          </h2>
+          <div class="work-cards" bind:this={bodies[c]}>
+            {#each col.cards.filter((x) => x.id !== drag?.card.id) as card, i (card.id)}
+              {@const who = work.person(card.assignee)}
+              {@const comments = work.comments(card.id)}
+              <div
+                data-id={card.id}
+                role="button"
+                class="work-card"
+                class:gap={drag?.target?.column === c && drag.target.index === i}
+                class:peeked={workUi.peek === card.id}
+                tabindex="0"
+                aria-label={`${work.key(card)} ${card.title}`}
+                animate:flip={{ duration: 160 }}
+                onpointerdown={(e) => down(e, card)}
+                onkeydown={(e) => keydown(e, card, c, i)}
+              >
+                <p>{card.title}</p>
+                <footer>
+                  <span class="key">{work.key(card)}</span>
+                  {#if card.priority >= 2}<span class="prio" class:high={card.priority === 3}
+                      >{priorities[card.priority]}</span
+                    >{/if}
+                  {#if card.source}<span class="tag" title="Created from a message"
+                      ><Icon name="link" size={12} /></span
+                    >{/if}
+                  {#if comments}<span class="tag" title={`${comments} comments`}
+                      ><Icon name="thread" size={12} />{comments}</span
+                    >{/if}
+                  <span class="spacer"></span>
+                  {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}
+                </footer>
+              </div>
+            {/each}
+            {#if drag?.target?.column === c && drag.target.index >= col.cards.filter((x) => x.id !== drag?.card.id).length}
+              <div class="slot"></div>
+            {/if}
+            {#if adding === col.id}
+              <!-- svelte-ignore a11y_autofocus -->
+              <input
+                class="quick-add"
+                aria-label={`New task in ${col.name}`}
+                placeholder="What needs doing?"
+                maxlength="200"
+                autofocus
+                bind:value={draft}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') add(col.id);
+                  if (e.key === 'Escape') {
+                    adding = null;
+                    draft = '';
+                  }
+                }}
+                onblur={() => add(col.id)}
+              />
+            {:else}
+              <button
+                class="add-card"
+                onclick={() => {
+                  adding = col.id;
+                  draft = '';
+                }}><Icon name="plus" size={14} />Add task</button
+              >
+            {/if}
           </div>
-        {/each}
-        {#if drag?.target?.column === c && drag.target.index >= col.cards.filter((x) => x.id !== drag?.card.id).length}
-          <div class="slot"></div>
-        {/if}
-        {#if adding === col.id}
-          <!-- svelte-ignore a11y_autofocus -->
-          <input
-            class="quick-add"
-            aria-label={`New task in ${col.name}`}
-            placeholder="What needs doing?"
-            maxlength="200"
-            autofocus
-            bind:value={draft}
-            onkeydown={(e) => {
-              if (e.key === 'Enter') add(col.id);
-              if (e.key === 'Escape') {
-                adding = null;
-                draft = '';
-              }
-            }}
-            onblur={() => add(col.id)}
-          />
-        {:else}
-          <button
-            class="add-card"
-            onclick={() => {
-              adding = col.id;
-              draft = '';
-            }}><Icon name="plus" size={14} />Add task</button
-          >
-        {/if}
-      </div>
-    </section>
-  {/each}
-</div>
+        </section>
+      {/each}
+      {#if !embedded}<div class="new-column">
+          {#if newColumn !== null}<!-- svelte-ignore a11y_autofocus --><input
+              aria-label="New column name"
+              placeholder="Column name"
+              maxlength="40"
+              autofocus
+              bind:value={newColumn}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  work.addColumn(id, newColumn ?? '');
+                  newColumn = null;
+                }
+                if (e.key === 'Escape') newColumn = null;
+              }}
+              onblur={() => {
+                work.addColumn(id, newColumn ?? '');
+                newColumn = null;
+              }}
+            />{:else}<button class="add-card" onclick={() => (newColumn = '')}
+              ><Icon name="plus" size={14} />Add column</button
+            >{/if}
+        </div>{/if}
+    </div>
+  </div>{/if}
 {#if drag}
   <article
     class="work-card ghost"
@@ -246,14 +366,159 @@
   </div>{/if}
 
 <style>
-  .work-board {
+  .board-shell {
     flex: 1;
     min-width: 0;
     display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .board-shell.embedded {
+    flex: none;
+    margin: 10px 0;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--page);
+    max-height: 460px;
+    font-size: 14px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+  .board-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 20px 2px;
+  }
+  .embedded .board-head {
+    padding: 10px 14px 0;
+  }
+  .board-title-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 2px 6px;
+    margin-left: -6px;
+    border-radius: 6px;
+  }
+  .board-title-link:hover {
+    background: var(--hover);
+  }
+  .board-head .muted {
+    font-size: 12.5px;
+  }
+  .icon-wrap {
+    position: relative;
+  }
+  .board-icon {
+    font-size: 22px;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+  }
+  .board-icon:hover {
+    background: var(--hover);
+  }
+  .icon-menu {
+    position: absolute;
+    z-index: 30;
+    top: 40px;
+    left: 0;
+    display: grid;
+    grid-template-columns: repeat(8, 32px);
+    gap: 2px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+  }
+  .icon-menu button {
+    height: 32px;
+    border-radius: 6px;
+    font-size: 18px;
+  }
+  .icon-menu button:hover {
+    background: var(--hover);
+  }
+  .board-name {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 22px;
+    font-weight: 700;
+    outline: none;
+  }
+  .board-room {
+    font-size: 13px;
+    color: var(--faint);
+  }
+  .board-room select {
+    font: inherit;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 4px;
+  }
+  .work-board {
+    flex: 1;
+    min-height: 0;
+    display: flex;
     gap: 12px;
-    padding: 16px 20px;
+    padding: 12px 20px 16px;
     overflow-x: auto;
     align-items: flex-start;
+  }
+  .embedded .work-board {
+    padding: 10px 14px 14px;
+    gap: 10px;
+  }
+  .embedded .work-column {
+    flex-basis: 230px;
+    max-height: 380px;
+  }
+  .column-title {
+    font-weight: 650;
+    border-radius: 5px;
+    padding: 0 3px;
+    margin-left: -3px;
+  }
+  .column-title:hover {
+    background: var(--hover);
+  }
+  .column-name {
+    width: 140px;
+    font: inherit;
+    font-weight: 650;
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    padding: 0 4px;
+    background: var(--surface);
+    color: var(--text);
+  }
+  .column-remove {
+    margin-left: auto;
+    color: var(--faint);
+    opacity: 0;
+  }
+  .work-column:hover .column-remove {
+    opacity: 1;
+  }
+  .new-column {
+    flex: 0 0 200px;
+  }
+  .new-column input {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--accent);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
   }
   .work-board.dragging {
     cursor: grabbing;
@@ -267,11 +532,16 @@
     background: var(--raised);
     border-radius: 12px;
   }
-  h2 {
+  /* Scoped tighter than a page's heading styles, so an embedded board looks the same as the full one. */
+  .board-shell .column-head {
     font-size: 13px;
+    line-height: 1.4;
+    font-weight: 600;
     padding: 12px 14px 8px;
     display: flex;
+    align-items: center;
     gap: 6px;
+    margin: 0;
   }
   .count {
     color: var(--faint);
@@ -303,6 +573,7 @@
   .work-card p {
     font-size: 13.5px;
     line-height: 1.35;
+    margin: 0;
   }
   footer {
     display: flex;

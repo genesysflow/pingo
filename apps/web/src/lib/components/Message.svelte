@@ -99,7 +99,7 @@
             onclick={() => (workUi.peek = t.id)}
             ><Icon name="task" size={14} /><span class="work-chip-key">{workUi.store.key(t)}</span><span
               class="work-chip-title">{t.title}</span
-            ><span class="work-chip-status">{workUi.store.status(t.status).name}</span></button
+            ><span class="work-chip-status">{workUi.store.status(t).name}</span></button
           >{:else if p}<button class="work-chip" onclick={() => workNav.go({ kind: 'page', id: p.id })}
             ><Icon name="page" size={14} /><span class="work-chip-title">{p.title || 'Untitled'}</span
             ></button
