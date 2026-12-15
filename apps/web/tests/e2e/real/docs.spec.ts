@@ -145,3 +145,58 @@ test('meeting notes from a real call: one page with attendees, and a link in the
     await Promise.all(contexts.map((context) => context.close()));
   }
 });
+
+test('a checklist becomes real tasks and a board lives inside a page, on the real server', async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  const alice = await context.newPage();
+  const errors: string[] = [];
+  alice.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await signup(alice, 'EmbedAlice');
+    await createSpace(alice);
+    await alice.getByRole('tab', { name: 'Board' }).click();
+    await alice.getByRole('button', { name: 'Create a board' }).click();
+    await expect(alice.getByRole('textbox', { name: 'Board name' })).toHaveValue('general');
+
+    await alice.getByRole('tab', { name: 'Docs' }).click();
+    await alice.locator('.docs-list').getByRole('button', { name: 'New page' }).click();
+    const title = alice.getByRole('textbox', { name: 'Page title' });
+    await title.fill('Plan');
+    await title.press('Enter');
+    await expect(prose(alice)).toBeFocused();
+    await alice.keyboard.type('/todo');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.type('Ship boards');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.type('Ship docs');
+    const list = prose(alice).locator('ul[data-type="taskList"]');
+    await list.hover();
+    await alice.getByRole('button', { name: 'Block menu' }).click();
+    await alice
+      .getByRole('menu', { name: 'Block options' })
+      .getByRole('menuitem', { name: 'Convert items to tasks' })
+      .click();
+    const chips = list.locator('.task-chip');
+    await expect(chips).toHaveCount(2);
+    await expect(chips.first()).toContainText('Ship boards');
+
+    // The room's board embedded below, with the new tasks on it.
+    await prose(alice).press('Control+End');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.type('/general');
+    await alice.keyboard.press('Enter');
+    const embed = alice.getByRole('region', { name: 'Board general' });
+    await expect(embed.getByRole('button', { name: /-1 Ship boards/ })).toBeVisible();
+    await expect(embed.getByRole('button', { name: /-2 Ship docs/ })).toBeVisible();
+
+    // Both survive a reload, from the server's copy.
+    await alice.reload();
+    await expect(prose(alice).locator('ul[data-type="taskList"] .task-chip')).toHaveCount(2);
+    await expect(alice.getByRole('region', { name: 'Board general' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

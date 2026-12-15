@@ -89,6 +89,8 @@
   const patch = (fields: { icon?: string; cover?: string }) => update({ page: id, ...fields }).catch(say);
 
   /** Where a new task goes from a page: its room's board, else the board last open, else the first. */
+  /** The board this page made, until the boards list catches up with it. */
+  let madeBoard: string | undefined;
   async function targetBoard() {
     const list = boards.data;
     if (!list) throw new Error('Boards are still loading. Try again in a moment.');
@@ -96,7 +98,7 @@
       (page?.room ? list.find((b) => b.room === page.room)?._id : undefined) ??
       list.find((b) => b._id === workUi.lastBoard)?._id ??
       list[0]?._id ??
-      (await createBoard({ space, name: 'Tasks', icon: '✅' }))
+      (madeBoard ??= await createBoard({ space, name: 'Tasks', icon: '✅' }))
     );
   }
   const targetBoardName = $derived(
@@ -105,10 +107,14 @@
       boards.data?.[0]?.name ??
       'a new board',
   );
+  /** Task creations run one at a time so a converted checklist gets keys in document order (and a missing board
+   *  is made once, not once per item). */
+  let taskQueue: Promise<unknown> = Promise.resolve();
   /** Puts a chip in now and makes the task meanwhile; the chip turns real (or back into text) when it's done. */
   function taskChip(title: string) {
     const pending = pageWork.pendingId(title);
-    void targetBoard()
+    taskQueue = taskQueue
+      .then(() => targetBoard())
       .then((board) => createTask({ board, title: title.slice(0, 200) }))
       .then((t) => ed?.patchRef(pending, { id: t.id, label: t.key }))
       .catch((e) => {

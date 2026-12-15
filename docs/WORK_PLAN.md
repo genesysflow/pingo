@@ -618,7 +618,7 @@ named test, ✗ not built, – cut):
 | Task discussion, Hop in | ✓ | ✓ (comments) | Hop in only in the mock spec |
 | Doc discussion | – | – | cut with page discussions |
 | Meeting notes | ✓ | ✓ | `real/docs.spec.ts`; `pages.meetingNotes` keys the page on room and the caller's date, race-free |
-| Docs: `[ ]` → task, board embeds | ✓ | not checked | mock `Notion-style docs` spec |
+| Docs: `[ ]` → task, board embeds | ✓ | ✓ | mock `Notion-style docs` spec; `real/docs.spec.ts` (keys follow document order: conversions run one at a time) |
 | Docs: `@` notifies | ✓ (menu; demo has nobody else to notify) | ✓ | `real/docs.spec.ts`: a mention reaches Bob's Catch up after the 10 s save |
 | Catch up: notices | ✓ | ✓ | mock `Catch up shows work notices`; `real/work.spec.ts` (assigned); due soon in `notices_tests.rs` only |
 | Command palette: tasks, pages | ✓ | ✓ | mock `the palette finds tasks and pages`; `real/work.spec.ts` (task), `real/docs.spec.ts` (page); plus "My work" and "New page" actions ("New task" isn't one) |
