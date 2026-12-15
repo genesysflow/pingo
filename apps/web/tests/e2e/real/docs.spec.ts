@@ -115,6 +115,7 @@ test('meeting notes from a real call: one page with attendees, and a link in the
     // Bob follows the link in #general without reloading the app, and gets the template from the server.
     const notes = bob.getByRole('article').filter({ hasText: 'Started meeting notes' });
     await bob.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
+    await expect(notes.locator('.work-chip.page')).toContainText('Meeting notes');
     await notes.getByRole('link', { name: /^Meeting notes · / }).click();
     await expect(bob.getByRole('textbox', { name: 'Page title' })).toHaveValue(/^Meeting notes · /);
     await expect(prose(bob)).toContainText('Attendees: NotesAlice');

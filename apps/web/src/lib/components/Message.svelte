@@ -102,6 +102,14 @@
             >{:else}<span class="work-chip-key">{l.key}</span><span class="work-chip-title">{l.title}</span
             ><span class="work-chip-status">{l.statusName}</span>{/if}</button
         >{/each}
+      {#if hasWork()}{#each m.pages ?? [] as p (p.page)}<button
+            class="work-chip page"
+            disabled={p.private}
+            onclick={() => workNav.go({ kind: 'page', id: p.page })}
+            ><span class="work-chip-icon">{p.private ? '🔒' : (p.icon ?? '📄')}</span>{#if p.private}<span
+                class="work-chip-title muted">Private page</span
+              >{:else}<span class="work-chip-title">{p.title || 'Untitled'}</span>{/if}</button
+          >{/each}{/if}
       {#if m.reactions.length}<div class="reactions">
           {#each m.reactions as r}<button
               class:mine={r.mine}

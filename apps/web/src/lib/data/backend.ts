@@ -81,7 +81,8 @@ export class MockBackend {
   private withLinks(path: string, result: unknown): unknown {
     const link = (m: MessageView): MessageView => {
       const links = this.work?.links(m._id);
-      return links ? { ...m, links } : m;
+      const pages = this.work?.pageChips(m._id);
+      return links || pages ? { ...m, links, pages } : m;
     };
     if (path === 'messages:list') {
       const r = result as PaginationResult<MessageView>;
@@ -176,6 +177,20 @@ export class MockBackend {
     if (!this.authenticated) throw new Error('Please sign in to continue.');
     const s = this.state;
     let result: unknown;
+    if (path === 'pages:meetingNotes') {
+      if (!this.work) throw new Error('Still loading. Try again in a moment.');
+      const room = this.room(str(a, 'room'));
+      const made = this.work.meetingNotes(room._id, str(a, 'date'), str(a, 'title'), room.space ?? '');
+      if (made.created) {
+        const title = str(a, 'title').replace(/[[\]]/g, '');
+        this.mutate('messages:send', {
+          room: room._id,
+          body: `Started meeting notes: [${title}](/s/${room.space}/p/${made.page})`,
+        });
+      }
+      this.notify();
+      return made;
+    }
     if (MockBackend.isWork(path)) {
       if (!this.work) throw new Error('Still loading. Try again in a moment.');
       result = this.work.mutate(path, a);

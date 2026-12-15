@@ -567,9 +567,8 @@ week-long co-editing trial is still to run.
   differs: a local TipTap document in demo mode, Yjs over `/live` (y-websocket, cursors, reconnect with a
   fresh ticket, gone and denied states) against a server. Meeting notes from the Call Pill and Stage now work
   against a server too: a dated page homed in the room, a template seeded by the client that created it, and
-  a link posted in the room. "Today's page" is found by matching its title on the client, so two locales,
-  a rename, next year's same date or two people clicking at once can still make a second page; W3 replaces
-  that with a server-side find-or-create keyed on room and day. The task peek's "Referenced in" lists the pages that mention the task. The prototype
+  a link posted in the room. (In W2 "today's page" was matched by title on the client; W3 replaced that
+  with `pages.meetingNotes`, keyed on room and the caller's date.) The task peek's "Referenced in" lists the pages that mention the task. The prototype
   store (`store.svelte.ts`) is gone.
 - Verified: `cargo test -p pingo-live` (13), `cargo test -p pingo-server` (80; 11 for docs), clippy clean;
   `bun run check` clean, `bun run test` (93); mock e2e 28/28; real e2e 13/13 (the calls test, which doesn't touch docs, failed once on the shared machine and passed twice on
@@ -612,12 +611,12 @@ named test, ✗ not built, – cut):
 | Composer: `/task`, `#` | ✓ | ✓ | same two specs |
 | Composer: `[[` pages, pasted page URLs as chips | ✗ | ✗ | |
 | Chat rendering: task chips | ✓ | ✓ | same two specs |
-| Chat rendering: page chips | ✗ | ✗ | a page link renders as a link and opens in place (`real/docs.spec.ts`) |
+| Chat rendering: page chips | ✓ | ✓ | `MessageView.pages`; mock journeys and `real/docs.spec.ts` (meeting notes) |
 | Room header tabs | ✓ | ✓ | `real/work.spec.ts`, `real/docs.spec.ts` |
 | DMs: "Create task" asks for a space | ✗ | ✗ | it uses the current space's boards |
 | Task discussion, Hop in | ✓ | ✓ (comments) | Hop in only in the mock spec |
 | Doc discussion | – | – | cut with page discussions |
-| Meeting notes | ✓ | ✓ | `real/docs.spec.ts`; today's page is matched on the client |
+| Meeting notes | ✓ | ✓ | `real/docs.spec.ts`; `pages.meetingNotes` keys the page on room and the caller's date, race-free |
 | Docs: `[ ]` → task, board embeds | ✓ | not checked | mock `Notion-style docs` spec |
 | Docs: `@` notifies | ✓ (menu; demo has nobody else to notify) | ✓ | `real/docs.spec.ts`: a mention reaches Bob's Catch up after the 10 s save |
 | Catch up: notices | ✓ | ✓ | mock `Catch up shows work notices`; `real/work.spec.ts` (assigned); due soon in `notices_tests.rs` only |

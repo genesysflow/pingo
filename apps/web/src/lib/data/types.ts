@@ -93,6 +93,8 @@ export interface MessageView {
   deleted: boolean;
   /** Task chips: tasks the message links to or was turned into. */
   links?: TaskLink[];
+  /** Pages the message links to (`/s/<space>/p/<id>`), as the reader may see them. */
+  pages?: PageLink[];
 }
 export interface InboxItem {
   _id: string;
@@ -103,6 +105,13 @@ export interface InboxItem {
   /** A comment on a task (its discussion room). */
   task?: { _id: string; key: string; title: string };
   done: boolean;
+}
+/** A page chip under a message; `private` when the reader can't open it. */
+export interface PageLink {
+  page: string;
+  private: boolean;
+  title?: string;
+  icon?: string;
 }
 /** An inbox item that isn't a message (docs/API.md `notices`). */
 export interface NoticeView {

@@ -4110,6 +4110,10 @@ button.dock-chip:hover {
 .work-chip > svg {
   color: var(--accent-text);
 }
+.work-chip-icon {
+  font-size: 14px;
+  line-height: 1;
+}
 .work-chip-key {
   font-family: var(--font-mono);
   font-size: 11.5px;

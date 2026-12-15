@@ -21,6 +21,7 @@ import type {
   PageInfo,
   PageHit,
   NoticeView,
+  PageLink,
   Profile,
 } from './types';
 
@@ -507,8 +508,34 @@ export class WorkMock {
   // Links (refs)
 
   /** Replaces a message's `link` refs with the tasks its text links to now. */
+  /** Pages each message links to, like the server's `p:` refs from `m:` sources. */
+  messagePages: Record<string, string[]> = {};
+  /** Meeting-notes pages by `room|date`, like the server's `meeting_notes`. */
+  meetings: Record<string, string> = {};
+  pageChips(message: string): PageLink[] | undefined {
+    const ids = this.messagePages[message];
+    if (!ids?.length) return undefined;
+    return ids.map((id) => {
+      const p = this.pages.find((p) => p._id === id && !p.archived);
+      return p && this.pageReadable(p)
+        ? { page: id, private: false, title: p.title, icon: p.icon }
+        : { page: id, private: true };
+    });
+  }
+  /** As `pages.meetingNotes`; the caller posts the room link when `created`. */
+  meetingNotes(room: string, date: string, title: string, space: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Dates look like 2026-12-15');
+    const key = `${room}|${date}`;
+    const existing = this.pages.find((p) => p._id === this.meetings[key] && !p.archived);
+    if (existing) return { page: existing._id, created: false };
+    const page = this.mutate('pages:create', { space, room, title, icon: '📝' }) as string;
+    this.meetings[key] = page;
+    return { page, created: true };
+  }
   indexMessage(message: string, body: string) {
     this.refs = this.refs.filter((r) => !(r.source === message && r.kind === 'link'));
+    const pages = [...body.matchAll(/\/s\/[\w-]{1,64}\/p\/([\w-]{1,64})/g)].map((m) => m[1]);
+    this.messagePages[message] = [...new Set(pages)].filter((id) => this.pages.some((p) => p._id === id));
     for (const [, slug, n] of body.matchAll(/\/s\/([\w-]{1,64})\/t\/[A-Za-z0-9]+-(\d+)/g)) {
       const space = this.host.spaceBySlug(slug);
       const t = this.tasks.find((t) => t.space === space && t.number === Number(n));

@@ -122,7 +122,8 @@ test('five work journeys: message → task, drag, peek + comment, page embed, me
   await expect(page.getByRole('region', { name: 'Call controls' })).toBeVisible();
   await page.getByRole('tab', { name: 'Chat' }).click();
   const notesMessage = page.getByRole('article').filter({ hasText: 'Started meeting notes' });
-  await notesMessage.getByRole('link', { name: /^Meeting notes · / }).click();
+  // The message carries a page chip too; the chip opens the page.
+  await notesMessage.locator('.work-chip.page').click();
   await expect(pageTitle).toHaveValue(/^Meeting notes · /);
   // The pill's button reopens the same page instead of making a second one.
   await page

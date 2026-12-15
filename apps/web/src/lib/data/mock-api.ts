@@ -223,6 +223,9 @@ export const api = {
       string
     >('pages:moveTo'),
     setRoom: m<{ page: string; room?: string | null }, null>('pages:setRoom'),
+    meetingNotes: m<{ room: string; date: string; title: string }, { page: string; created: boolean }>(
+      'pages:meetingNotes',
+    ),
     remove: m<{ page: string }, null>('pages:remove'),
     restore: m<{ page: string }, null>('pages:restore'),
   },

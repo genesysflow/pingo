@@ -25,7 +25,7 @@
   const createBoard = useMutation(api.boards.create),
     createTask = useMutation(api.tasks.create),
     createPage = useMutation(api.pages.create),
-    send = useMutation(api.messages.send);
+    openNotes = useMutation(api.pages.meetingNotes);
   const byId = $derived(new Map((pages.data ?? []).map((p) => [p._id, p])));
   const childrenOf = $derived.by(() => {
     const out = new Map<string, PageSummary[]>();
@@ -97,26 +97,31 @@
     return createTask({ board: await boardFor(room), title: title.slice(0, 200) });
   }
   /** Today's notes for a call: one page per room per day, homed in the room, with who's in the call. */
+  /** Today's notes for a call: the server keeps one page per room per day (the caller's day). Only the
+   *  caller who created it fills in the template, with who's in the call. A call outside this space's rooms
+   *  (a DM) gets a page of its own. */
   async function meetingNotes(roomId: string) {
     try {
-      // Matching against a tree that hasn't loaded would make a second page for today.
-      if (!pages.data) throw new Error('Docs are still loading. Try again in a moment.');
       const room = rooms.data?.find((r) => r._id === roomId);
-      const date = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-      const title = `Meeting notes · ${date}`;
-      const existing = pages.data?.find((p) => p.title === title && p.room === (room ? roomId : undefined));
-      if (existing) return go({ kind: 'page', id: existing._id });
-      const id = await createPage({ space, room: room ? roomId : undefined, title, icon: '📝' });
-      const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-      const attendees = [...new Set([me.data?.name ?? 'Me', ...(room?.voice ?? []).map((p) => p.name)])];
-      pageWork.seed(
-        id,
-        `<p><strong>Attendees:</strong> ${attendees.map(esc).join(', ')}</p>` +
-          '<h2>Agenda</h2><ul><li><p></p></li></ul><h2>Notes</h2><p></p><h2>Action items</h2>' +
-          '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p></p></li></ul>',
-      );
-      go({ kind: 'page', id });
-      if (room) await send({ room: roomId, body: `Started meeting notes: [${title}](/s/${space}/p/${id})` });
+      const now = new Date();
+      const title = `Meeting notes · ${now.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+      const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+        .map((n) => String(n).padStart(2, '0'))
+        .join('-');
+      const made = room
+        ? await openNotes({ room: roomId, date, title })
+        : { page: await createPage({ space, title, icon: '📝' }), created: true };
+      if (made.created) {
+        const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+        const attendees = [...new Set([me.data?.name ?? 'Me', ...(room?.voice ?? []).map((p) => p.name)])];
+        pageWork.seed(
+          made.page,
+          `<p><strong>Attendees:</strong> ${attendees.map(esc).join(', ')}</p>` +
+            '<h2>Agenda</h2><ul><li><p></p></li></ul><h2>Notes</h2><p></p><h2>Action items</h2>' +
+            '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p></p></li></ul>',
+        );
+      }
+      go({ kind: 'page', id: made.page });
     } catch (e) {
       notice(errorMessage(e));
     }
