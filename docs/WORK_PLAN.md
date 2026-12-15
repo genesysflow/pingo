@@ -580,8 +580,7 @@ week-long co-editing trial is still to run.
   gzip).
 - Deviations and cuts: one socket per open document instead of one multiplexed socket (a page view opens one
   document at a time). Not built: board presence over `/live`, task descriptions as pages, page discussions,
-  `@` mentions in pages, version history, and the page chip under a message (a meeting-notes message carries
-  a plain page link, which opens in place). The server has `pages.moveTo`, `setRoom` and `restore`, but the
+  `@` mentions in pages (built in W3), version history, and the page chip under a message (built in W3). The server has `pages.moveTo`, `setRoom` and `restore`, but the
   UI doesn't use them yet: no drag to reorder or nest in the tree, no re-homing a page, and "Delete page"
   removes the page and its subpages at once, with no confirmation or undo. No role editor exists yet, so read-only pages can't be reached
   from the UI; the Rust tests cover read-only tickets.
@@ -621,7 +620,7 @@ named test, – cut or deviation):
 | Chat rendering: task chips | ✓ | ✓ | same two specs |
 | Chat rendering: page chips | ✓ | ✓ | `MessageView.pages`; mock journeys and `real/docs.spec.ts` (meeting notes) |
 | Room header tabs | ✓ | ✓ | `real/work.spec.ts`, `real/docs.spec.ts` |
-| DMs: "Create task" asks for a space | – | – | deviation: DMs are listed inside a space's sidebar, so the task goes to the space being viewed (its room board, last board or first board); no picker |
+| DMs: "Create task" asks for a space | – | – | deviation: DMs are listed inside a space's sidebar, so the task goes to the space being viewed (its room board, last board or first board); no picker. The server lets a DM message feed any board, and only the DM's members see it in "Referenced in" (`work_tests.rs`) |
 | Task discussion, Hop in | ✓ | ✓ (comments) | Hop in only in the mock spec |
 | Doc discussion | – | – | cut with page discussions |
 | Meeting notes | ✓ | ✓ | `real/docs.spec.ts`; `pages.meetingNotes` keys the page on room and the caller's date, race-free |
