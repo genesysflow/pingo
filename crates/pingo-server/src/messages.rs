@@ -65,6 +65,10 @@ pub struct MessageView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub links: Option<Vec<crate::refs::TaskLink>>,
+    /// Page chips: pages the message links to. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pages: Option<Vec<crate::refs::PageLink>>,
 }
 #[object]
 #[derive(Clone, Debug)]
@@ -74,6 +78,11 @@ pub struct Thread {
 }
 pub async fn view(ctx: &QueryCtx, me: Id<User>, m: Doc<Message>) -> Result<MessageView> {
     let p = profiles::view(ctx, m.author).await?;
+    let (task_chips, page_chips) = if m.deleted {
+        Default::default()
+    } else {
+        crate::refs::chips(&ctx.db, me, m.id).await?
+    };
     let author = Author {
         user: p.user,
         name: p.name,
@@ -163,11 +172,8 @@ pub async fn view(ctx: &QueryCtx, me: Id<User>, m: Doc<Message>) -> Result<Messa
         reactions,
         edited_at: m.edited_at,
         deleted: m.deleted,
-        links: if m.deleted {
-            None
-        } else {
-            Some(crate::refs::links(&ctx.db, me, m.id).await?).filter(|l| !l.is_empty())
-        },
+        links: Some(task_chips).filter(|l| !l.is_empty()),
+        pages: Some(page_chips).filter(|l| !l.is_empty()),
     })
 }
 #[query]

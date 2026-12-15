@@ -545,3 +545,102 @@ pub async fn unhome(ctx: &MutationCtx, room: &Doc<Room>) -> Result<()> {
     }
     Ok(())
 }
+
+/// Which page holds a room's meeting notes for a day. A small table of its own so `pages` keeps no
+/// meeting-specific fields.
+#[table(name = "meeting_notes")]
+#[index(by_room_date = [room, date])]
+pub struct MeetingNotes {
+    pub room: Id<Room>,
+    /// The caller's local date, `YYYY-MM-DD`: "today" is the user's day, which the server can't know.
+    pub date: String,
+    pub page: Id<Page>,
+}
+
+#[object]
+#[derive(Clone, Debug)]
+pub struct MeetingNotesPage {
+    pub page: Id<Page>,
+    /// Only the caller that created the page fills in its template.
+    pub created: bool,
+}
+
+/// The room's meeting notes for `date`: the existing page, or a new one homed in the room (titled `title`)
+/// with a link posted in the room. Mutations run one at a time, so two people clicking together share
+/// one page.
+#[mutation]
+#[allow(non_snake_case)]
+pub async fn meetingNotes(
+    ctx: &MutationCtx,
+    room: Id<Room>,
+    date: String,
+    title: String,
+) -> Result<MeetingNotesPage> {
+    let user = ctx.auth.require_user()?;
+    let valid = date.len() == 10
+        && date.char_indices().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                c == '-'
+            } else {
+                c.is_ascii_digit()
+            }
+        });
+    if !valid {
+        return Err(user_error("invalid_date", "Dates look like 2026-12-15"));
+    }
+    let (r, _) = require_room(&ctx.db, room, user, Perm::VIEW).await?;
+    let space = room_space(&r)
+        .filter(|_| r.kind != RoomKind::Discussion)
+        .ok_or_else(|| user_error("not_found", "Meeting notes live in a space's rooms"))?;
+    let row = ctx
+        .db
+        .query::<MeetingNotes>()
+        .with_index(MeetingNotes::by_room_date, |q| {
+            q.eq(MeetingNotes::room, room)
+                .eq(MeetingNotes::date, date.clone())
+        })
+        .first()
+        .await?;
+    if let Some(row) = &row
+        && Readable::default()
+            .page(&ctx.db, row.page, user)
+            .await?
+            .is_some()
+    {
+        return Ok(MeetingNotesPage {
+            page: row.page,
+            created: false,
+        });
+    }
+    // None yet, or that day's page was removed: start a fresh one.
+    let page = create(
+        ctx,
+        space,
+        None,
+        Some(room),
+        title.clone(),
+        Some("📝".into()),
+    )
+    .await?;
+    match row {
+        Some(row) => ctx.db.patch(row.id, json!({ "page": page })).await?,
+        None => {
+            ctx.db.insert(MeetingNotes { room, date, page }).await?;
+        }
+    }
+    if require_room(&ctx.db, room, user, Perm::SEND).await.is_ok() {
+        let title = title.replace(['[', ']'], "");
+        crate::messages::send(
+            ctx,
+            room,
+            format!("Started meeting notes: [{title}](/s/{space}/p/{page})"),
+            None,
+            None,
+        )
+        .await?;
+    }
+    Ok(MeetingNotesPage {
+        page,
+        created: true,
+    })
+}

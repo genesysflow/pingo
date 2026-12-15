@@ -18,6 +18,12 @@ export type DataModel = {
   };
   "dm_members": { user: Id<"_users">, room: Id<"rooms">, };
   "invites": { space: Id<"spaces">, code: string, uses: number, maxUses: number | null, expiresAt: number | null, };
+  "meeting_notes": {
+    room: Id<"rooms">,
+    /** The caller's local date, `YYYY-MM-DD`: "today" is the user's day, which the server can't know. */
+    date: string,
+    page: Id<"pages">,
+  };
   "mentions": { user: Id<"_users">, message: Id<"messages">, room: Id<"rooms">, kind: InboxKind, done: boolean, };
   "messages": { room: Id<"rooms">, author: Id<"_users">, body: string, threadRoot: Id<"messages"> | null, attachments: Array<Id<"_storage">>, editedAt: number | null, deleted: boolean, };
   "notices": {
@@ -233,6 +239,12 @@ export type LiveTicket = {
   canWrite: boolean,
 };
 
+export type MeetingNotesPage = {
+  page: Id<"pages">,
+  /** Only the caller that created the page fills in its template. */
+  created: boolean,
+};
+
 export type Member = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, status: PresenceStatus, roles: Array<Id<"roles">>, };
 
 export type MessageView = {
@@ -250,6 +262,8 @@ export type MessageView = {
   deleted: boolean,
   /** Task chips: tasks the message links to or was turned into. Absent when there are none. */
   links?: Array<TaskLink>,
+  /** Page chips: pages the message links to. Absent when there are none. */
+  pages?: Array<PageLink>,
 };
 
 export type NoticeKind = "assigned" | "dueSoon" | "mentionedInPage";
@@ -279,6 +293,9 @@ export type PageInfo = {
   cover?: string,
   room?: Id<"rooms">,
 };
+
+/** A page chip under a message. Pages the reader can't open show as "Private page". */
+export type PageLink = { page: Id<"pages">, private: boolean, title?: string, icon?: string, };
 
 export type PageSummary = { _id: Id<"pages">, space: Id<"spaces">, parent?: Id<"pages">, rank: string, title: string, icon?: string, cover?: string, room?: Id<"rooms">, };
 

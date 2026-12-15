@@ -52,9 +52,11 @@ VoiceParticipant { user, name, color, muted, deafened, sharingScreen, video }
 MessageView    { _id, _creationTime, room, author: { user, name, color, avatarUrl? }, body, threadRoot?,
                  replyCount, lastReplyAt?, attachments: { id, url, name, contentType, size, width?, height? }[],
                  reactions: { emoji, count, mine: boolean }[], editedAt?, deleted,
-                 links?: TaskLink[] /* tasks it links to (/s/<space id or slug>/t/<KEY>) or was turned into */ }
+                 links?: TaskLink[] /* tasks it links to (/s/<space id or slug>/t/<KEY>) or was turned into */,
+                 pages?: PageLink[] /* pages it links to (/s/<space>/p/<id>) */ }
 TaskLink       { task, created: boolean, private: boolean /* unreadable: no key/title */, key?, title?,
                  statusName?, category?, assignees: Id<"_users">[] }
+PageLink       { page, private: boolean /* unreadable: no title/icon */, title?, icon? }
 InboxItem      { _id, kind: "mention" | "reply" | "dm", message: MessageView, room: { _id, name, kind },
                  space?: { _id, name }, task?: { _id, key, title } /* comments on a task */, done: boolean }
 NoticeView     { _id, kind: "assigned" | "dueSoon" | "mentionedInPage", actor?: { user, name, color, avatarUrl? },
@@ -164,6 +166,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | pages | `update` | mutation | `page, title?, icon?, cover?` | `null` (EDIT_WORK; `""` clears icon or cover; skips no-op writes) |
 | pages | `moveTo` | mutation | `page, parent?, before?, after?` | new rank (EDIT_WORK; `parent` empty = top level; under a new parent the subtree takes its room, and when that changes the room only the creator or MANAGE_WORK may move it; `invalid_move` into itself or a subpage; `stale_rank`) |
 | pages | `setRoom` | mutation | `page, room?` | `null` (top-level pages only, else `invalid_move`; creator or MANAGE_WORK; the subtree follows) |
+| pages | `meetingNotes` | mutation | `room, date /* the caller's local YYYY-MM-DD */, title` | `{ page, created }` (the room's notes for that day: the existing page if the caller can open it, else a new page homed in the room with icon 📝, and a "Started meeting notes" link posted in the room when the caller may send; only the caller that gets `created` fills in the template. `invalid_date`; DMs and discussions are `not_found`) |
 | pages | `remove` / `restore` | mutation | `page` | `null` (creator or MANAGE_WORK; with the subtree; a restored page whose parent is archived returns at the top level) |
 | docs | `connect` | mutation | `page` | `LiveTicket` (VIEW; `canWrite` with EDIT_WORK. Ask again before every reconnect) |
 | docs | `search` | query | `space, text` | `PageHit[]` (title and text, every word, the last as a prefix; readable pages only; ≤ 20) |
@@ -175,7 +178,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 Error codes: `not_found`, `forbidden`, `invalid_name`, `name_taken`, `invalid_invite`, `rate_limited`, `too_long`,
 `invite_required`, `email_not_allowed`, `email_not_verified`, `misconfigured` (an invalid registration setting),
 `invalid_title`, `too_large`, `stale_rank` (a move computed from an outdated view; refetch and retry), `not_empty`,
-`invalid_move`, `too_deep`, `too_many`, `invalid_cover`.
+`invalid_move`, `too_deep`, `too_many`, `invalid_cover`, `invalid_date`.
 
 ## Live documents: `/live/<page>?token=<LiveTicket.token>`
 

@@ -800,3 +800,123 @@ async fn task_page_titles(f: &Fixture, who: Id<User>, task: Id<crate::tasks::Tas
         .map(|p| p.title)
         .collect()
 }
+
+async fn meeting(
+    f: &Fixture,
+    who: Id<User>,
+    room: Id<Room>,
+    date: &str,
+) -> Result<pages::MeetingNotesPage> {
+    f.t.as_user(who)
+        .mutation::<pages::meetingNotes>((
+            room,
+            date.to_string(),
+            format!("Meeting notes · {date}"),
+        ))
+        .await
+}
+async fn room_messages(
+    f: &Fixture,
+    who: Id<User>,
+    room: Id<Room>,
+) -> Vec<crate::messages::MessageView> {
+    f.t.as_user(who)
+        .query::<crate::messages::list>((room, PaginationOpts::first(20)))
+        .await
+        .unwrap()
+        .page
+}
+
+#[tokio::test]
+async fn meeting_notes_are_one_page_per_room_and_day_with_one_link_in_the_room() {
+    let f = fixture().await;
+    let first = meeting(&f, f.ann, f.room, "2026-12-15").await.unwrap();
+    assert!(first.created);
+    // Bob clicking too, a moment later, gets the same page and doesn't seed it.
+    let again = meeting(&f, f.bob, f.room, "2026-12-15").await.unwrap();
+    assert_eq!((again.page, again.created), (first.page, false));
+    let page = info(&f, f.bob, first.page).await.page;
+    assert_eq!(page.room, Some(f.room));
+    assert_eq!(page.icon.as_deref(), Some("📝"));
+    // One link in the room, which shows a page chip.
+    let posted: Vec<_> = room_messages(&f, f.bob, f.room)
+        .await
+        .into_iter()
+        .filter(|m| m.body.starts_with("Started meeting notes"))
+        .collect();
+    assert_eq!(posted.len(), 1);
+    let chips = posted[0].pages.clone().unwrap();
+    assert_eq!(chips.len(), 1);
+    assert_eq!(chips[0].page, first.page);
+    assert_eq!(
+        chips[0].title.as_deref(),
+        Some("Meeting notes · 2026-12-15")
+    );
+    // Another day is another page; a removed day's page is replaced.
+    let next = meeting(&f, f.ann, f.room, "2026-12-16").await.unwrap();
+    assert!(next.created && next.page != first.page);
+    f.t.as_user(f.ann)
+        .mutation::<pages::remove>((first.page,))
+        .await
+        .unwrap();
+    let fresh = meeting(&f, f.bob, f.room, "2026-12-15").await.unwrap();
+    assert!(fresh.created && fresh.page != first.page);
+    // Bad dates, DMs and rooms the caller can't open are refused.
+    let err = meeting(&f, f.ann, f.room, "15/12/2026").await.unwrap_err();
+    assert_eq!(code(err), "invalid_date");
+    let dm =
+        f.t.as_user(f.ann)
+            .mutation::<crate::dms::open>((f.bob,))
+            .await
+            .unwrap();
+    assert_eq!(
+        code(meeting(&f, f.ann, dm, "2026-12-15").await.unwrap_err()),
+        "not_found"
+    );
+    let secret = private_room(&f).await;
+    assert!(meeting(&f, f.bob, secret, "2026-12-15").await.is_err());
+}
+
+#[tokio::test]
+async fn page_links_in_messages_become_chips_that_hide_private_pages() {
+    let f = fixture().await;
+    let open = page(&f, f.ann, None, None, "Roadmap").await;
+    let secret = private_room(&f).await;
+    let hidden = page(&f, f.ann, None, Some(secret), "Acquisition").await;
+    let id = send(
+        &f,
+        f.ann,
+        &format!(
+            "See [Roadmap](/s/{}/p/{open}) and /s/x/p/{hidden}, twice /s/{}/p/{open}",
+            f.space, f.space
+        ),
+    )
+    .await;
+    let mine = room_messages(&f, f.ann, f.room).await;
+    let chips = mine
+        .iter()
+        .find(|m| m.id == id)
+        .unwrap()
+        .pages
+        .clone()
+        .unwrap();
+    assert_eq!(chips.len(), 2);
+    assert!(chips.iter().all(|c| !c.private));
+    let bobs = room_messages(&f, f.bob, f.room).await;
+    let chips = bobs
+        .iter()
+        .find(|m| m.id == id)
+        .unwrap()
+        .pages
+        .clone()
+        .unwrap();
+    let hidden_chip = chips.iter().find(|c| c.page == hidden).unwrap();
+    assert!(hidden_chip.private && hidden_chip.title.is_none());
+    // Editing the link away drops the chip.
+    f.t.as_user(f.ann)
+        .mutation::<crate::messages::edit>((id, "never mind".into()))
+        .await
+        .unwrap();
+    let after = room_messages(&f, f.ann, f.room).await;
+    assert!(after.iter().find(|m| m.id == id).unwrap().pages.is_none());
+}
