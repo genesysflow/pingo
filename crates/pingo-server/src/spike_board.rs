@@ -147,8 +147,39 @@ pub async fn move_task(
     if status >= COLUMNS {
         return Err(user_error("not_found", "No such column"));
     }
-    let rank = between(before.as_deref(), after.as_deref())
+    let mut rank = between(before.as_deref(), after.as_deref())
         .ok_or_else(|| user_error("stale_rank", "The board changed; try again"))?;
+    // Two people dropping into the same gap send the same neighbours, so the bisection lands on the same
+    // key. The single writer serializes moves: if the key is taken, bisect again towards the next card.
+    for _ in 0..8 {
+        let taken = ctx
+            .db
+            .query::<SpikeTask>()
+            .with_index(SpikeTask::by_column, |q| {
+                q.eq(SpikeTask::space, t.space)
+                    .eq(SpikeTask::archived, false)
+                    .eq(SpikeTask::status, status)
+                    .eq(SpikeTask::rank, rank.clone())
+            })
+            .first()
+            .await?;
+        if taken.is_none_or(|other| other.id == task) {
+            break;
+        }
+        let next = ctx
+            .db
+            .query::<SpikeTask>()
+            .with_index(SpikeTask::by_column, |q| {
+                q.eq(SpikeTask::space, t.space)
+                    .eq(SpikeTask::archived, false)
+                    .eq(SpikeTask::status, status)
+                    .gt(SpikeTask::rank, rank.clone())
+            })
+            .first()
+            .await?;
+        rank = between(Some(&rank), next.as_ref().map(|n| n.rank.as_str()))
+            .ok_or_else(|| user_error("stale_rank", "The board changed; try again"))?;
+    }
     if t.status != status || t.rank != rank {
         ctx.db
             .patch(task, json!({ "status": status, "rank": rank }))

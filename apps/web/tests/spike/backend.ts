@@ -9,7 +9,10 @@ const root = resolve(import.meta.dirname, '../../../..');
 export class Backend {
   proc: ChildProcess | undefined;
   dir = '';
-  constructor(readonly port: string) {}
+  constructor(
+    readonly port: string,
+    readonly env: Record<string, string> = {},
+  ) {}
   get api() {
     return `http://127.0.0.1:${this.port}`;
   }
@@ -31,7 +34,11 @@ export class Backend {
         '--codegen-out',
         join(this.dir, 'gen'),
       ],
-      { cwd: root, env: { ...process.env, PINGO_UDP_PORT: '0', RUST_LOG: 'warn' }, stdio: 'ignore' },
+      {
+        cwd: root,
+        env: { ...process.env, PINGO_UDP_PORT: '0', RUST_LOG: 'warn', ...this.env },
+        stdio: 'ignore',
+      },
     );
     for (let i = 0; i < 200; i++) {
       try {
@@ -45,6 +52,14 @@ export class Backend {
   }
   kill() {
     this.proc?.kill('SIGKILL');
+  }
+  /** Graceful stop (SIGTERM), resolved once the process has exited. */
+  async stop() {
+    const proc = this.proc;
+    if (!proc || proc.exitCode !== null) return;
+    const exited = new Promise((r) => proc.once('exit', r));
+    proc.kill('SIGTERM');
+    await exited;
   }
   async dispose() {
     this.kill();

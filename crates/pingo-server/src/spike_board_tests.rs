@@ -275,3 +275,30 @@ async fn per_column_subscriptions_resend_less_than_one_board_query() {
         "only the two touched columns rerun"
     );
 }
+
+/// Two people drop different cards into the same gap at once: both moves carry the same neighbour ranks,
+/// and the cards must still end up with distinct ranks between those neighbours.
+#[tokio::test]
+async fn concurrent_drops_into_one_gap_get_distinct_ranks() {
+    let (t, ann, space) = board_fixture(10).await;
+    let cols = t.as_user(ann).query::<board>((space,)).await.unwrap();
+    let dest = cols[2].cards.clone();
+    let (before, after) = (Some(dest[0].rank.clone()), Some(dest[1].rank.clone()));
+    let r1 = t
+        .as_user(ann)
+        .mutation::<move_task>((cols[0].cards[0].id, 2, before.clone(), after.clone()))
+        .await
+        .unwrap();
+    let r2 = t
+        .as_user(ann)
+        .mutation::<move_task>((cols[1].cards[0].id, 2, before.clone(), after.clone()))
+        .await
+        .unwrap();
+    assert_ne!(r1, r2, "same gap must not produce the same rank");
+    let col = t.as_user(ann).query::<column>((space, 2)).await.unwrap();
+    let ranks: Vec<_> = col.cards.iter().map(|c| c.rank.clone()).collect();
+    assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+    // And the gap stays usable: a third card still fits between the two dropped ones.
+    let (lo, hi) = if r1 < r2 { (r1, r2) } else { (r2, r1) };
+    assert!(between(Some(&lo), Some(&hi)).is_some());
+}

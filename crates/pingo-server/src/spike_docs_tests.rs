@@ -264,3 +264,58 @@ async fn viewers_without_send_get_read_only_tokens() {
 fn inline_limit_stays_under_the_document_warning_after_base64() {
     assert!(INLINE_MAX.div_ceil(3) * 4 < 64 * 1024);
 }
+
+/// An update persisted after compaction read the page must stay as a row and still load.
+#[tokio::test]
+async fn compaction_keeps_updates_that_landed_after_its_read() {
+    let t = TestApp::with_options(options()).await.unwrap();
+    let ann = user(&t, "Ann").await;
+    let space = t
+        .as_user(ann)
+        .mutation::<spaces::create>(("Team".into(), None))
+        .await
+        .unwrap();
+    let page = t
+        .as_user(ann)
+        .mutation::<create>((space, "Spec".into()))
+        .await
+        .unwrap();
+    let doc = Doc::new();
+    let root = doc.get_or_insert_xml_fragment(pingo_live::text::FIELD);
+    let mut updates = Vec::new();
+    for word in ["one", "two", "three"] {
+        let before = doc.transact().state_vector();
+        {
+            let mut txn = doc.transact_mut();
+            let at = root.len(&txn);
+            let p = root.insert(&mut txn, at, XmlElementPrelim::empty("paragraph"));
+            p.insert(&mut txn, 0, XmlTextPrelim::new(word));
+        }
+        let u = doc.transact().encode_diff_v1(&before);
+        updates.push(u.clone());
+        t.app()
+            .mutation::<persist>((page.to_string(), Bytes::from(u), word.to_owned()))
+            .await
+            .unwrap();
+    }
+    // Compaction that read only the first two updates finishes after the third landed.
+    let merged = pingo_live::merge(&updates[..2]).unwrap();
+    t.app()
+        .mutation::<swap_snapshot>((page, 2, Some(Bytes::from(merged)), None))
+        .await
+        .unwrap();
+    let s = t.app().query::<stored>((page,)).await.unwrap();
+    assert_eq!((s.through, s.updates.len()), (2, 1));
+    let parts: Vec<Vec<u8>> = t
+        .app()
+        .action::<load>((page.to_string(),))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|b| b.to_vec())
+        .collect();
+    assert_eq!(
+        pingo_live::text_of(&parts, 1000).unwrap(),
+        "one\ntwo\nthree"
+    );
+}

@@ -216,8 +216,9 @@ pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub change: Task
 
 **Why it looks like this:**
 
-- **Fractional string ranks** (`"a0"`, `"a0V"`, …) instead of `i32 position`. A drag writes one row, never
-  renumbers a column, and two people dropping at once don't collide. One shared helper serves tasks, pages and
+- **Fractional string ranks** (`"a0"`, `"a0V"`, …) instead of `i32 position`. A drag writes one row and never
+  renumbers a column. Two people dropping into the same gap would get the same key, so the server checks
+  and bisects again (found in W0). One shared helper serves tasks, pages and
   views, in Rust and TS, with the same tests on both sides.
 - **No hot-row split.** The task row is small (title plus scalar fields). The large part, the description,
   lives in a page and the board query never reads it. A drag patches `status` and `rank` on a row of about

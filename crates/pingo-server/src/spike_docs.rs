@@ -125,10 +125,8 @@ pub async fn stored(ctx: &QueryCtx, page: Id<SpikePage>) -> Result<Stored> {
     })
 }
 
-/// File contents are only readable from actions, so loading is one.
-#[internal_action]
-pub async fn load(ctx: &ActionCtx, page: String) -> Result<Vec<Bytes>> {
-    let s = ctx.run_query::<stored>((parse(&page)?,)).await?;
+/// Snapshot (inline or file) followed by the updates after it, all from one `stored` read.
+async fn assemble(ctx: &ActionCtx, s: Stored) -> Result<Vec<Bytes>> {
     let mut out = Vec::with_capacity(s.updates.len() + 1);
     if let Some(inline) = s.inline {
         out.push(inline);
@@ -143,6 +141,13 @@ pub async fn load(ctx: &ActionCtx, page: String) -> Result<Vec<Bytes>> {
     }
     out.extend(s.updates);
     Ok(out)
+}
+
+/// File contents are only readable from actions, so loading is one.
+#[internal_action]
+pub async fn load(ctx: &ActionCtx, page: String) -> Result<Vec<Bytes>> {
+    let s = ctx.run_query::<stored>((parse(&page)?,)).await?;
+    assemble(ctx, s).await
 }
 
 #[internal_mutation]
@@ -203,8 +208,10 @@ pub async fn persist(ctx: &MutationCtx, page: String, update: Bytes, text: Strin
 /// Folds updates into one snapshot. CRDT merging and file writes happen here, outside the single writer.
 #[internal_action]
 pub async fn compact(ctx: &ActionCtx, page: Id<SpikePage>) -> Result<()> {
-    let parts = ctx.run_action::<load>((page.to_string(),)).await?;
+    // One read for both what gets folded and how far: a flush landing meanwhile stays as an update row.
     let s = ctx.run_query::<stored>((page,)).await?;
+    let through = s.last_seq;
+    let parts = assemble(ctx, s).await?;
     let raw: Vec<Vec<u8>> = parts.iter().map(|b| b.to_vec()).collect();
     let merged = pingo_live::merge(&raw).map_err(|e| Error::msg(e.to_string()))?;
     let (inline, file) = if merged.len() <= INLINE_MAX {
@@ -216,7 +223,7 @@ pub async fn compact(ctx: &ActionCtx, page: Id<SpikePage>) -> Result<()> {
             .await?;
         (None, Some(id))
     };
-    ctx.run_mutation::<swap_snapshot>((page, s.last_seq, inline, file))
+    ctx.run_mutation::<swap_snapshot>((page, through, inline, file))
         .await
 }
 
@@ -377,7 +384,15 @@ impl LiveBackend {
 }
 
 pub fn mount(app: RxFerrix, routes: axum::Router<App>) -> RxFerrix {
-    let (backend, hub, live) = live(HubConfig::default());
+    // Spike only: durability tests shorten the flush interval.
+    let flush_every = std::env::var("PINGO_LIVE_FLUSH_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map_or(Duration::from_secs(10), Duration::from_millis);
+    let (backend, hub, live) = live(HubConfig {
+        flush_every,
+        ..Default::default()
+    });
     app.app_routes(routes.merge(live)).on_start(move |app| {
         let backend = backend.clone();
         let hub = hub.clone();
