@@ -208,9 +208,9 @@ pub struct Task {
 #[table(name = "task_assignees")] #[index(by_user_open = [user, open])] #[index(by_task = [task])]
 pub struct TaskAssignee { pub task: Id<Task>, pub user: Id<User>, pub space: Id<Space>, pub open: bool }
 
-/// Saved views: a board or list over a filter. Room tabs are views with `room` set.
-#[table(name = "task_views")] #[index(by_space = [space])] #[index(by_room = [room])]
-pub struct TaskView { pub space: Id<Space>, pub room: Option<Id<Room>>, pub owner: Option<Id<User>> /* None = shared */,
+/// Saved views: a list, calendar or filtered layout over one board or the whole space.
+#[table(name = "task_views")] #[index(by_space = [space])] #[index(by_board = [board])]
+pub struct TaskView { pub space: Id<Space>, pub board: Option<Id<Board>>, pub owner: Option<Id<User>> /* None = shared */,
                       pub name: String, pub layout: ViewLayout /* Board|List|Calendar */, pub filter: TaskFilter,
                       pub group_by: GroupBy /* Status|Assignee|Priority|None */ }
 
@@ -425,10 +425,11 @@ browser/desktop ──WSS /live──► LiveHub (pingo-live, in pingo-server)
 
 `App.svelte` routes by hand today (`/s/<slug>/r/<id>`, `/catch-up`, `/settings`). It gains:
 
-- `/s/<slug>/r/<id>/board` and `/s/<slug>/r/<id>/docs`, for the room tabs;
+- `/s/<slug>/r/<id>/board[/<boardId>]` and `/s/<slug>/r/<id>/docs`, for the room tabs;
+- `/s/<slug>/b/<boardId>`, any board, including ones with no home room;
 - `/s/<slug>/t/<KEY-N>`, a full task view (also opened as a peek in the right panel);
 - `/s/<slug>/p/<pageId>`, a page;
-- `/s/<slug>/work`, the space board (default view) and saved views (`?view=<id>`);
+- saved views as `?view=<id>` on a board or space route;
 - `/my-work`.
 
 `view` grows from `'chat' | 'inbox' | 'settings'` to include `'board' | 'page' | 'mywork'`. App.svelte is already
