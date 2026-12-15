@@ -170,57 +170,56 @@ pub struct Notice { pub user: Id<User>, pub kind: NoticeKind, pub actor: Option<
 
 ## 4. Tasks
 
-### 4.1 Data model (proposed)
+### 4.1 Data model (as built in W1; `crates/pingo-server/src/boards.rs`, `tasks.rs`)
 
 ```rust
-/// Per-space settings and the task-number counter; one small row, written once per task creation.
+/// Per-space key prefix. Every card read depends on it, so it changes only on a rename, never per task.
 #[table(name = "task_settings")] #[index(by_space = [space])]
-pub struct TaskSettings { pub space: Id<Space>, pub prefix: String /* "ACME" */, pub next_number: u32 }
+pub struct TaskSettings { pub space: Id<Space>, pub prefix: String /* "FW", from the space name */ }
 
-/// A space has many boards (revised after the W0 prototype; see §11.1). A board may show up in one
-/// room's Board tab; standalone boards (a roadmap) live in the sidebar.
-#[table(name = "boards")] #[index(by_space = [space])] #[index(by_room = [room])]
-pub struct Board { pub space: Id<Space>, pub name: String, pub icon: String,
-                   pub room: Option<Id<Room>>, pub intake: Option<Id<TaskStatus>> /* where new tasks land */ }
+/// The task-number counter, in its own table so a new task doesn't rerun every open column.
+#[table(name = "task_counters")] #[index(by_space = [space])]
+pub struct TaskCounter { pub space: Id<Space>, pub next_number: u32 }
+
+/// A space has many boards (§11.1, revised). A board may show up in one room's Board tab and then takes
+/// that room's access; standalone boards (a roadmap) live in the sidebar.
+#[table(name = "boards")] #[index(by_space_rank = [space, archived, rank])] #[index(by_room = [room])]
+pub struct Board { pub space: Id<Space>, pub name: String, pub icon: String, pub room: Option<Id<Room>>,
+                   pub intake: Option<Id<TaskStatus>> /* where new tasks land */, pub rank: String,
+                   pub created_by: Id<User>, pub archived: bool }
 
 /// Columns are per board. Category drives "done" semantics, moves between boards, burn-down later, and My work.
 #[table(name = "task_statuses")] #[index(by_board_rank = [board, rank])]
 pub struct TaskStatus { pub board: Id<Board>, pub name: String, pub category: StatusCategory /* Todo|Doing|Done|Canceled */,
-                        pub color: String, pub rank: String }
+                        pub rank: String }
 
 #[table(name = "tasks")]
 #[index(by_space_number = [space, number])]
-#[index(by_board_status_rank = [board, archived, restricted, status, rank])]   // open columns, ordered by hand
-#[index(by_board_status_done = [board, archived, restricted, status, done_at])] // Done/Canceled columns, newest first
+#[index(by_board_status_rank = [board, archived, status, rank])]   // every column, ordered by hand
 #[index(by_parent = [parent])]
+#[index(by_source_message = [source_message])]
 #[search_index(search_title, search = title, filter = [space])]
-#[aggregate(tasks_per_status, group = [board, archived, restricted, status])]  // counts without reading cards
+#[aggregate(tasks_per_status, group = [board, archived, status])]  // counts without reading cards
 pub struct Task {
     pub space: Id<Space>, pub board: Id<Board>, pub number: u32, pub title: String /* ≤ 200 */,
     pub status: Id<TaskStatus>, pub rank: String /* fractional index */,
-    pub done_at: Option<f64>,            // set on entering a Done/Canceled status; those columns sort by it
-    pub restricted: bool,                // private, or homed in a private room (§3.1)
-    pub parent: Option<Id<Task>>,        // the room comes from the board, so moving boards moves it
+    pub done_at: Option<f64>,            // set on entering a closed (Done/Canceled) column
+    pub parent: Option<Id<Task>>,
     pub priority: Priority /* None|Low|Medium|High|Urgent */, pub due: Option<f64>, pub labels: Vec<String>,
-    pub created_by: Id<User>, pub source_message: Option<Id<Message>>,
-    pub page: Option<Id<Page>>,          // description: a full doc (§5), created on first edit
-    pub discussion: Option<Id<Room>>,    // §3.2
-    pub private: bool, pub participants: Vec<Id<User>>, pub archived: bool,
+    pub assignees: Vec<Id<User>>,        // denormalized for the card; task_assignees is the index
+    pub created_by: Id<User>, pub source_message: Option<Id<Message>>, pub archived: bool,
+    // Later: page (description doc, W2), discussion (§3.2, next W1 slice), private + participants (deferred).
 }
 
 /// Join table: Vec fields can't be indexed. Powers "My work" and the assignee filter.
 #[table(name = "task_assignees")] #[index(by_user_open = [user, open])] #[index(by_task = [task])]
 pub struct TaskAssignee { pub task: Id<Task>, pub user: Id<User>, pub space: Id<Space>, pub open: bool }
 
-/// Saved views: a list, calendar or filtered layout over one board or the whole space.
-#[table(name = "task_views")] #[index(by_space = [space])] #[index(by_board = [board])]
-pub struct TaskView { pub space: Id<Space>, pub board: Option<Id<Board>>, pub owner: Option<Id<User>> /* None = shared */,
-                      pub name: String, pub layout: ViewLayout /* Board|List|Calendar */, pub filter: TaskFilter,
-                      pub group_by: GroupBy /* Status|Assignee|Priority|None */ }
-
-/// History for the activity log and undo. Append-only, never read by the board query.
+/// History for the activity log. Append-only, never read by the board query.
 #[table(name = "task_events")] #[index(by_task = [task])]
-pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub change: TaskChange }
+pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub kind: String, pub detail: String }
+
+// Not built yet: task_views (saved views: list, calendar, filters), later in W1.
 ```
 
 **Why it looks like this:**
@@ -237,9 +236,10 @@ pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub change: Task
   write. The proposal is `tasks.column(view, status)`: one subscription per column, 4–8 per board, far below
   the 1,024 limit. A move then reruns only the two columns it touches. Each column reads `take(200)` plus the
   aggregate count, and more cards page in on scroll. The spike measures both shapes on a 500-card board.
-- **Done doesn't grow forever.** Archived cards are outside the board's index prefix. Done and Canceled
-  columns read `by_board_status_done` newest first with `take(50)` and a "Show older" link, so they show what
-  was finished recently, not the 200 lowest ranks.
+- **Done doesn't grow forever.** Archived cards are outside the board's index prefix. A card entering a
+  closed column (Done, Canceled) lands at its top, so rank order there is "recently finished first" and the
+  same `take(200)` reads the newest, without a second index. (The plan had a `done_at` index; W1 didn't need
+  it.) Older cards page in on scroll.
 - **The key is per space** (`ACME-42`), taken from `task_settings` in the same mutation. The single writer
   makes it race-free. It survives moving a task to another board, so links and chips never break.
 - **Several boards per space, columns per board** (user request after the W0 prototype). Indexes are

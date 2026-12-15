@@ -429,3 +429,149 @@ async fn the_migration_grants_edit_work_where_everyone_can_send() {
             .unwrap();
     assert_eq!(quiet.roles[0].perms, Perm::VIEW.bits());
 }
+
+#[tokio::test]
+async fn nothing_crosses_spaces_or_boards() {
+    let f = fixture().await;
+    let b = board(&f, f.ann, "Design", None).await;
+    let other = board(&f, f.ann, "Releases", None).await;
+    let elsewhere =
+        f.t.as_user(f.ann)
+            .mutation::<spaces::create>(("Elsewhere".into(), None))
+            .await
+            .unwrap();
+    let far =
+        f.t.as_user(f.ann)
+            .mutation::<boards::create>((elsewhere, "Far".into(), None, None))
+            .await
+            .unwrap();
+    let far_room =
+        f.t.as_user(f.ann)
+            .query::<rooms::list>((elsewhere,))
+            .await
+            .unwrap()[0]
+            .id;
+    let far_msg =
+        f.t.as_user(f.ann)
+            .mutation::<messages::send>((far_room, "elsewhere".into(), None, None))
+            .await
+            .unwrap();
+    let far_task = {
+        let info =
+            f.t.as_user(f.ann)
+                .query::<boards::get>((far,))
+                .await
+                .unwrap();
+        task(&f, f.ann, &info, "Far away").await
+    };
+    let t = task(&f, f.ann, &b, "Here").await;
+    let ann = f.t.as_user(f.ann);
+    let create = |status, parent, source| {
+        ann.mutation::<tasks::create>((
+            b.board.id,
+            "x".into(),
+            status,
+            None,
+            None,
+            None,
+            None,
+            parent,
+            source,
+        ))
+    };
+    // Another board's column, a parent in another space, a message from another space.
+    for err in [
+        create(Some(other.columns[0].id), None, None).await,
+        create(None, Some(far_task.id), None).await,
+        create(None, None, Some(far_msg)).await,
+    ] {
+        assert_eq!(code(err.unwrap_err()), "not_found");
+    }
+    let errors = [
+        f.t.as_user(f.ann)
+            .mutation::<tasks::moveToBoard>((t.id, far))
+            .await,
+        f.t.as_user(f.ann)
+            .mutation::<tasks::moveTask>((t.id, other.columns[1].id, None, None))
+            .await
+            .map(|_| ()),
+        f.t.as_user(f.ann)
+            .mutation::<boards::update>((b.board.id, None, None, Some(other.columns[0].id)))
+            .await,
+        f.t.as_user(f.ann)
+            .mutation::<boards::setRoom>((b.board.id, Some(far_room)))
+            .await,
+    ];
+    for err in errors {
+        assert_eq!(code(err.unwrap_err()), "not_found");
+    }
+    // Bob, who isn't in Elsewhere, can't find its tasks by number.
+    let err =
+        f.t.as_user(f.bob)
+            .query::<tasks::find>((elsewhere, 1))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+}
+
+#[tokio::test]
+async fn rehoming_into_a_private_room_hides_the_board_and_its_tasks() {
+    let f = fixture().await;
+    let secret = private_room(&f).await;
+    let b = board(&f, f.ann, "Plans", None).await;
+    let open = board(&f, f.ann, "Open", None).await;
+    let t = task(&f, f.ann, &b, "Plan the offsite").await;
+    let mover = task(&f, f.bob, &open, "Bob's card").await;
+    f.t.as_user(f.ann)
+        .mutation::<tasks::assign>((t.id, f.bob, true))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.t.as_user(f.bob)
+            .query::<tasks::mine>(())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    f.t.as_user(f.ann)
+        .mutation::<boards::setRoom>((b.board.id, Some(secret)))
+        .await
+        .unwrap();
+    // Bob is still assigned, but the board is out of his reach now.
+    assert!(
+        f.t.as_user(f.bob)
+            .query::<tasks::mine>(())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let err = f.t.as_user(f.bob).query::<tasks::get>((t.id,)).await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<tasks::moveToBoard>((mover.id, b.board.id))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    let listed =
+        f.t.as_user(f.bob)
+            .query::<boards::list>((f.space,))
+            .await
+            .unwrap();
+    assert_eq!(
+        listed.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+        ["Open"]
+    );
+    // Back to no home room: visible again.
+    f.t.as_user(f.ann)
+        .mutation::<boards::setRoom>((b.board.id, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.t.as_user(f.bob)
+            .query::<tasks::mine>(())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}

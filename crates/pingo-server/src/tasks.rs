@@ -19,12 +19,21 @@ pub enum Priority {
     Urgent,
 }
 
-/// Per-space key prefix and number counter: one small row, written once per task creation.
+/// Per-space key prefix. Every card read depends on it, so it changes only when someone renames the
+/// prefix, never per task.
 #[table(name = "task_settings")]
 #[index(by_space = [space])]
 pub struct TaskSettings {
     pub space: Id<Space>,
     pub prefix: String,
+}
+
+/// Per-space task number counter, written on every creation. Its own table, read only by `create`,
+/// so a new task doesn't rerun every open column in the space.
+#[table(name = "task_counters")]
+#[index(by_space = [space])]
+pub struct TaskCounter {
+    pub space: Id<Space>,
     pub next_number: u32,
 }
 
@@ -512,13 +521,31 @@ pub async fn create(
     }
     let assignees = check_assignees(&ctx.db, b.space, assignees.unwrap_or_default()).await?;
     // The single writer makes the counter race-free.
-    let (number, prefix) = match settings(&ctx.db, b.space).await? {
-        Some(s) => {
+    let counter = ctx
+        .db
+        .query::<TaskCounter>()
+        .with_index(TaskCounter::by_space, |q| q.eq(TaskCounter::space, b.space))
+        .first()
+        .await?;
+    let number = match counter {
+        Some(c) => {
             ctx.db
-                .patch(s.id, json!({ "nextNumber": s.next_number + 1 }))
+                .patch(c.id, json!({ "nextNumber": c.next_number + 1 }))
                 .await?;
-            (s.next_number, s.prefix.clone())
+            c.next_number
         }
+        None => {
+            ctx.db
+                .insert(TaskCounter {
+                    space: b.space,
+                    next_number: 2,
+                })
+                .await?;
+            1
+        }
+    };
+    let prefix = match settings(&ctx.db, b.space).await? {
+        Some(s) => s.prefix.clone(),
         None => {
             let space = ctx
                 .db
@@ -530,10 +557,9 @@ pub async fn create(
                 .insert(TaskSettings {
                     space: b.space,
                     prefix: prefix.clone(),
-                    next_number: 2,
                 })
                 .await?;
-            (1, prefix)
+            prefix
         }
     };
     let closed = status.category.closed();

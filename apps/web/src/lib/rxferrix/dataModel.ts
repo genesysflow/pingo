@@ -55,8 +55,9 @@ export type DataModel = {
     /** Not archived and not in a closed column. */
     open: boolean,
   };
+  "task_counters": { space: Id<"spaces">, nextNumber: number, };
   "task_events": { task: Id<"tasks">, actor: Id<"_users">, kind: string, detail: string, };
-  "task_settings": { space: Id<"spaces">, prefix: string, nextNumber: number, };
+  "task_settings": { space: Id<"spaces">, prefix: string, };
   "task_statuses": { board: Id<"boards">, name: string, category: StatusCategory, rank: string, };
   "tasks": {
     space: Id<"spaces">,

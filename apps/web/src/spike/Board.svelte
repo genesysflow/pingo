@@ -4,7 +4,7 @@
   import { setupRxFerrix, useMutation, useQuery } from '@rxferrix/svelte';
   import { flip } from 'svelte/animate';
   import { boardApi, COLUMNS, NAMES, type Card, type Column } from './board-api';
-  import { between } from './rank';
+  import { between } from '../lib/logic/rank';
 
   let {
     server,

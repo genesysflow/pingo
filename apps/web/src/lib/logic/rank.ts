@@ -1,4 +1,4 @@
-// Fractional ranks, the TypeScript twin of crates/pingo-server/src/spike_rank.rs (same vectors in tests).
+// Fractional ranks, the TypeScript twin of crates/pingo-server/src/rank.rs (same vectors in tests).
 // Clients use it to place a dropped card optimistically before the server confirms the same rank.
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const value = (c: string) => DIGITS.indexOf(c);

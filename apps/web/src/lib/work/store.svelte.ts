@@ -4,7 +4,7 @@ import { createSubscriber } from 'svelte/reactivity';
 import { backend } from '../data/hooks.svelte';
 import { people } from '../data/seed';
 import type { MessageView, Room } from '../data/types';
-import { between } from '../../spike/rank';
+import { between } from '../logic/rank';
 
 /** A column's category drives "done" semantics wherever a task shows up (chips, My work, notices). */
 export type Category = 'todo' | 'doing' | 'done';

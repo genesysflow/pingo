@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { between, valid } from '../src/spike/rank';
+import { between, valid } from '../src/lib/logic/rank';
 
-// Same vectors as spike_rank.rs.
+// Same vectors as crates/pingo-server/src/rank.rs.
 const VECTORS: [string | undefined, string | undefined, string][] = [
   [undefined, undefined, 'V'],
   ['V', undefined, 'W'],

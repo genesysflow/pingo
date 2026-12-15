@@ -126,12 +126,14 @@ fn valid_icon(icon: &str) -> Result<String> {
     Ok(icon.into())
 }
 
-/// Whether `user` may read a board homed in `room`. A deleted room no longer restricts anything.
+/// Whether `user` may read a board homed in `room`. Fails closed if the room is gone: deleting a room
+/// unhomes or archives its boards in the same mutation, so a dangling home means that was missed.
 async fn room_allows(db: &QueryDb, room: Option<Id<Room>>, user: Id<User>) -> Result<bool> {
     let Some(room) = room else { return Ok(true) };
     match db.get(room).await? {
         Some(r) if r.private => Ok(require_room(db, room, user, Perm::VIEW).await.is_ok()),
-        _ => Ok(true),
+        Some(_) => Ok(true),
+        None => Ok(false),
     }
 }
 
