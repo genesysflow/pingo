@@ -135,6 +135,30 @@ pub async fn pages(
     Ok(made.into_iter().map(|(id, _, _)| id).collect())
 }
 
+/// Upload URLs per `imports.uploadUrls` call.
+pub const MAX_UPLOADS: u32 = 50;
+
+/// Upload URLs for an import's images and attachments. `files.generateUploadUrl` gives one per call at a pace
+/// meant for people attaching files; an export can hold hundreds. Each URL works once, for an hour.
+#[mutation]
+#[allow(non_snake_case)]
+pub async fn uploadUrls(ctx: &MutationCtx, space: Id<Space>, count: u32) -> Result<Vec<String>> {
+    let user = ctx.auth.require_user()?;
+    require_perm(&ctx.db, space, user, Perm::EDIT_WORK).await?;
+    if count == 0 || count > MAX_UPLOADS {
+        return Err(user_error(
+            "too_many",
+            "Ask for 1 to 50 upload URLs at a time",
+        ));
+    }
+    rate_limit(ctx, user, "import-upload", 20).await?;
+    let mut urls = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        urls.push(ctx.storage.generate_upload_url().await?);
+    }
+    Ok(urls)
+}
+
 fn clamp(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }

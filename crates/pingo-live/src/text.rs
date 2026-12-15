@@ -17,7 +17,20 @@ fn inline_text(tag: &str, el: &yrs::XmlElementRef, txn: &impl ReadTxn) -> Option
                 .map(|v| v.to_string(txn))
                 .unwrap_or_default(),
         ),
-        "image" => Some(String::new()),
+        _ => None,
+    }
+}
+
+/// Images and files are atoms with no text of their own: search finds them by name (an image by its alt text).
+fn file_text(tag: &str, el: &yrs::XmlElementRef, txn: &impl ReadTxn) -> Option<String> {
+    let attr = |name: &str| {
+        el.get_attribute(txn, name)
+            .map(|v| v.to_string(txn))
+            .filter(|v| !v.is_empty())
+    };
+    match tag {
+        "image" => Some(attr("alt").or_else(|| attr("name")).unwrap_or_default()),
+        "file" => Some(attr("name").unwrap_or_default()),
         _ => None,
     }
 }
@@ -30,6 +43,13 @@ fn walk<F: XmlFragment>(node: &F, txn: &impl ReadTxn, out: &mut String) {
                 let tag = el.tag().clone();
                 if let Some(text) = inline_text(&tag, &el, txn) {
                     out.push_str(&text);
+                    continue;
+                }
+                if let Some(text) = file_text(&tag, &el, txn) {
+                    if !text.is_empty() {
+                        out.push_str(&text);
+                        out.push('\n');
+                    }
                     continue;
                 }
                 walk(&el, txn, out);
@@ -166,6 +186,27 @@ mod tests {
         assert_eq!(
             refs(&doc.transact()),
             ["t:task1", "p:page1", "u:user1", "b:board1"]
+        );
+    }
+
+    #[test]
+    fn images_and_files_are_found_by_name() {
+        let doc = Doc::new();
+        let root = doc.get_or_insert_xml_fragment(FIELD);
+        {
+            let mut txn = doc.transact_mut();
+            let img = root.insert(&mut txn, 0, XmlElementPrelim::empty("image"));
+            img.insert_attribute(&mut txn, "file", "f1");
+            img.insert_attribute(&mut txn, "name", "IMG_2041.png");
+            img.insert_attribute(&mut txn, "alt", "Release diagram");
+            let file = root.insert(&mut txn, 1, XmlElementPrelim::empty("file"));
+            file.insert_attribute(&mut txn, "name", "budget-2027.xlsx");
+            let p = root.insert(&mut txn, 2, XmlElementPrelim::empty("paragraph"));
+            p.insert(&mut txn, 0, XmlTextPrelim::new("after"));
+        }
+        assert_eq!(
+            plain_text(&doc.transact(), 1024),
+            "Release diagram\nbudget-2027.xlsx\nafter"
         );
     }
 

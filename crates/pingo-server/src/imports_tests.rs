@@ -216,3 +216,35 @@ async fn a_big_document_arrives_as_an_upload_and_stays_in_file_storage() {
     assert!(s.parts[0].inline.is_some() && s.parts[0].file.is_none());
     assert!(f.t.storage().get(carrier).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn upload_urls_come_in_batches_for_editors_only() {
+    let f = fixture().await;
+    let urls =
+        f.t.as_user(f.ann)
+            .mutation::<imports::uploadUrls>((f.space, 50))
+            .await
+            .unwrap();
+    assert_eq!(urls.len(), 50);
+    assert!(
+        urls.iter()
+            .all(|u| u.contains("/api/storage/upload?token="))
+    );
+    assert_eq!(
+        urls.iter().collect::<std::collections::HashSet<_>>().len(),
+        50,
+        "each one distinct"
+    );
+    for (who, count, expected) in [
+        (f.ann, 51, "too_many"),
+        (f.ann, 0, "too_many"),
+        (f.eve, 1, "forbidden"),
+    ] {
+        let err =
+            f.t.as_user(who)
+                .mutation::<imports::uploadUrls>((f.space, count))
+                .await
+                .unwrap_err();
+        assert_eq!(code(err), expected);
+    }
+}

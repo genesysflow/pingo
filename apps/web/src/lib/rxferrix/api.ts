@@ -61,6 +61,11 @@ export const api = {
      * over either. The space's tree must stay within what `pages.tree` reads.
      */
     pages: makeFunctionReference<"mutation", { space: Id<"spaces">, items: Array<NewPage>, }, Array<Id<"pages">>>("mutation", "imports:pages"),
+    /**
+     * Upload URLs for an import's images and attachments. `files.generateUploadUrl` gives one per call at a pace
+     * meant for people attaching files; an export can hold hundreds. Each URL works once, for an hour.
+     */
+    uploadUrls: makeFunctionReference<"mutation", { space: Id<"spaces">, count: number, }, Array<string>>("mutation", "imports:uploadUrls"),
   },
   inbox: {
     count: makeFunctionReference<"query", Record<string, never>, number>("query", "inbox:count"),
