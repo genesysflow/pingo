@@ -473,3 +473,35 @@ test('keyboard: C adds a task to the intake column, S/A/P/D/L jump to the peek f
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   }
 });
+
+test('Catch up shows work notices: assigned, due soon and a page mention, each opening its subject', async ({
+  page,
+}) => {
+  await page.goto('/catch-up');
+  await page.getByRole('tab', { name: 'Work' }).click();
+  const notices = page.locator('.inbox-card.notice');
+  await expect(notices).toHaveCount(3);
+  await expect(notices.nth(0)).toContainText('Tasks and docs in Pingo is due');
+  await expect(notices.nth(1)).toContainText('Maya Chen assigned you');
+  await expect(notices.nth(2)).toContainText('Sofia Reyes mentioned you in');
+  // A page mention opens the page; a task notice opens the peek.
+  await notices.nth(2).getByRole('button', { name: 'Open page' }).click();
+  await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Release checklist');
+  await page.getByRole('button', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('tab', { name: 'Work' }).click();
+  await notices.nth(1).getByRole('button', { name: 'Open task' }).click();
+  await expect(
+    page.getByRole('complementary', { name: /^Task FW-/ }).getByRole('textbox', { name: 'Task title' }),
+  ).toHaveValue('Friday demo: the new direction');
+  await page.getByRole('button', { name: 'Close task' }).click();
+  // Done takes it out of the list and the badge.
+  // (Read once back in Catch up: the room behind the peek marks the mentions it shows as read.)
+  const badge = page.getByRole('button', { name: 'Inbox', exact: true }).locator('.count');
+  await page.getByRole('button', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('tab', { name: 'Work' }).click();
+  await expect(notices).toHaveCount(3);
+  const before = Number(await badge.textContent());
+  await notices.nth(0).getByRole('button', { name: 'Done' }).click();
+  await expect(notices).toHaveCount(2);
+  await expect(badge).toHaveText(String(before - 1));
+});

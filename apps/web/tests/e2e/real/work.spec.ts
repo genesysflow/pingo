@@ -76,6 +76,14 @@ test('boards and tasks on the real server: create, drag, task from a message, ch
     await expect(bob.getByRole('button', { name: /-2 We should add screenshots/ })).toBeVisible();
     await bob.getByRole('button', { name: 'Inbox', exact: true }).first().click();
     await expect(bob.locator('.inbox-card').filter({ hasText: 'Can you take this one?' })).toBeVisible();
+    // Being assigned is a notice of its own, beside the comment, and the badge counts both.
+    const assigned = bob.locator('.inbox-card.notice').filter({ hasText: 'WorkAlice assigned you' });
+    await expect(assigned).toContainText('We should add screenshots.');
+    await expect(bob.getByRole('tab', { name: /^All/ })).toContainText('2');
+    await bob.getByRole('tab', { name: 'Work' }).click();
+    await assigned.getByRole('button', { name: 'Done' }).click();
+    await expect(assigned).toHaveCount(0);
+    await bob.getByRole('tab', { name: /^All/ }).click();
     await bob
       .locator('.inbox-card')
       .filter({ hasText: 'Can you take this one?' })

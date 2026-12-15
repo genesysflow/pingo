@@ -42,11 +42,12 @@ export class MockBackend {
             messages: this.state.messages,
             spaceSlug: (space) => this.state.spaces.find((s) => s._id === space)?.slug,
             spaceBySlug: (seg) => this.state.spaces.find((s) => s._id === seg || s.slug === seg)?._id,
+            person: (user) => this.state.people.find((p) => p.user === user),
           });
           this.notify();
         })
       : null;
-  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs):/.test(path);
+  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs|notices):/.test(path);
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
@@ -163,6 +164,8 @@ export class MockBackend {
           .slice(0, 100);
       case 'inbox:count':
         return s.inbox.filter((i) => !i.done).length;
+      case 'inbox:feedCount':
+        return s.inbox.filter((i) => !i.done).length + (this.work?.pendingNotices() ?? 0);
       case 'voice:participants':
         return this.room(str(a, 'room')).voice;
       default:

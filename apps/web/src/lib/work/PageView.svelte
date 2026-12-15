@@ -267,6 +267,16 @@
             ]
           : []),
       ];
+    if (menu.kind === 'person')
+      return (members.data ?? [])
+        .filter((m) => m.name.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((m) => ({
+          key: m.user,
+          label: m.name,
+          glyph: '@',
+          run: (s: MenuState) => ed!.insertMention(s, m.user, m.name),
+        }));
     return [
       ...(tree.data ?? [])
         .filter((p) => p._id !== id && (p.title || 'Untitled').toLowerCase().includes(q))
@@ -290,6 +300,12 @@
         : []),
     ];
   });
+  const menuTitle: Record<MenuState['kind'], string> = {
+    slash: 'Blocks',
+    task: 'Tasks',
+    page: 'Link to page',
+    person: 'People',
+  };
   const menuAt = $derived.by(() => {
     if (!menu || !ed || !wrap) return null;
     const c = ed.coords(menu.from),
@@ -605,11 +621,9 @@
             style:left="{menuAt.left}px"
             style:top="{menuAt.top}px"
             role="listbox"
-            aria-label={menu.kind === 'slash' ? 'Blocks' : menu.kind === 'task' ? 'Tasks' : 'Pages'}
+            aria-label={menu.kind === 'page' ? 'Pages' : menuTitle[menu.kind]}
           >
-            <p class="menu-title">
-              {menu.kind === 'slash' ? 'Blocks' : menu.kind === 'task' ? 'Tasks' : 'Link to page'}
-            </p>
+            <p class="menu-title">{menuTitle[menu.kind]}</p>
             {#each items as item, i (item.key)}<button
                 role="option"
                 aria-selected={i === selected}
@@ -975,6 +989,16 @@
     text-decoration: underline;
     text-decoration-color: var(--border-strong);
     text-underline-offset: 3px;
+  }
+  .page-editor :global(.mention-chip) {
+    padding: 0 3px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+    font-weight: 500;
+  }
+  .page-editor :global(.ProseMirror-selectednode.mention-chip) {
+    outline: 2px solid var(--accent);
   }
   .page-editor :global(.task-chip:hover),
   .page-editor :global(.page-chip:hover),

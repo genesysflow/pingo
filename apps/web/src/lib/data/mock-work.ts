@@ -20,6 +20,8 @@ import type {
   PageSummary,
   PageInfo,
   PageHit,
+  NoticeView,
+  Profile,
 } from './types';
 
 type Args = Record<string, unknown>;
@@ -77,6 +79,18 @@ export interface Host {
   messages: MessageView[];
   spaceSlug(space: string): string | undefined;
   spaceBySlug(slug: string): string | undefined;
+  person(user: string): Profile | undefined;
+}
+interface Notice {
+  _id: string;
+  user: string;
+  kind: NoticeView['kind'];
+  actor?: string;
+  space: string;
+  task?: string;
+  page?: string;
+  at: number;
+  done: boolean;
 }
 
 const DAY = 86_400_000;
@@ -127,9 +141,95 @@ export class WorkMock {
   /** Demo only: each page's plain text, reported by the editor, for search. */
   pageText: Record<string, string> = {};
 
+  /** Inbox items that aren't messages; the demo user's are seeded, the rest follow the server's rules. */
+  notices: Notice[] = [];
+
   constructor(private host: Host) {
-    this.seed(Date.now());
+    const now = Date.now();
+    this.seed(now);
     this.seedPages();
+    this.seedNotices(now);
+  }
+
+  private seedNotices(now: number) {
+    const task = (title: string) => this.tasks.find((t) => t.title === title)!;
+    const soon = task('Tasks and docs in Pingo');
+    soon.due = now + 20 * 3_600_000;
+    const add = (n: Omit<Notice, '_id' | 'user' | 'space' | 'done'>) =>
+      this.notices.push({
+        ...n,
+        _id: `n-${this.notices.length + 1}`,
+        user: this.host.me,
+        space: 'fieldwork',
+        done: false,
+      });
+    add({ kind: 'mentionedInPage', actor: 'sofia', page: 'p-release', at: now - 3 * 3_600_000 });
+    add({
+      kind: 'assigned',
+      actor: 'maya',
+      task: task('Friday demo: the new direction')._id,
+      at: now - 40 * 60_000,
+    });
+    add({ kind: 'dueSoon', task: soon._id, at: now - 5 * 60_000 });
+  }
+
+  /** As the server's `notices::notify`: one pending item per kind and subject, never for your own action. */
+  notify(
+    user: string,
+    kind: Notice['kind'],
+    actor: string | undefined,
+    space: string,
+    subject: { task?: string; page?: string },
+  ) {
+    if (actor === user) return;
+    const same = this.notices.find(
+      (n) =>
+        n.user === user && !n.done && n.kind === kind && n.task === subject.task && n.page === subject.page,
+    );
+    if (same) Object.assign(same, { actor, at: Date.now() });
+    else
+      this.notices.push({
+        _id: `n-${crypto.randomUUID()}`,
+        user,
+        kind,
+        actor,
+        space,
+        ...subject,
+        at: Date.now(),
+        done: false,
+      });
+  }
+
+  pendingNotices() {
+    return this.notices.filter((n) => n.user === this.host.me && !n.done).length;
+  }
+
+  private noticeView(n: Notice): NoticeView | null {
+    let task: NoticeView['task'], page: NoticeView['page'], due: number | undefined;
+    if (n.task) {
+      const t = this.tasks.find((t) => t._id === n.task);
+      const b = t && this.boards.find((b) => b._id === t.board && !b.archived);
+      if (!t || !b || t.archived || !this.readable(b)) return null;
+      task = { _id: t._id, key: this.key(t), title: t.title };
+      due = t.due;
+    }
+    if (n.page) {
+      const p = this.pages.find((p) => p._id === n.page);
+      if (!p || p.archived || !this.pageReadable(p)) return null;
+      page = { _id: p._id, title: p.title, icon: p.icon };
+    }
+    const actor = n.actor ? this.host.person(n.actor) : undefined;
+    return {
+      _id: n._id,
+      kind: n.kind,
+      actor: actor && { user: actor.user, name: actor.name, color: actor.color, avatarUrl: actor.avatarUrl },
+      space: { _id: n.space, name: 'Fieldwork' },
+      task,
+      due,
+      page,
+      at: n.at,
+      done: n.done,
+    };
   }
 
   private seedPages() {
@@ -434,6 +534,13 @@ export class WorkMock {
 
   query(path: string, a: Args): unknown {
     switch (path) {
+      case 'notices:list':
+        return this.notices
+          .filter((n) => n.user === this.host.me && (a.includeDone || !n.done))
+          .sort((x, y) => y.at - x.at)
+          .map((n) => this.noticeView(n))
+          .filter((n) => n !== null)
+          .slice(0, 100);
       case 'boards:list':
         return this.boards
           .filter((b) => b.space === a.space && !b.archived && this.readable(b))
@@ -598,6 +705,15 @@ export class WorkMock {
 
   mutate(path: string, a: Args): unknown {
     switch (path) {
+      case 'notices:done': {
+        const n = this.notices.find((n) => n._id === a.notice && n.user === this.host.me);
+        if (!n) return fail('That item is gone');
+        n.done = a.done !== false;
+        return null;
+      }
+      case 'notices:doneAll':
+        for (const n of this.notices) if (n.user === this.host.me) n.done = true;
+        return null;
       case 'boards:create': {
         const id = `b-${crypto.randomUUID().slice(0, 8)}`;
         const name =
@@ -827,9 +943,13 @@ export class WorkMock {
         if (a.on && !t.assignees.includes(user)) {
           t.assignees.push(user);
           this.log(t, 'assigned', user);
+          this.notify(user, 'assigned', this.host.me, t.space, { task: t._id });
         } else if (!a.on && t.assignees.includes(user)) {
           t.assignees = t.assignees.filter((u) => u !== user);
           this.log(t, 'unassigned', user);
+          this.notices = this.notices.filter(
+            (n) => !(n.user === user && !n.done && n.kind === 'assigned' && n.task === t._id),
+          );
         }
         return null;
       }

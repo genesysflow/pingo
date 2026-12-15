@@ -9,6 +9,7 @@ import type {
   Member,
   MessageView,
   InboxItem,
+  NoticeView,
   TypingUser,
   VoiceParticipant,
   Dm,
@@ -102,6 +103,12 @@ export const api = {
     markDone: m<{ item: string }>('inbox:markDone'),
     markRead: m<{ messages: string[] }>('inbox:markRead'),
     markAllDone: m<Empty>('inbox:markAllDone'),
+    feedCount: q<Empty, number>('inbox:feedCount'),
+  },
+  notices: {
+    list: q<{ includeDone?: boolean }, NoticeView[]>('notices:list'),
+    done: m<{ notice: string; done?: boolean }, null>('notices:done'),
+    doneAll: m<Empty, null>('notices:doneAll'),
   },
   boards: {
     list: q<{ space: string }, BoardSummary[]>('boards:list'),

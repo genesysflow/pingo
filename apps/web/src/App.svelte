@@ -90,7 +90,10 @@
     rooms = useQuery(api.rooms.list, () => (admitted && space ? { space } : 'skip')),
     me = useQuery(api.profiles.me),
     dms = useQuery(api.dms.list, () => (admitted ? {} : 'skip')),
-    inboxCount = useQuery(api.inbox.count, () => (admitted ? {} : 'skip'));
+    // Notices (assigned, due soon, page mentions) count too where the server has them.
+    messageCount = useQuery(api.inbox.count, () => (admitted && !hasWork() ? {} : 'skip')),
+    feedCount = useQuery(api.inbox.feedCount, () => (admitted && hasWork() ? {} : 'skip'));
+  const inboxCount = $derived(hasWork() ? feedCount.data : messageCount.data);
   const roomInfo = useQuery(api.rooms.get, () => (admitted && roomId ? { room: roomId } : 'skip'));
   const callInfo = useQuery(api.rooms.get, () => (call.room ? { room: call.room } : 'skip'));
   const currentRoom = $derived({
@@ -578,8 +581,8 @@
           aria-label="Inbox"
           aria-current={view === 'inbox' ? 'page' : undefined}
           onclick={catchUp}
-          ><Icon name="inbox" size={16} /><span>Inbox</span>{#if inboxCount.data}<span class="count"
-              >{inboxCount.data}</span
+          ><Icon name="inbox" size={16} /><span>Inbox</span>{#if inboxCount}<span class="count"
+              >{inboxCount}</span
             >{/if}</button
         >
       </div>
@@ -826,6 +829,10 @@
             openTask={(id) => {
               navigate(roomId);
               workUi.peek = id;
+            }}
+            openPage={(s, id) => {
+              if (s !== space) space = s;
+              goWork({ kind: 'page', id });
             }}
           />{:else if view === 'settings'}{#key settingsPage}<Settings
               page={settingsPage}

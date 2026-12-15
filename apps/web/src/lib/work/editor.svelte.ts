@@ -137,6 +137,39 @@ const pageRef = (chips: ChipSource) =>
     });
   });
 
+/** `@Name`: the server indexes the id (`u:` refs) and notifies the person the first time it's saved. */
+const mention = Node.create({
+  name: 'mention',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      id: { default: null, parseHTML: (e) => e.getAttribute('data-id') },
+      label: { default: '', parseHTML: (e) => e.getAttribute('data-label') ?? '' },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-mention]' }];
+  },
+  renderHTML({ node }) {
+    return [
+      'span',
+      mergeAttributes({
+        'data-mention': '',
+        class: 'mention-chip',
+        'data-id': node.attrs.id,
+        'data-label': node.attrs.label,
+      }),
+      `@${node.attrs.label}`,
+    ];
+  },
+  renderText({ node }) {
+    return `@${node.attrs.label}`;
+  },
+});
+
 /** A live board inside a page: the real Board component, so drag, peek and quick-add all work here. It needs
  *  the page's Svelte context (the RxFerrix client lives there). */
 const boardEmbed = (context: Map<unknown, unknown>) =>
@@ -209,7 +242,7 @@ const Callout = Node.create({
 // The inline menus. The trigger text stays in the document while you type (so `# ` still becomes a
 // heading and Escape leaves plain text); choosing an item replaces it.
 
-export type MenuKind = 'slash' | 'task' | 'page';
+export type MenuKind = 'slash' | 'task' | 'page' | 'person';
 export interface MenuState {
   kind: MenuKind;
   query: string;
@@ -224,12 +257,18 @@ function detect(view: EditorView): MenuState | null {
   const head = selection.$from;
   if (!head.parent.isTextblock || head.parent.type.name === 'codeBlock') return null;
   const before = head.parent.textBetween(0, head.parentOffset, undefined, '\uFFFC');
-  const m = before.match(/(?:^|\s)(\[\[([^\]\n]{0,40})|\/([\w-]{0,20})|#([\w-]{0,30}))$/);
+  const m = before.match(/(?:^|\s)(\[\[([^\]\n]{0,40})|\/([\w-]{0,20})|#([\w-]{0,30})|@([\w.-]{0,30}))$/);
   if (!m) return null;
   const from = head.pos - m[1].length;
   if (menuKey.getState(view.state)?.dismissed === from) return null;
-  const kind: MenuKind = m[1].startsWith('[[') ? 'page' : m[1][0] === '/' ? 'slash' : 'task';
-  return { kind, query: m[2] ?? m[3] ?? m[4] ?? '', from, to: head.pos };
+  const kind: MenuKind = m[1].startsWith('[[')
+    ? 'page'
+    : m[1][0] === '/'
+      ? 'slash'
+      : m[1][0] === '@'
+        ? 'person'
+        : 'task';
+  return { kind, query: m[2] ?? m[3] ?? m[4] ?? m[5] ?? '', from, to: head.pos };
 }
 
 function menuPlugin(
@@ -331,7 +370,9 @@ export function startPageEditor(o: PageEditorOptions) {
             ? `p:${id}`
             : n.type.name === 'boardEmbed'
               ? `b:${id}`
-              : '';
+              : n.type.name === 'mention'
+                ? `u:${id}`
+                : '';
       if (key && !refs.includes(key)) refs.push(key);
       if (n.type.name === 'taskRef' && !tasks.includes(id)) tasks.push(id);
     });
@@ -380,6 +421,7 @@ export function startPageEditor(o: PageEditorOptions) {
       ...(provider ? [CollaborationCaret.configure({ provider, user: o.user })] : []),
       taskRef(o.chips),
       pageRef(o.chips),
+      mention,
       boardEmbed(o.context),
     ],
     editorProps: { attributes: { 'aria-label': 'Page content', class: 'page-prose' } },
@@ -496,6 +538,14 @@ export function startPageEditor(o: PageEditorOptions) {
       replace(s)
         .insertContent([
           { type: 'taskRef', attrs: { id, label } },
+          { type: 'text', text: ' ' },
+        ])
+        .run();
+    },
+    insertMention(s: MenuState, id: string, label: string) {
+      replace(s)
+        .insertContent([
+          { type: 'mention', attrs: { id, label } },
           { type: 'text', text: ' ' },
         ])
         .run();

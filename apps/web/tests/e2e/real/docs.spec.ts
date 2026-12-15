@@ -41,6 +41,20 @@ test('docs on the real server: two live editors, reload, subpage link, delete re
     await bob.keyboard.type('Bob was here');
     await expect(prose(alice)).toContainText('Bob was here');
 
+    // `@` mentions a member. Bob hears about it in Catch up once the page is saved, and it opens the page.
+    await prose(alice).press('Control+End');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.type('Over to @Docs');
+    await expect(alice.getByRole('listbox', { name: 'People' })).toBeVisible();
+    await alice.getByRole('option', { name: /DocsBob/ }).click();
+    await expect(prose(bob).locator('.mention-chip')).toHaveText('@DocsBob');
+    await bob.getByRole('button', { name: 'Inbox', exact: true }).first().click();
+    const mentioned = bob.locator('.inbox-card.notice').filter({ hasText: 'DocsAlice mentioned you in' });
+    // Pages are saved at most every 10 s.
+    await expect(mentioned).toContainText('Launch plan', { timeout: 25_000 });
+    await mentioned.getByRole('button', { name: 'Open page' }).click();
+    await expect(prose(bob)).toContainText('Over to @DocsBob');
+
     // A reload comes back with both edits.
     await alice.reload();
     await expect(prose(alice)).toContainText('Hello from Alice');

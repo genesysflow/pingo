@@ -602,6 +602,10 @@ week-long co-editing trial is still to run.
 **W3 status (2026-12-15, branch `work/w1`, not pushed):** in progress. The exit, row by row (✓ proven by the
 named test, ✗ not built, – cut):
 
+- Notices are built as `notices.list/done/doneAll` plus `inbox.feedCount`, and the web merges them with
+  `inbox.list` by time, instead of one server-side `inbox.feed`: no union type, and `inbox.list` stays exactly
+  as old apps read it. `WatchedChanged` is cut: there's no watch feature.
+
 | §6 row | Demo | Real server | Proof / note |
 |---|---|---|---|
 | Message actions | ✓ | ✓ | `e2e/work.spec.ts` journeys; `real/work.spec.ts` |
@@ -615,13 +619,13 @@ named test, ✗ not built, – cut):
 | Doc discussion | – | – | cut with page discussions |
 | Meeting notes | ✓ | ✓ | `real/docs.spec.ts`; today's page is matched on the client |
 | Docs: `[ ]` → task, board embeds | ✓ | not checked | mock `Notion-style docs` spec |
-| Docs: `@` notifies | ✗ | ✗ | |
-| Catch up: notices | ✗ | ✗ | |
+| Docs: `@` notifies | ✓ (menu; demo has nobody else to notify) | ✓ | `real/docs.spec.ts`: a mention reaches Bob's Catch up after the 10 s save |
+| Catch up: notices | ✓ | ✓ | mock `Catch up shows work notices`; `real/work.spec.ts` (assigned); due soon in `notices_tests.rs` only |
 | Command palette: tasks, pages | ✗ | ✗ | |
 | `search.all` | ✗ | ✗ | |
 | Sidebar: My work, Docs tree | ✓ | ✓ | the open-count badge isn't built |
 | Members: "Working on" | ✗ | ✗ | |
-| Notifier for notices | ✗ | ✗ | |
+| Notifier for notices | ✓ | not checked | alerts and chimes like messages, and Do not disturb now holds all alerts; no e2e drives background notifications |
 | Room activity lines | – | – | optional, cut |
 | Message-quote embeds in docs | – | – | cut |
 

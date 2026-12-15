@@ -104,6 +104,19 @@ export interface InboxItem {
   task?: { _id: string; key: string; title: string };
   done: boolean;
 }
+/** An inbox item that isn't a message (docs/API.md `notices`). */
+export interface NoticeView {
+  _id: string;
+  kind: 'assigned' | 'dueSoon' | 'mentionedInPage';
+  actor?: MessageView['author'];
+  space: { _id: string; name: string };
+  task?: { _id: string; key: string; title: string };
+  due?: number;
+  page?: { _id: string; title: string; icon?: string };
+  /** When it last happened. */
+  at: number;
+  done: boolean;
+}
 export interface TypingUser {
   user: string;
   name: string;
