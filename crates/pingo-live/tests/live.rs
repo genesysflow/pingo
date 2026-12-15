@@ -385,7 +385,7 @@ async fn unflushed_edits_survive_a_server_crash_through_client_resync() {
 }
 
 #[tokio::test]
-async fn graceful_shutdown_flushes_dirty_docs() {
+async fn shutdown_closes_sockets_with_1012_and_flushes() {
     let store = Arc::new(MemStore::default());
     let h = hub(&store, Duration::from_secs(3600));
     let addr = serve(h.clone()).await;
@@ -393,8 +393,19 @@ async fn graceful_shutdown_flushes_dirty_docs() {
     ann.type_text("keep me").await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(store.persists.lock().unwrap().is_empty());
-    h.flush_all().await;
+    h.shutdown().await;
     assert_eq!(store.persists.lock().unwrap().len(), 1);
-    assert_eq!(h.stats().persists.load(Ordering::Relaxed), 1);
-    drop(ann);
+    assert_eq!(store.texts.lock().unwrap()["p5"], "");
+    let close = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match ann.ws.next().await {
+                Some(Ok(Ws::Close(frame))) => return frame.map(|f| u16::from(f.code)),
+                Some(Ok(_)) => continue,
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(close, Some(1012));
 }

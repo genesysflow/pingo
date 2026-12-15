@@ -17,6 +17,11 @@ rxferrix = { workspace = true }
 bitflags = "2"
 tracing = { workspace = true }
 url = "2"
+pingo-live = { workspace = true, optional = true }
+
+[features]
+# W0 spike for co-edited pages (docs/WORK_PLAN.md); off in normal builds.
+work-spike = ["dep:pingo-live"]
 
 [dev-dependencies]
 pingo-media = { path = "../pingo-media" }
@@ -25,3 +30,4 @@ tokio-tungstenite = "0.29"
 str0m = { workspace = true }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde_json = { workspace = true }
+yrs = { version = "0.28", features = ["sync"] }

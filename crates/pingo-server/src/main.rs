@@ -22,6 +22,8 @@ mod profiles;
 mod reactions;
 mod rooms;
 mod spaces;
+#[cfg(feature = "work-spike")]
+mod spike_docs;
 #[cfg(test)]
 mod tests;
 mod typing;
@@ -32,9 +34,12 @@ use rxferrix::auth::{AuthConfig, Discord, GitHub, Google};
 
 fn mount_media(app: RxFerrix) -> rxferrix::Result<RxFerrix> {
     let media = media::Media::from_env()?;
-    Ok(app
-        .app_routes(media.clone().router().merge(meta::router()))
-        .on_start(move |app| async move { media.start(app).await }))
+    let routes = media.clone().router().merge(meta::router());
+    #[cfg(feature = "work-spike")]
+    let app = spike_docs::mount(app, routes);
+    #[cfg(not(feature = "work-spike"))]
+    let app = app.app_routes(routes);
+    Ok(app.on_start(move |app| async move { media.start(app).await }))
 }
 
 fn main() -> rxferrix::Result<()> {

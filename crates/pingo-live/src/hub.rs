@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::sync::{Mutex, Notify, OnceCell, broadcast};
+use tokio::sync::{Mutex, Notify, OnceCell, broadcast, watch};
 use yrs::sync::{Awareness, AwarenessUpdate, Message, SyncMessage};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::{Encode, Encoder, EncoderV1};
@@ -95,6 +95,7 @@ struct HubInner {
     rooms: StdMutex<HashMap<String, Arc<Room>>>,
     stats: Stats,
     next_conn: AtomicU64,
+    closing: watch::Sender<bool>,
 }
 
 /// Cheap to clone; one per server.
@@ -109,6 +110,7 @@ impl Hub {
             rooms: StdMutex::new(HashMap::new()),
             stats: Stats::default(),
             next_conn: AtomicU64::new(1),
+            closing: watch::channel(false).0,
         }))
     }
 
@@ -121,7 +123,18 @@ impl Hub {
         self.0.rooms.lock().unwrap().len()
     }
 
-    /// Flushes every dirty document; call on graceful shutdown.
+    /// Server shutdown or takeover: close every socket (clients reconnect to the next process and resync),
+    /// then flush what's dirty.
+    pub async fn shutdown(&self) {
+        self.0.closing.send_replace(true);
+        self.flush_all().await;
+    }
+
+    pub(crate) fn closing(&self) -> watch::Receiver<bool> {
+        self.0.closing.subscribe()
+    }
+
+    /// Flushes every dirty document.
     pub async fn flush_all(&self) {
         let rooms: Vec<_> = self.0.rooms.lock().unwrap().values().cloned().collect();
         for room in rooms {

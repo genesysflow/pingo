@@ -86,11 +86,20 @@ async fn serve(hub: Hub, claims: LiveClaims, socket: WebSocket) {
         clients: Default::default(),
     };
     let mut frames = session.subscribe();
+    let mut closing = hub.closing();
     let (mut sink, mut stream) = socket.split();
     let start = session.start().await;
     if sink.send(WsMessage::Binary(start.into())).await.is_ok() {
         loop {
             tokio::select! {
+                _ = async { closing.wait_for(|c| *c).await.map(|_| ()) } => {
+                    // 1012 "service restart": y-websocket reconnects at once.
+                    let _ = sink.send(WsMessage::Close(Some(axum::extract::ws::CloseFrame {
+                        code: 1012,
+                        reason: "restart".into(),
+                    }))).await;
+                    break;
+                }
                 incoming = stream.next() => match incoming {
                     Some(Ok(WsMessage::Binary(data))) => match session.handle(&hub, &data).await {
                         Ok(Some(reply)) => {

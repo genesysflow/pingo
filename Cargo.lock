@@ -5149,6 +5149,7 @@ dependencies = [
  "axum",
  "bitflags 2.13.2",
  "futures-util",
+ "pingo-live",
  "pingo-media",
  "pingo-proto",
  "pingo-sfu",
@@ -5161,6 +5162,7 @@ dependencies = [
  "tower",
  "tracing",
  "url",
+ "yrs",
 ]
 
 [[package]]
