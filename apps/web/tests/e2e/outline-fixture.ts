@@ -24,12 +24,19 @@ export function outlineExport(): Buffer {
           type: 'doc',
           content: [
             { type: 'heading', attrs: { level: 2 }, content: [t('Overview')] },
-            p(t('Start with '), t('onboarding', [{ type: 'link', attrs: { href: '/doc/onboarding-Onb01' } }])),
+            p(
+              t('Start with '),
+              t('onboarding', [{ type: 'link', attrs: { href: '/doc/onboarding-Onb01' } }]),
+            ),
             {
               type: 'checkbox_list',
               content: [
                 { type: 'checkbox_item', attrs: { checked: true }, content: [p(t('Pick a database'))] },
-                { type: 'checkbox_item', attrs: { checked: false }, content: [p(t('Write the quokka spec'))] },
+                {
+                  type: 'checkbox_item',
+                  attrs: { checked: false },
+                  content: [p(t('Write the quokka spec'))],
+                },
               ],
             },
             { type: 'container_notice', attrs: { style: 'warning' }, content: [p(t('Mind the migrations'))] },
@@ -60,3 +67,9 @@ export function outlineExport(): Buffer {
     }),
   );
 }
+
+/** A 2×1 PNG, small enough to inline and real enough for a browser to decode. */
+export const tinyPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=',
+  'base64',
+);

@@ -10,6 +10,7 @@
   import { coverStyle, coverNames, pageIcons, pageWork } from './pages';
   import { workNav, workUi } from './ui.svelte';
   import type { LiveStatus, MenuState, PageEditor } from './editor.svelte';
+  import { uploadPageFile, type PageFile } from './files';
 
   let { space, id }: { space: string; id: string } = $props();
   const info = useQuery(api.pages.get, () => ({ page: id }));
@@ -39,7 +40,8 @@
     remove = useMutation(api.pages.remove),
     connect = useMutation(api.docs.connect),
     createTask = useMutation(api.tasks.create),
-    createBoard = useMutation(api.boards.create);
+    createBoard = useMutation(api.boards.create),
+    generateUploadUrl = useMutation(api.files.generateUploadUrl);
 
   // Task chips, all in one subscription: the editor reports which tasks the document shows.
   let taskIds = $state<string[]>([]);
@@ -86,6 +88,33 @@
   onDestroy(saveTitle);
 
   const say = (e: unknown) => (notice = errorMessage(e));
+  /** Files on their way up; they join the page as blocks once stored, so nobody else ever sees a half-made one. */
+  let uploading = $state(0);
+  let filePicker = $state<HTMLInputElement>();
+  let pickAt: number | undefined;
+  const MAX_FILES = 10;
+  async function addFiles(files: File[], at?: number) {
+    if (files.length > MAX_FILES)
+      say(`Add up to ${MAX_FILES} files at a time; the first ${MAX_FILES} are coming.`);
+    const stored: PageFile[] = [];
+    uploading += Math.min(files.length, MAX_FILES);
+    for (const f of files.slice(0, MAX_FILES)) {
+      try {
+        stored.push(await uploadPageFile(f, f.name, () => generateUploadUrl()));
+      } catch (e) {
+        say(e);
+      } finally {
+        uploading--;
+      }
+    }
+    ed?.insertFiles(stored, at);
+  }
+  function pickFiles(s: MenuState, images: boolean) {
+    ed!.replace(s).run();
+    pickAt = ed!.editor.state.selection.from;
+    filePicker!.accept = images ? 'image/*' : '';
+    filePicker!.click();
+  }
   const patch = (fields: { icon?: string; cover?: string }) => update({ page: id, ...fields }).catch(say);
 
   /** Where a new task goes from a page: its room's board, else the board last open, else the first. */
@@ -187,6 +216,22 @@
         glyph: '</>',
         words: 'snippet',
         run: (s) => ed!.replace(s).toggleCodeBlock().run(),
+      },
+      {
+        key: 'image',
+        label: 'Image',
+        hint: 'Upload an image',
+        glyph: '🖼',
+        words: 'picture photo screenshot upload',
+        run: (s) => pickFiles(s, true),
+      },
+      {
+        key: 'file',
+        label: 'File',
+        hint: 'Upload a file',
+        glyph: '📎',
+        words: 'attachment upload document pdf',
+        run: (s) => pickFiles(s, false),
       },
       {
         key: 'task',
@@ -381,6 +426,7 @@
           onMenu,
           onMenuKey,
           onBubble: (at) => (bubble = at),
+          onFiles: (files, at) => void addFiles(files, at),
         });
         if (focusWanted) focusBody(focusWanted.where, focusWanted.soft);
       })
@@ -573,6 +619,22 @@
         onmouseleave={() => !blockMenu && (handle = null)}
       >
         <div bind:this={host}></div>
+        <input
+          bind:this={filePicker}
+          class="sr-only"
+          type="file"
+          multiple
+          tabindex="-1"
+          aria-hidden="true"
+          onchange={(e) => {
+            const input = e.currentTarget;
+            void addFiles([...(input.files ?? [])], pickAt);
+            input.value = '';
+          }}
+        />
+        {#if uploading}<p class="upload-status muted" role="status">
+            Uploading {uploading} file{uploading === 1 ? '' : 's'}…
+          </p>{/if}
         {#if !ed && !loadError}<p class="muted">Loading editor…</p>{/if}
         {#if loadError}<p class="error">{loadError}</p>{/if}
         {#if handle && ed}<div class="block-handle" style:top="{handle.top}px">
@@ -914,6 +976,58 @@
   .page-editor :global(.callout-body) {
     flex: 1;
     min-width: 0;
+  }
+  .page-editor :global(.page-image) {
+    margin: 10px 0;
+    border-radius: 8px;
+  }
+  .page-editor :global(.page-image img) {
+    display: block;
+    max-width: 100%;
+    max-height: 70vh;
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .page-editor :global(.page-file) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 480px;
+    margin: 8px 0;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .page-editor :global(.page-file-icon) {
+    font-size: 20px;
+  }
+  .page-editor :global(.page-file-text) {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+  }
+  .page-editor :global(.page-file-name) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .page-editor :global(.page-file-size) {
+    color: var(--muted);
+  }
+  .page-editor :global(.page-file-download) {
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+  .page-editor :global(.ProseMirror-selectednode.page-image img),
+  .page-editor :global(.ProseMirror-selectednode.page-file) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .upload-status {
+    margin: 8px 0 0;
+    font-size: 13px;
   }
   .page-editor :global(.toggle) {
     display: flex;

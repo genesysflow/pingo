@@ -18,6 +18,8 @@ import * as Y from 'yjs';
 import Board from './Board.svelte';
 import type { LiveTicket, PageSummary, TaskLink } from '../data';
 import { PENDING, pendingTitles } from './pages';
+import { fileUrl, showsInline, type PageFile } from './files';
+import { formatBytes } from '../logic/chat';
 import { workNav, workUi } from './ui.svelte';
 
 /** Demo mode only: there's no server to keep documents, so they live here for the session. */
@@ -314,6 +316,123 @@ function menuPlugin(
  *  page was removed and `denied` when access was lost (both final). Demo mode is always `live`. */
 export type LiveStatus = 'connecting' | 'live' | 'readonly' | 'offline' | 'gone' | 'denied';
 
+/** An attribute kept as `data-<name>` in HTML, so copying between pages keeps it and nothing else matches. */
+const dataAttr = (name: string, fallback: unknown = '') => ({
+  default: fallback,
+  parseHTML: (e: HTMLElement) => {
+    const v = e.getAttribute(`data-${name}`);
+    return v === null ? fallback : typeof fallback === 'number' ? Number(v) || fallback : v;
+  },
+  renderHTML: (a: Record<string, unknown>) => ({ [`data-${name}`]: a[name] }),
+});
+/** Clicks inside a file block's controls are the control's, not the editor's. */
+const ownEvents = (dom: HTMLElement) => (e: Event) =>
+  e.target instanceof HTMLElement && e.target !== dom && !!e.target.closest('a, button');
+
+/** An image block: a stored file shown inline. Only this app's own markup parses into one, so pasted web
+ *  images (external or `data:` URLs) never end up in a page. */
+const imageBlock = Node.create({
+  name: 'image',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      file: dataAttr('file'),
+      name: dataAttr('name'),
+      alt: dataAttr('alt'),
+      size: dataAttr('size', 0),
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'figure[data-page-image]' }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['figure', mergeAttributes({ 'data-page-image': '' }, HTMLAttributes)];
+  },
+  renderText({ node }) {
+    return node.attrs.alt || node.attrs.name;
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement('figure');
+      dom.className = 'page-image';
+      dom.contentEditable = 'false';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.draggable = false;
+      const show = (n: PMNode) => {
+        img.src = fileUrl(n.attrs.file);
+        img.alt = n.attrs.alt || n.attrs.name;
+        dom.title = n.attrs.name;
+      };
+      show(node);
+      dom.append(img);
+      return {
+        dom,
+        update: (n: PMNode) => (n.type.name === 'image' ? (show(n), true) : false),
+      };
+    };
+  },
+});
+
+/** A file block: a stored file as a card with its name, size and a download link. */
+const fileBlock = Node.create({
+  name: 'file',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      file: dataAttr('file'),
+      name: dataAttr('name'),
+      size: dataAttr('size', 0),
+      type: dataAttr('type'),
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-page-file]' }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes({ 'data-page-file': '' }, HTMLAttributes)];
+  },
+  renderText({ node }) {
+    return node.attrs.name;
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement('div');
+      dom.className = 'page-file';
+      dom.contentEditable = 'false';
+      const icon = el('span', 'page-file-icon', '📎');
+      const name = el('strong', 'page-file-name', '');
+      const size = el('small', 'page-file-size', '');
+      const link = document.createElement('a');
+      link.className = 'page-file-download';
+      link.textContent = 'Download';
+      link.rel = 'noreferrer';
+      const show = (n: PMNode) => {
+        name.textContent = n.attrs.name || 'File';
+        size.textContent = n.attrs.size ? formatBytes(n.attrs.size) : '';
+        link.href = fileUrl(n.attrs.file);
+        link.download = n.attrs.name || 'file';
+        link.setAttribute('aria-label', `Download ${n.attrs.name || 'file'}`);
+      };
+      show(node);
+      const text = el('span', 'page-file-text', '');
+      text.append(name, size);
+      dom.append(icon, text, link);
+      return {
+        dom,
+        update: (n: PMNode) => (n.type.name === 'file' ? (show(n), true) : false),
+        stopEvent: ownEvents(dom),
+      };
+    };
+  },
+});
+
 /** Everything that shapes a page's document (nodes and marks), shared by the editor and by importers, so an
  *  imported document always fits the schema the editor opens it with. */
 function documentExtensions(chips: ChipSource, context: Map<unknown, unknown>) {
@@ -329,6 +448,8 @@ function documentExtensions(chips: ChipSource, context: Map<unknown, unknown>) {
     pageRef(chips),
     mention,
     boardEmbed(context),
+    imageBlock,
+    fileBlock,
   ];
 }
 /** The page schema without an editor. Node views are never built from it, so the chips need no data source. */
@@ -341,7 +462,8 @@ export interface PageEditorOptions {
   page: string;
   /** The server over /live (`ticket` is asked before every connect), or in demo mode a local doc. */
   source:
-    { kind: 'live'; url: string; ticket: () => Promise<LiveTicket> } | { kind: 'local'; initial?: string | JSONContent };
+    | { kind: 'live'; url: string; ticket: () => Promise<LiveTicket> }
+    | { kind: 'local'; initial?: string | JSONContent };
   /** HTML for a page this client just created (meeting notes): used once, if the doc is still empty after sync. */
   seed?: string;
   /** Page links to append once synced: subpages made from the tree while this page wasn't open. */
@@ -359,6 +481,8 @@ export interface PageEditorOptions {
   /** Return true when the open menu handled the key. */
   onMenuKey: (e: KeyboardEvent, s: MenuState) => boolean;
   onBubble: (at: { left: number; top: number } | null) => void;
+  /** Files pasted or dropped into the page, and where. */
+  onFiles?: (files: File[], at: number) => void;
 }
 
 const isGone = (e: unknown) => /no longer exists|not_found/i.test(String((e as Error)?.message ?? e));
@@ -436,7 +560,26 @@ export function startPageEditor(o: PageEditorOptions) {
       Collaboration.configure({ document: doc }),
       ...(provider ? [CollaborationCaret.configure({ provider, user: o.user })] : []),
     ],
-    editorProps: { attributes: { 'aria-label': 'Page content', class: 'page-prose' } },
+    editorProps: {
+      attributes: { 'aria-label': 'Page content', class: 'page-prose' },
+      // Files pasted or dropped in go up first and come in as image or file blocks once stored.
+      handlePaste: (view, event) => {
+        const files = [...(event.clipboardData?.files ?? [])];
+        if (!files.length || !view.editable || !o.onFiles) return false;
+        o.onFiles(files, view.state.selection.from);
+        return true;
+      },
+      handleDrop: (view, event, _slice, moved) => {
+        const files = [...(event.dataTransfer?.files ?? [])];
+        if (moved || !files.length || !view.editable || !o.onFiles) return false;
+        event.preventDefault();
+        o.onFiles(
+          files,
+          view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? view.state.selection.from,
+        );
+        return true;
+      },
+    },
     onCreate: ({ editor }) => {
       // First in line, so an open menu sees Enter and arrows before the editor's own keymaps.
       editor.registerPlugin(menuPlugin(o.onMenu, o.onMenuKey), (plugin, plugins) => [plugin, ...plugins]);
@@ -679,6 +822,29 @@ export function startPageEditor(o: PageEditorOptions) {
         .insertContentAt(at, { type: 'paragraph', content: [{ type: 'text', text: '/' }] })
         .setTextSelection(at + 2)
         .run();
+    },
+    /** Stored files as blocks at `at` (default: the selection): images inline, anything else as a file card. */
+    insertFiles(files: PageFile[], at?: number) {
+      if (!files.length || editor.isDestroyed) return;
+      const doc = editor.state.doc;
+      const spot = doc.resolve(Math.min(at ?? editor.state.selection.to, doc.content.size));
+      // An empty line (where `/image` was typed) becomes the files rather than staying above them; between
+      // blocks they go in as they are; inside text they split the paragraph.
+      const emptyLine = spot.depth > 0 && spot.parent.isTextblock && spot.parent.content.size === 0;
+      const where = emptyLine ? { from: spot.before(), to: spot.after() } : spot.pos;
+      const next = emptyLine
+        ? doc.resolve(spot.after()).nodeAfter
+        : spot.depth === 0
+          ? spot.nodeAfter
+          : undefined;
+      const blocks: JSONContent[] = files.map((f) =>
+        showsInline(f.type)
+          ? { type: 'image', attrs: { file: f.file, name: f.name, alt: '', size: f.size } }
+          : { type: 'file', attrs: { file: f.file, name: f.name, size: f.size, type: f.type } },
+      );
+      // Somewhere to keep typing below them, as after a board.
+      if (next !== undefined && !next?.isTextblock) blocks.push({ type: 'paragraph' });
+      editor.chain().focus().insertContentAt(where, blocks).run();
     },
     /** Swaps a pending chip for the real task or page, or (when creating it failed) back to its text. */
     patchRef(pendingId: string, to: { id: string; label: string } | null, text = '') {

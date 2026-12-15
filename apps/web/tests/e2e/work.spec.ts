@@ -1,7 +1,7 @@
 // Work journeys from docs/WORK_PLAN.md §8, multiple boards and Notion-style docs, end to end on the mock
 // backend. Boards and tasks go through the same API calls as the real server; docs are the W0 prototype.
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { outlineExport } from './outline-fixture';
+import { outlineExport, tinyPng } from './outline-fixture';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -571,11 +571,57 @@ test('import from Outline: the export becomes a page tree with content, chips be
   await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Imported from Outline');
 
   await docsNav(page).getByRole('button', { name: 'Expand Engineering' }).click();
-  await docsNav(page).locator('.conversation-name', { hasText: /^Architecture$/ }).click();
+  await docsNav(page)
+    .locator('.conversation-name', { hasText: /^Architecture$/ })
+    .click();
   await expect(prose(page).getByRole('heading', { name: 'Overview' })).toBeVisible();
   await expect(prose(page).locator('ul[data-type="taskList"] li')).toHaveCount(2);
   await expect(prose(page).locator('.callout')).toContainText('Mind the migrations');
   await prose(page).locator('.page-chip', { hasText: 'Onboarding' }).click();
   await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Onboarding');
   await expect(prose(page)).toContainText('Welcome aboard.');
+});
+
+test('images and files in a page: dropped in, or picked from the slash menu', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/s/fieldwork/b/b-roadmap');
+  await page.getByRole('button', { name: 'New page', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Page title' }).fill('Moodboard');
+  await page.keyboard.press('Enter');
+  const p = prose(page);
+  await expect(p).toBeFocused();
+  await page.keyboard.type('Ideas');
+
+  // Dropping an image file onto the page.
+  const data = await page.evaluateHandle((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'swatch.png', { type: 'image/png' }));
+    return dt;
+  }, tinyPng.toString('base64'));
+  const box = (await p.boundingBox())!;
+  await p.dispatchEvent('drop', { dataTransfer: data, clientX: box.x + 20, clientY: box.y + box.height - 4 });
+  const img = p.locator('figure.page-image img');
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(2);
+  await expect(img).toHaveAttribute('alt', 'swatch.png');
+
+  // `/file` from the slash menu, on the line the image left below itself.
+  await p.press('Control+End');
+  await page.keyboard.type('/file');
+  const chooser = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  await (
+    await chooser
+  ).setFiles({ name: 'brief.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+  await expect(p.locator('.page-file')).toContainText('brief.pdf');
+  await expect(p.locator('.page-file').getByRole('link', { name: 'Download brief.pdf' })).toHaveAttribute(
+    'href',
+    /^blob:/,
+  );
+  // Both are blocks of the page, in order after the text.
+  const blocks = () =>
+    p.evaluate((el) => [...el.children].map((c) => c.className.split(' ')[0] || c.tagName.toLowerCase()));
+  await expect.poll(blocks).toEqual(['p', 'page-image', 'page-file', 'is-empty']);
+  expect(errors).toEqual([]);
 });

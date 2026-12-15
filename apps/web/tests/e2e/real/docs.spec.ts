@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { signup, createSpace, invite, accept } from './helpers';
-import { outlineExport } from '../outline-fixture';
+import { outlineExport, tinyPng } from '../outline-fixture';
 
 const prose = (page: Page) => page.getByRole('textbox', { name: 'Page content' });
 const docsNav = (page: Page) => page.getByRole('navigation', { name: 'Docs' });
@@ -213,7 +213,9 @@ test('a checklist becomes real tasks and a board lives inside a page, on the rea
   }
 });
 
-test('an Outline export comes in as a page tree with its content, on the real server', async ({ browser }) => {
+test('an Outline export comes in as a page tree with its content, on the real server', async ({
+  browser,
+}) => {
   const context = await browser.newContext();
   const alice = await context.newPage();
   const errors: string[] = [];
@@ -245,7 +247,9 @@ test('an Outline export comes in as a page tree with its content, on the real se
     ]);
 
     // Content arrives in the editor's own blocks.
-    await docsNav(alice).locator('.conversation-name', { hasText: /^Architecture$/ }).click();
+    await docsNav(alice)
+      .locator('.conversation-name', { hasText: /^Architecture$/ })
+      .click();
     await expect(prose(alice).getByRole('heading', { name: 'Overview' })).toBeVisible();
     const items = prose(alice).locator('ul[data-type="taskList"] li');
     await expect(items).toHaveCount(2);
@@ -256,7 +260,10 @@ test('an Outline export comes in as a page tree with its content, on the real se
     await prose(alice).locator('.page-chip', { hasText: 'Onboarding' }).click();
     await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Onboarding');
     await expect(prose(alice)).toContainText('Welcome aboard.');
-    await alice.getByLabel('Linked from').getByRole('button', { name: /Architecture/ }).click();
+    await alice
+      .getByLabel('Linked from')
+      .getByRole('button', { name: /Architecture/ })
+      .click();
     await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Architecture');
 
     // It's stored, not just shown: a reload brings it back, and search finds the body text.
@@ -269,5 +276,73 @@ test('an Outline export comes in as a page tree with its content, on the real se
     expect(errors).toEqual([]);
   } finally {
     await context.close();
+  }
+});
+
+test('images and files in a page: uploaded from the slash menu, seen by another editor, kept on reload', async ({
+  browser,
+}) => {
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  const [alice, bob] = await Promise.all(contexts.map((context) => context.newPage()));
+  const errors: string[] = [];
+  for (const page of [alice, bob]) page.on('pageerror', (error) => errors.push(error.message));
+  const loaded = (img: ReturnType<Page['locator']>) =>
+    expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(2);
+  try {
+    await signup(alice, 'FilesAlice');
+    await signup(bob, 'FilesBob');
+    await createSpace(alice);
+    await accept(bob, await invite(alice));
+    await alice.getByRole('tab', { name: 'Docs' }).click();
+    await alice.locator('.docs-list').getByRole('button', { name: 'New page' }).click();
+    const title = alice.getByRole('textbox', { name: 'Page title' });
+    await title.fill('Design review');
+    await title.press('Enter');
+    await expect(prose(alice)).toBeFocused();
+    await alice.keyboard.type('Mockups below.');
+    await alice.keyboard.press('Enter');
+
+    // `/image` asks for a file; the image joins the page once it's stored.
+    await alice.keyboard.type('/image');
+    let chooser = alice.waitForEvent('filechooser');
+    await alice.keyboard.press('Enter');
+    await (await chooser).setFiles({ name: 'mockup.png', mimeType: 'image/png', buffer: tinyPng });
+    const img = prose(alice).locator('figure.page-image img');
+    await loaded(img);
+    await expect(img).toHaveAttribute('src', /\/api\/storage\/\w+$/);
+
+    // `/file` makes a card with a download link.
+    await prose(alice).press('Control+End');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.type('/file');
+    chooser = alice.waitForEvent('filechooser');
+    await alice.keyboard.press('Enter');
+    await (
+      await chooser
+    ).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    const card = prose(alice).locator('.page-file');
+    await expect(card).toContainText('notes.txt');
+    await expect(card).toContainText('1 KB');
+    const download = card.getByRole('link', { name: 'Download notes.txt' });
+    await expect(download).toHaveAttribute('download', 'notes.txt');
+    const response = await alice.request.get((await download.getAttribute('href'))!);
+    expect(await response.text()).toBe('hello');
+
+    // Bob sees both live, then after a reload from the stored page.
+    await bob.getByRole('tab', { name: 'Docs' }).click();
+    await bob
+      .locator('.docs-list')
+      .getByRole('button', { name: /Design review/ })
+      .click();
+    await loaded(prose(bob).locator('figure.page-image img'));
+    await expect(prose(bob).locator('.page-file')).toContainText('notes.txt');
+    // With Alice gone and Bob reloading, the hub saves and lets go: what comes back is the stored page.
+    await alice.close();
+    await bob.reload();
+    await loaded(prose(bob).locator('figure.page-image img'));
+    await expect(prose(bob).locator('.page-file')).toContainText('notes.txt');
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all(contexts.map((c) => c.close()));
   }
 });
