@@ -173,25 +173,30 @@ pub struct Notice { pub user: Id<User>, pub kind: NoticeKind, pub actor: Option<
 #[table(name = "task_settings")] #[index(by_space = [space])]
 pub struct TaskSettings { pub space: Id<Space>, pub prefix: String /* "ACME" */, pub next_number: u32 }
 
-/// Workflow is per space in v1. Category drives "done" semantics, burn-down later, and My work.
-#[table(name = "task_statuses")] #[index(by_space_rank = [space, rank])]
-pub struct TaskStatus { pub space: Id<Space>, pub name: String, pub category: StatusCategory /* Todo|Doing|Done|Canceled */,
+/// A space has many boards (revised after the W0 prototype; see §11.1). A board may show up in one
+/// room's Board tab; standalone boards (a roadmap) live in the sidebar.
+#[table(name = "boards")] #[index(by_space = [space])] #[index(by_room = [room])]
+pub struct Board { pub space: Id<Space>, pub name: String, pub icon: String,
+                   pub room: Option<Id<Room>>, pub intake: Option<Id<TaskStatus>> /* where new tasks land */ }
+
+/// Columns are per board. Category drives "done" semantics, moves between boards, burn-down later, and My work.
+#[table(name = "task_statuses")] #[index(by_board_rank = [board, rank])]
+pub struct TaskStatus { pub board: Id<Board>, pub name: String, pub category: StatusCategory /* Todo|Doing|Done|Canceled */,
                         pub color: String, pub rank: String }
 
 #[table(name = "tasks")]
 #[index(by_space_number = [space, number])]
-#[index(by_space_status_rank = [space, archived, restricted, status, rank])]   // open columns, ordered by hand
-#[index(by_space_status_done = [space, archived, restricted, status, done_at])] // Done/Canceled columns, newest first
-#[index(by_room_status_rank = [room, archived, restricted, status, rank])]      // a room's Board tab
+#[index(by_board_status_rank = [board, archived, restricted, status, rank])]   // open columns, ordered by hand
+#[index(by_board_status_done = [board, archived, restricted, status, done_at])] // Done/Canceled columns, newest first
 #[index(by_parent = [parent])]
 #[search_index(search_title, search = title, filter = [space])]
-#[aggregate(tasks_per_status, group = [space, archived, restricted, status])]  // counts without reading cards
+#[aggregate(tasks_per_status, group = [board, archived, restricted, status])]  // counts without reading cards
 pub struct Task {
-    pub space: Id<Space>, pub number: u32, pub title: String /* ≤ 200 */,
+    pub space: Id<Space>, pub board: Id<Board>, pub number: u32, pub title: String /* ≤ 200 */,
     pub status: Id<TaskStatus>, pub rank: String /* fractional index */,
     pub done_at: Option<f64>,            // set on entering a Done/Canceled status; those columns sort by it
     pub restricted: bool,                // private, or homed in a private room (§3.1)
-    pub room: Option<Id<Room>>, pub parent: Option<Id<Task>>,
+    pub parent: Option<Id<Task>>,        // the room comes from the board, so moving boards moves it
     pub priority: Priority /* None|Low|Medium|High|Urgent */, pub due: Option<f64>, pub labels: Vec<String>,
     pub created_by: Id<User>, pub source_message: Option<Id<Message>>,
     pub page: Option<Id<Page>>,          // description: a full doc (§5), created on first edit
@@ -229,27 +234,34 @@ pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub change: Task
   the 1,024 limit. A move then reruns only the two columns it touches. Each column reads `take(200)` plus the
   aggregate count, and more cards page in on scroll. The spike measures both shapes on a 500-card board.
 - **Done doesn't grow forever.** Archived cards are outside the board's index prefix. Done and Canceled
-  columns read `by_space_status_done` newest first with `take(50)` and a "Show older" link, so they show what
+  columns read `by_board_status_done` newest first with `take(50)` and a "Show older" link, so they show what
   was finished recently, not the 200 lowest ranks.
 - **The key is per space** (`ACME-42`), taken from `task_settings` in the same mutation. The single writer
-  makes it race-free.
+  makes it race-free. It survives moving a task to another board, so links and chips never break.
+- **Several boards per space, columns per board** (user request after the W0 prototype). Indexes are
+  prefixed by `board`, so each board's columns stay narrow reads. Moving a task between boards rewrites
+  `board`, `status` and `rank`: it keeps a column of the same name, else the board's intake column for
+  to-do work, else the first column of the same category. A room's Board tab lists the boards homed there
+  and switches between them.
 
 ### 4.2 Functions (proposed)
 
 | Module | Function | Kind | Notes |
 |---|---|---|---|
-| tasks | `column` | query | `view` or `{space, room?, filter}`, plus `status` → `TaskCard[]` plus a readability-safe count |
+| tasks | `column` | query | `view` or `{board, filter}`, plus `status` → `TaskCard[]` plus a readability-safe count |
 | tasks | `list` | query, paginated | List layout, same filter |
 | tasks | `get` | query | `space, number` → `TaskDetail` (assignees, subtasks, refs, events tail, discussion id) |
 | tasks | `mine` | query | Open tasks assigned to me across spaces, grouped by status category |
-| tasks | `create` | mutation | `space, title, status?, room?, parent?, assignees?, due?, priority?, labels?, sourceMessage?` → `{ id, key }` (`EDIT_WORK`, rate-limited) |
+| tasks | `create` | mutation | `board, title, status?, parent?, assignees?, due?, priority?, labels?, sourceMessage?` → `{ id, key }` (`EDIT_WORK`, rate-limited) |
 | tasks | `update` | mutation | Patch of scalar fields; skips no-op writes; writes `task_events` and notices |
 | tasks | `move` | mutation | `task, status, before?, after?` → computes the rank between neighbours |
+| tasks | `moveToBoard` | mutation | `task, board` → keeps the key; picks the column as in §4.1 |
 | tasks | `moveMany` | mutation | Bulk move or edit for multi-select (≤ 100) |
 | tasks | `assign` | mutation | `task, user, on` |
 | tasks | `archive` / `restore` | mutation | Soft delete, for undo |
 | tasks | `search` | query | FTS on title plus exact key match (`ACME-42`) |
-| workflow | `statuses` / `setStatuses` | query / mutation | `MANAGE_WORK` to change |
+| boards | `list` / `create` / `update` / `remove` | query / mutation | `space` or `room`; name, icon, home room. Creating needs `EDIT_WORK` |
+| boards | `columns` / `setColumns` | query / mutation | Per board; removing a column needs it empty. `MANAGE_WORK` for shared boards |
 | views | `list` / `save` / `remove` | query / mutation | Personal views need only `EDIT_WORK` |
 
 Shapes are listed with optimistic updates in mind: `TaskCard` is flat, so `withOptimisticUpdate` can move it
@@ -331,7 +343,11 @@ pub struct PageVersion { pub page: Id<Page>, pub file: Id<StoredFile>, pub autho
   - a date.
 - **The same suggestion vocabulary as chat:** `@` people, `#` tasks, `[[` pages, `:` emoji, `/` commands. A
   shared `logic/suggest.ts` serves both the composer and the editor.
-- **Block handles:** drag to reorder, plus a menu for turn into, duplicate, copy link and **convert to task**.
+- **Block handles:** drag to reorder, plus a menu for turn into, duplicate, move up or down, copy link and
+  **convert to task** (a to-do list converts item by item, each becoming a live chip).
+- **Notion parity, as prototyped in W0:** an in-place `/` menu filtered by what you type, a bubble toolbar on
+  selection (with "Turn into task"), placeholders per block, toggles, callouts, subpages created from `/page`
+  or the tree (they appear as link blocks in the parent), and Enter in the title jumps into the body.
 - **Markdown shortcuts and paste:** markdown, HTML and Notion exports paste cleanly.
 
 ### 5.3 Pages UI
@@ -340,8 +356,8 @@ pub struct PageVersion { pub page: Id<Page>, pub file: Id<StoredFile>, pub autho
   "Recent" and "Favorites".
 - **Room header:** Chat · Board · Docs tabs.
   - Docs lists pages homed in the room.
-  - Board is a `task_view` with `room` set.
-- **A page shows:** title, icon, cover and editor, plus a right rail with outline, "Referenced in" (from
+  - Board switches between the boards homed in the room (each board can also have saved `task_views`).
+- **A page shows:** breadcrumbs, cover, icon, title and editor, plus a right rail with outline, "Referenced in" (from
   `refs`) and comments (the discussion thread).
 - **Templates** are pages in a space-level Templates folder. "New from template" copies the snapshot.
 
@@ -458,7 +474,7 @@ release.
 
 ### W1: tasks MVP (3–4 weeks, backend + web)
 
-- `task_settings`, `task_statuses`, `tasks`, `task_assignees`, `task_views`, `task_events`.
+- `task_settings`, `boards`, `task_statuses`, `tasks`, `task_assignees`, `task_views`, `task_events`.
 - The `Perm` bits and the `0001_work_perms` migration.
 - Board and List layouts, quick-add, the peek panel, inline edit, drag and keyboard moves, multi-select, and
   undo.
@@ -573,6 +589,8 @@ and met.
 1. **Scope: space-level objects with an optional home room** (Board and Docs tabs on rooms), rather than
    boards that belong to one room or a separate "Projects" layer.
    *Recommended*, because it keeps work findable across a space while giving every room a natural place for it.
+   **Revised by the user after the W0 prototype:** a space has **many named boards**, each with its own
+   columns and an optional home room; a room's Board tab switches between the boards homed there (§4.1).
 2. **A task is a row with an optional description page**, rather than "everything is a page with properties"
    (Notion databases).
    *Recommended*, because it keeps board queries narrow and the model simple, and embeds give most of the
