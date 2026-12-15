@@ -5,7 +5,6 @@
   import { api, errorMessage, useMutation, useQuery } from '../data';
   import Board from './Board.svelte';
   import MyWork from './MyWork.svelte';
-  import PageView from './PageView.svelte';
   import type { Work } from './store.svelte';
   import { workNav, workUi, type WorkView } from './ui.svelte';
 
@@ -15,6 +14,8 @@
     view,
     rooms,
   }: { docs: Work | null; space: string; view: WorkView; rooms: { _id: string; name: string }[] } = $props();
+  // The docs prototype (editor, seed pages) stays out of the work chunk: demo mode loads it on demand.
+  const pageView = $derived(docs ? import('./PageView.svelte') : null);
   const boards = useQuery(api.boards.list, () => (space ? { space } : 'skip'));
   const createBoard = useMutation(api.boards.create);
   const roomBoards = $derived(
@@ -101,7 +102,11 @@
         No pages here yet. Meeting notes and specs for this room will live here.
       </p>{/each}
   </div>
-{:else}{#key view.id}<PageView work={docs} {space} id={view.id} />{/key}{/if}
+{:else if pageView}{#await pageView then P}{#key view.id}<P.default
+        work={docs}
+        {space}
+        id={view.id}
+      />{/key}{/await}{/if}
 
 <style>
   .error {

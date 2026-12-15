@@ -44,7 +44,9 @@
   }
   /** The message's room board, else the board last open, else the first; a space with none gets one. */
   async function createFromMessage(m: MessageView) {
-    const list = boards.data ?? [];
+    // Choosing before the list arrives would make a spurious "Tasks" board in a space that has boards.
+    if (!boards.data) throw new Error('Boards are still loading. Try again in a moment.');
+    const list = boards.data;
     const board =
       list.find((b) => b.room === m.room)?._id ??
       list.find((b) => b._id === workUi.lastBoard)?._id ??

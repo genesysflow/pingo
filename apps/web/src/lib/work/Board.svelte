@@ -94,16 +94,21 @@
     toastTimer = setTimeout(() => (toast = null), 6000);
   }
   /** Sends a move; the card shows in its new place right away and snaps back if the server refuses. */
+  /** Card id → its latest move; an older move's reply must not undo a newer one. Plain: never rendered. */
+  const latest: Record<string, number> = {};
+  let moveSeq = 0;
   function send(t: TaskCard, status: string, before?: string, after?: string) {
     const rank = between(before, after);
     if (!rank) return;
+    const seq = (latest[t._id] = ++moveSeq);
     moves[t._id] = { status, rank };
     moveTask({ task: t._id, status, before, after })
       .then((r) => {
-        if (moves[t._id] && r !== rank) moves[t._id] = { status, rank: r };
+        // The server may pick another rank (a collision, or Done prepending); hold that one instead.
+        if (latest[t._id] === seq && moves[t._id] && r !== rank) moves[t._id] = { status, rank: r };
       })
       .catch((e) => {
-        delete moves[t._id];
+        if (latest[t._id] === seq) delete moves[t._id];
         say(errorMessage(e));
       });
   }

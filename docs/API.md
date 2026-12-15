@@ -45,7 +45,7 @@ VoiceParticipant { user, name, color, muted, deafened, sharingScreen, video }
 MessageView    { _id, _creationTime, room, author: { user, name, color, avatarUrl? }, body, threadRoot?,
                  replyCount, lastReplyAt?, attachments: { id, url, name, contentType, size, width?, height? }[],
                  reactions: { emoji, count, mine: boolean }[], editedAt?, deleted,
-                 links?: TaskLink[] /* tasks it links to (/s/<slug>/t/<KEY>) or was turned into */ }
+                 links?: TaskLink[] /* tasks it links to (/s/<space id or slug>/t/<KEY>) or was turned into */ }
 TaskLink       { task, created: boolean, private: boolean /* unreadable: no key/title */, key?, title?,
                  statusName?, category?, assignees: Id<"_users">[] }
 InboxItem      { _id, kind: "mention" | "reply" | "dm", message: MessageView, room: { _id, name, kind },
@@ -56,10 +56,11 @@ BoardSummary   { _id, space, name, icon, room?, rank }
 BoardInfo      { ...BoardSummary, intake?: Id<"task_statuses">, columns: ColumnInfo[], canManage, canEdit }
 ColumnInfo     { _id, name, category: StatusCategory, rank }
 TaskCard       { _id, key /* "FW-12" */, number, board, status, rank, title, priority, due?, labels: string[],
-                 assignees: Id<"_users">[], doneAt? }
+                 assignees: Id<"_users">[], doneAt?, comments: number /* discussion messages; set by
+                 tasks.column and tasks.get, 0 elsewhere */ }
 ColumnCards    { status, cards: TaskCard[] /* ≤ 200, rank order */, count /* all open cards in the column */ }
 TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusName, category, createdBy, createdAt,
-                 sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">, comments: number,
+                 sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">,
                  events: { actor, kind, detail, at }[] /* newest 20 */ }
 TaskReference  { message: MessageView, room: { _id, name, kind }, created: boolean }
 TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category }
@@ -125,7 +126,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | tasks | `search` | query | `space, text` | `TaskHit[]` (exact key or number first, then title FTS; ≤ 20) |
 | tasks | `create` | mutation | `board, title, status?, assignees?, priority?, due?, labels?, parent?, sourceMessage?` | `{ id, key }` (EDIT_WORK; lands in `status` or the intake; open columns append, closed ones prepend; rate-limited) |
 | tasks | `update` | mutation | `task, title?, priority?, due?, clearDue?, labels?` | – (EDIT_WORK; skips no-op writes) |
-| tasks | `moveTask` | mutation | `task, status, before?, after?` | new rank (EDIT_WORK; `before`/`after` = neighbours' ranks in the mover's view; `stale_rank` if out of order) |
+| tasks | `moveTask` | mutation | `task, status, before?, after?` | new rank (EDIT_WORK; `before`/`after` = neighbours' ranks in the mover's view; `stale_rank` if out of order; neither = the column's edge: the top of a closed column, the bottom of an open one) |
 | tasks | `moveToBoard` | mutation | `task, board` | – (same space; keeps the key; same-named column, else the intake for to-do work, else the same category) |
 | tasks | `assign` | mutation | `task, user, on` | – (assignees must be space members; ≤ 10) |
 | tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |

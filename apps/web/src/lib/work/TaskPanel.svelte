@@ -6,6 +6,8 @@
   import Composer from '../components/Composer.svelte';
   import Icon from '../components/Icon.svelte';
   import Message from '../components/Message.svelte';
+  import { createReadObserver } from '../logic/read-messages';
+  import { onDestroy } from 'svelte';
   import { taskNumber, workNav, workUi } from './ui.svelte';
 
   /** `peek` is a task id, or a key (`FW-12`) from a link, resolved in this space. */
@@ -33,6 +35,10 @@
     initialNumItems: 50,
   });
   const thread = $derived([...comments.results].reverse());
+  // Comments seen in the peek clear their inbox items, as in a thread.
+  const markSeen = useMutation(api.inbox.markRead);
+  const reads = createReadObserver((messages) => markSeen({ messages }));
+  onDestroy(() => reads.destroy());
   const pages = $derived(workUi.store?.pagesEmbedding('tasks', id) ?? []);
   const priorities: Priority[] = ['none', 'low', 'medium', 'high', 'urgent'];
   const label = (p: string) => p[0].toUpperCase() + p.slice(1);
@@ -259,7 +265,9 @@
         </section>{/if}
       <section class="task-comments" aria-label="Comments">
         <h3>Comments <span class="muted">{thread.length || ''}</span></h3>
-        {#each thread as message (message._id)}<Message {message} narrow />{:else}<p class="muted empty">
+        {#each thread as message (message._id)}<div use:reads.observe={message._id}>
+            <Message {message} narrow />
+          </div>{:else}<p class="muted empty">
             No comments yet. Mention someone with @ to pull them in.
           </p>{/each}
       </section>
@@ -280,7 +288,7 @@
           }}>Archive task</button
         >{/if}
     </div>
-    {#if room}<Composer {room} name={`${task.key} discussion`} dm {space} />{:else}<button
+    {#if room}<Composer {room} name={`${task.key} discussion`} dm space={task.space} />{:else}<button
         class="start-comment"
         onclick={() => {
           focusComposer = true;

@@ -164,7 +164,8 @@ export class Work {
   task(id: string): TaskRef | undefined {
     observe();
     try {
-      const d = backend.query('tasks:get', { task: id }) as TaskDetail;
+      const d = backend.query('tasks:get', { task: id }) as TaskDetail | undefined;
+      if (!d) return undefined;
       return { id: d._id, key: d.key, title: d.title, status: { name: d.statusName, category: d.category } };
     } catch {
       return undefined;
@@ -189,7 +190,7 @@ export class Work {
 
   boardsIn(space: string): BoardRef[] {
     observe();
-    return (backend.query('boards:list', { space }) as BoardSummary[]).map((b) => ({
+    return ((backend.query('boards:list', { space }) as BoardSummary[] | undefined) ?? []).map((b) => ({
       id: b._id,
       name: b.name,
       icon: b.icon,
@@ -208,12 +209,14 @@ export class Work {
   }
   find(space: string, text: string): TaskRef[] {
     observe();
-    return (backend.query('tasks:search', { space, text }) as TaskHit[]).slice(0, 8).map((t) => ({
-      id: t._id,
-      key: t.key,
-      title: t.title,
-      status: { name: t.statusName, category: t.category },
-    }));
+    return ((backend.query('tasks:search', { space, text }) as TaskHit[] | undefined) ?? [])
+      .slice(0, 8)
+      .map((t) => ({
+        id: t._id,
+        key: t.key,
+        title: t.title,
+        status: { name: t.statusName, category: t.category },
+      }));
   }
   createTask(o: { board: string; title: string }): TaskRef {
     const made = backend.mutate('tasks:create', {

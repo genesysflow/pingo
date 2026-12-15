@@ -2,7 +2,7 @@ import type { PaginationOpts, PaginationResult } from '@rxferrix/client';
 import { createSeed, participant } from './seed';
 import type { Attachment, MessageView, Profile, Room } from './types';
 import { expandEmoji, parseMentions } from '../logic/chat';
-import { WorkMock } from './mock-work';
+import type { WorkMock } from './mock-work';
 
 /** Opaque boundary cursors stay stable when live messages are inserted before the next page. */
 export function paginateMessages(
@@ -30,13 +30,23 @@ const name = (value: string) => {
 export class MockBackend {
   state = createSeed();
   authenticated = true;
-  work = new WorkMock({
-    me: 'you',
-    rooms: this.state.rooms,
-    messages: this.state.messages,
-    spaceSlug: (space) => this.state.spaces.find((s) => s._id === space)?.slug,
-    spaceBySlug: (seg) => this.state.spaces.find((s) => s._id === seg || s.slug === seg)?._id,
-  });
+  /** Boards and tasks. Loaded on demand in demo mode only, so real builds don't carry the work seed in the
+   *  chat bundle; until it arrives, work queries read as loading. */
+  work: WorkMock | null = null;
+  readonly workReady =
+    import.meta.env.VITE_PINGO_MOCK === '1'
+      ? import('./mock-work').then(({ WorkMock }) => {
+          this.work = new WorkMock({
+            me: 'you',
+            rooms: this.state.rooms,
+            messages: this.state.messages,
+            spaceSlug: (space) => this.state.spaces.find((s) => s._id === space)?.slug,
+            spaceBySlug: (seg) => this.state.spaces.find((s) => s._id === seg || s.slug === seg)?._id,
+          });
+          this.notify();
+        })
+      : null;
+  private static isWork = (path: string) => path.startsWith('boards:') || path.startsWith('tasks:');
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
@@ -69,7 +79,7 @@ export class MockBackend {
   /** Task chips under messages, computed on read like the server's `MessageView.links`. */
   private withLinks(path: string, result: unknown): unknown {
     const link = (m: MessageView): MessageView => {
-      const links = this.work.links(m._id);
+      const links = this.work?.links(m._id);
       return links ? { ...m, links } : m;
     };
     if (path === 'messages:list') {
@@ -98,7 +108,7 @@ export class MockBackend {
         ? { spaceName: s.spaces[0].name, accent: s.spaces[0].accent, memberCount: 8 }
         : null;
     if (!this.authenticated) throw new Error('Please sign in to continue.');
-    if (this.work.handles(path)) return this.work.query(path, a);
+    if (MockBackend.isWork(path)) return this.work?.query(path, a);
     switch (path) {
       case 'spaces:list':
         return s.spaces;
@@ -163,7 +173,8 @@ export class MockBackend {
     if (!this.authenticated) throw new Error('Please sign in to continue.');
     const s = this.state;
     let result: unknown;
-    if (this.work.handles(path)) {
+    if (MockBackend.isWork(path)) {
+      if (!this.work) throw new Error('Still loading. Try again in a moment.');
       result = this.work.mutate(path, a);
       this.notify();
       return result;
@@ -318,7 +329,7 @@ export class MockBackend {
           root.lastReplyAt = msg._creationTime;
         }
         parseMentions(body);
-        this.work.indexMessage(msg._id, body);
+        this.work?.indexMessage(msg._id, body);
         this.typing = this.typing.filter((t) => t.user !== 'you');
         result = msg._id;
         break;
@@ -330,7 +341,7 @@ export class MockBackend {
           throw new Error('Write between 1 and 4,000 characters.');
         m.body = str(a, 'body');
         m.editedAt = Date.now();
-        this.work.indexMessage(m._id, m.body);
+        this.work?.indexMessage(m._id, m.body);
         break;
       }
       case 'messages:remove': {

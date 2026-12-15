@@ -84,6 +84,8 @@ test('boards and tasks on the real server: create, drag, task from a message, ch
     await expect(
       bob.getByRole('complementary', { name: /^Task [A-Z0-9]+-2$/ }).getByRole('article'),
     ).toContainText('Can you take this one?');
+    // Seeing the comment in the peek clears it from the inbox, as reading a thread does.
+    await expect(bob.getByRole('button', { name: 'Inbox', exact: true }).locator('.count')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

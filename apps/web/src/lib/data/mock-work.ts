@@ -308,10 +308,6 @@ export class WorkMock {
 
   // Dispatch
 
-  handles(path: string) {
-    return path.startsWith('boards:') || path.startsWith('tasks:');
-  }
-
   query(path: string, a: Args): unknown {
     switch (path) {
       case 'boards:list':
