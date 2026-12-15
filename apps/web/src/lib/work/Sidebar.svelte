@@ -99,6 +99,8 @@
   /** Today's notes for a call: one page per room per day, homed in the room, with who's in the call. */
   async function meetingNotes(roomId: string) {
     try {
+      // Matching against a tree that hasn't loaded would make a second page for today.
+      if (!pages.data) throw new Error('Docs are still loading. Try again in a moment.');
       const room = rooms.data?.find((r) => r._id === roomId);
       const date = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
       const title = `Meeting notes · ${date}`;

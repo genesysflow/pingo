@@ -550,7 +550,7 @@ pub async fn backlinks(ctx: &QueryCtx, page: Id<Page>) -> Result<Vec<PageSummary
     Ok(out)
 }
 
-/// Pages that mention a task (chips or links), as the caller may read them: the page side of the task's
+/// Pages with a chip for a task, as the caller may read them: the page side of the task's
 /// "Referenced in".
 #[query]
 #[allow(non_snake_case)]

@@ -566,20 +566,25 @@ week-long co-editing trial is still to run.
   `api.pages.*`/`api.docs.*`, and the demo mock implements the same functions. Only the document source
   differs: a local TipTap document in demo mode, Yjs over `/live` (y-websocket, cursors, reconnect with a
   fresh ticket, gone and denied states) against a server. Meeting notes from the Call Pill and Stage now work
-  against a server too: one page per room per day, a template seeded by the client that created it, and a
-  link posted in the room. The task peek's "Referenced in" lists the pages that mention the task. The prototype
+  against a server too: a dated page homed in the room, a template seeded by the client that created it, and
+  a link posted in the room. "Today's page" is found by matching its title on the client, so two locales,
+  a rename, next year's same date or two people clicking at once can still make a second page; W3 replaces
+  that with a server-side find-or-create keyed on room and day. The task peek's "Referenced in" lists the pages that mention the task. The prototype
   store (`store.svelte.ts`) is gone.
 - Verified: `cargo test -p pingo-live` (13), `cargo test -p pingo-server` (80; 11 for docs), clippy clean;
-  `bun run check` clean, `bun run test` (93); mock e2e 28/28; real e2e 12/12 (the calls test, which doesn't touch docs, failed once on the shared machine and passed twice on
-  a rerun), including a new two-browser
-  docs test (live typing both ways, reload, a subpage link from the tree, delete closing the other editor);
+  `bun run check` clean, `bun run test` (93); mock e2e 28/28; real e2e 13/13 (the calls test, which doesn't touch docs, failed once on the shared machine and passed twice on
+  a rerun), including two new two-browser docs tests: live typing both ways, reload, the caret's name, a
+  subpage link from the tree and delete closing the other editor; and meeting notes from a real call, with
+  the template reaching the other browser and the chat link opening the page in place;
   the spike's durability e2e 3/3 (WebKitGTK peer, SIGKILL recovery). Main chunk 420.03 kB (139.23 kB gzip),
   +0.9 kB against W1; the editor chunk (TipTap, Yjs, y-websocket) loads with the first page, 549 kB (176 kB
   gzip).
 - Deviations and cuts: one socket per open document instead of one multiplexed socket (a page view opens one
   document at a time). Not built: board presence over `/live`, task descriptions as pages, page discussions,
   `@` mentions in pages, version history, and the page chip under a message (a meeting-notes message carries
-  a plain page link, which opens in place). No role editor exists yet, so read-only pages can't be reached
+  a plain page link, which opens in place). The server has `pages.moveTo`, `setRoom` and `restore`, but the
+  UI doesn't use them yet: no drag to reorder or nest in the tree, no re-homing a page, and "Delete page"
+  removes the page and its subpages at once, with no confirmation or undo. No role editor exists yet, so read-only pages can't be reached
   from the UI; the Rust tests cover read-only tickets.
 
 ### W3: integration (3 weeks)

@@ -46,6 +46,8 @@ test('docs on the real server: two live editors, reload, subpage link, delete re
     await expect(prose(alice)).toContainText('Hello from Alice');
     await expect(prose(alice)).toContainText('Bob was here');
     await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Launch plan');
+    // Her caret carries her name, though the editor may start before her profile loads.
+    await expect(prose(bob).locator('.collaboration-carets__label')).toHaveText('DocsAlice');
 
     // A subpage from the tree opens on its own and shows up as a link in its parent.
     await docsNav(alice).getByRole('button', { name: 'Add a page inside Launch plan' }).click();
@@ -66,6 +68,52 @@ test('docs on the real server: two live editors, reload, subpage link, delete re
     await alice.getByRole('button', { name: '✕ Delete page' }).click();
     await expect(bob.getByRole('heading', { name: 'This page was removed' })).toBeVisible();
     await expect(docsNav(bob).getByRole('button', { name: 'Launch plan', exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+test('meeting notes from a real call: one page with attendees, and a link in the room that opens it in place', async ({
+  browser,
+}) => {
+  const contexts = await Promise.all(
+    [0, 1].map(() => browser.newContext({ permissions: ['microphone', 'camera'] })),
+  );
+  for (const context of contexts)
+    await context.addInitScript(() => localStorage.setItem('pingo-sound-checked', 'true'));
+  const [alice, bob] = await Promise.all(contexts.map((context) => context.newPage()));
+  const errors: string[] = [];
+  for (const page of [alice, bob]) page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await signup(alice, 'NotesAlice');
+    await signup(bob, 'NotesBob');
+    await createSpace(alice);
+    await accept(bob, await invite(alice));
+
+    await alice.getByRole('button', { name: /^(Start a call|Join call)$/ }).click();
+    await expect(alice.locator('.stage-tile')).toHaveCount(1);
+    await alice.getByRole('button', { name: 'Meeting notes' }).click();
+    await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue(/^Meeting notes · /);
+    // The template is applied by the creating client after its first sync, so it reaches the server.
+    await expect(prose(alice)).toContainText('Attendees: NotesAlice');
+
+    // Bob follows the link in #general without reloading the app, and gets the template from the server.
+    const notes = bob.getByRole('article').filter({ hasText: 'Started meeting notes' });
+    await bob.evaluate(() => ((window as unknown as { stayed: boolean }).stayed = true));
+    await notes.getByRole('link', { name: /^Meeting notes · / }).click();
+    await expect(bob.getByRole('textbox', { name: 'Page title' })).toHaveValue(/^Meeting notes · /);
+    await expect(prose(bob)).toContainText('Attendees: NotesAlice');
+    await expect(prose(bob)).toContainText('Action items');
+    expect(await bob.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+
+    // The call's button opens the same page again rather than a second one.
+    await alice
+      .getByRole('region', { name: 'Call controls' })
+      .getByRole('button', { name: 'Meeting notes' })
+      .click();
+    await expect(docsNav(alice).getByRole('button', { name: /^Meeting notes/ })).toHaveCount(1);
+    await expect(docsNav(bob).getByRole('button', { name: /^Meeting notes/ })).toHaveCount(1);
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

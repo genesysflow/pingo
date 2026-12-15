@@ -374,6 +374,10 @@
     if (!page.title && page.canEdit) titleInput.focus();
     else focusBody('end', true);
   });
+  // The profile may arrive after the editor started: keep the name on this user's caret current.
+  $effect(() => {
+    if (ed && me.data) ed.editor.commands.updateUser?.({ name: me.data.name, color: me.data.color });
+  });
   onDestroy(() => ed?.destroy());
   /** The body takes focus once the server has said this user may write (at once in demo mode). */
   function focusBody(where: 'start' | 'end', soft = false) {
