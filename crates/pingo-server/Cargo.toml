@@ -18,11 +18,11 @@ bitflags = "2"
 serde_json = { workspace = true }
 tracing = { workspace = true }
 url = "2"
-pingo-live = { workspace = true, optional = true }
+pingo-live = { workspace = true }
 
 [features]
-# W0 spike for co-edited pages (docs/WORK_PLAN.md); off in normal builds.
-work-spike = ["dep:pingo-live"]
+# W0 spike for the board (docs/WORK_PLAN.md); off in normal builds.
+work-spike = []
 
 [dev-dependencies]
 pingo-media = { path = "../pingo-media" }

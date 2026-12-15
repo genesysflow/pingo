@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use pingo_live::token::{LiveClaims, sign};
-use pingo_live::{Flush, Hub, HubConfig, Store, StoreError};
+use pingo_live::{Access, Flush, Hub, HubConfig, Store, StoreError};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message as Ws;
 use yrs::sync::{Awareness, Message, SyncMessage};
@@ -25,11 +25,18 @@ struct MemStore {
     persists: Mutex<Vec<(String, usize, Vec<String>)>>,
     /// While set, every persist fails: models a process that dies before its writes land.
     down: AtomicBool,
+    /// Deleted documents: loads and persists say they're gone.
+    gone: Mutex<std::collections::HashSet<String>>,
+    /// Per (doc, user) access; anyone not listed may write.
+    access: Mutex<HashMap<(String, String), Access>>,
 }
 
 #[async_trait]
 impl Store for MemStore {
     async fn load(&self, doc: &str) -> Result<Vec<Vec<u8>>, StoreError> {
+        if self.gone.lock().unwrap().contains(doc) {
+            return Err(StoreError::Gone);
+        }
         Ok(self
             .docs
             .lock()
@@ -39,8 +46,11 @@ impl Store for MemStore {
             .unwrap_or_default())
     }
     async fn persist(&self, doc: &str, flush: Flush) -> Result<(), StoreError> {
+        if self.gone.lock().unwrap().contains(doc) {
+            return Err(StoreError::Gone);
+        }
         if self.down.load(Ordering::SeqCst) {
-            return Err(StoreError("down".into()));
+            return Err(StoreError::Failed("down".into()));
         }
         self.persists
             .lock()
@@ -54,6 +64,15 @@ impl Store for MemStore {
             .or_default()
             .push(flush.update);
         Ok(())
+    }
+    async fn access(&self, doc: &str, user: &str) -> Result<Access, StoreError> {
+        Ok(self
+            .access
+            .lock()
+            .unwrap()
+            .get(&(doc.to_owned(), user.to_owned()))
+            .copied()
+            .unwrap_or(Access::Write))
     }
 }
 
@@ -191,6 +210,21 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Waits for the server to close the socket and returns the close code.
+    async fn closed_with(&mut self) -> Option<u16> {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match self.ws.next().await {
+                    Some(Ok(Ws::Close(frame))) => return frame.map(|f| u16::from(f.code)),
+                    Some(Ok(_)) => continue,
+                    _ => return None,
+                }
+            }
+        })
+        .await
+        .expect("socket stayed open")
     }
 
     async fn close(mut self) -> Doc {
@@ -408,4 +442,84 @@ async fn shutdown_closes_sockets_with_1012_and_flushes() {
     .await
     .unwrap();
     assert_eq!(close, Some(1012));
+}
+
+#[tokio::test]
+async fn lost_access_closes_the_socket_so_the_client_fetches_a_new_token() {
+    let store = Arc::new(MemStore::default());
+    let h = hub(&store, Duration::from_millis(100));
+    let addr = serve(h.clone()).await;
+    let mut ann = Client::connect(addr, "p6", "ann", true).await;
+    let mut vic = Client::connect(addr, "p6", "vic", true).await;
+    let mut reader = Client::connect(addr, "p6", "rae", false).await;
+    // Vic drops to read-only: the next flush rechecks and closes Vic's writable socket. Rae's read-only
+    // socket is still within what Rae may do, so it stays.
+    store
+        .access
+        .lock()
+        .unwrap()
+        .insert(("p6".into(), "vic".into()), Access::Read);
+    store
+        .access
+        .lock()
+        .unwrap()
+        .insert(("p6".into(), "rae".into()), Access::Read);
+    ann.type_text("hi").await;
+    assert_eq!(vic.closed_with().await, Some(4403));
+    reader.pump(Duration::from_millis(250)).await;
+    assert_eq!(reader.text(), "hi");
+
+    // Without any edit, an explicit recheck (e.g. after a permission change) closes Rae once Rae loses access.
+    store
+        .access
+        .lock()
+        .unwrap()
+        .insert(("p6".into(), "rae".into()), Access::None);
+    h.recheck_doc("p6").await;
+    assert_eq!(reader.closed_with().await, Some(4403));
+    ann.type_text("!").await;
+    ann.pump(Duration::from_millis(250)).await;
+    assert_eq!(ann.text(), "hi!", "Ann keeps editing");
+}
+
+#[tokio::test]
+async fn a_deleted_doc_closes_its_sockets_and_is_not_retried() {
+    let store = Arc::new(MemStore::default());
+    let h = hub(&store, Duration::from_millis(100));
+    let addr = serve(h.clone()).await;
+    let mut ann = Client::connect(addr, "p7", "ann", true).await;
+    ann.type_text("draft").await;
+    wait_until(|| store.persists.lock().unwrap().len() == 1).await;
+    store.gone.lock().unwrap().insert("p7".into());
+    ann.type_text(" more").await;
+    assert_eq!(ann.closed_with().await, Some(4404));
+    wait_until(|| h.open_docs() == 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(h.stats().failed_persists.load(Ordering::Relaxed), 0);
+    // Opening it again is refused the same way.
+    let url = format!("ws://{addr}/live/p7?token={}", token("p7", "ann", true));
+    let (ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let mut again = Client {
+        awareness: Awareness::new(Doc::new()),
+        ws,
+        peers: HashMap::new(),
+    };
+    assert_eq!(again.closed_with().await, Some(4404));
+}
+
+#[tokio::test]
+async fn a_failed_flush_keeps_its_authors_for_the_retry() {
+    let store = Arc::new(MemStore::default());
+    let h = hub(&store, Duration::from_millis(100));
+    let addr = serve(h.clone()).await;
+    let mut ann = Client::connect(addr, "p8", "ann", true).await;
+    let mut bob = Client::connect(addr, "p8", "bob", true).await;
+    store.down.store(true, Ordering::SeqCst);
+    ann.type_text("a").await;
+    wait_until(|| h.stats().failed_persists.load(Ordering::Relaxed) > 0).await;
+    store.down.store(false, Ordering::SeqCst);
+    bob.type_text("b").await;
+    wait_until(|| !store.persists.lock().unwrap().is_empty()).await;
+    let persists = store.persists.lock().unwrap();
+    assert_eq!(persists[0].2, ["ann".to_string(), "bob".to_string()]);
 }

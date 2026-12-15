@@ -1,7 +1,8 @@
 //! Live tokens: a mutation in the server checks access and mints one; `/live` verifies it before syncing.
 //!
 //! Same format as media tokens (`pingo_proto::token`): `base64url(json claims) + "." + base64url(HMAC-SHA256)`.
-//! W0 spike: lives here so the spike doesn't touch `pingo-proto`; it moves there if the design is kept.
+//! Both are signed with the media key, so the claims carry `"typ": "live"`: a media token can never pass
+//! here, and a live token never parses as media claims.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -23,6 +24,15 @@ pub struct LiveClaims {
     pub exp: f64,
 }
 
+/// What's actually signed: the claims plus their type.
+#[derive(Serialize, Deserialize)]
+struct Envelope<C> {
+    typ: String,
+    #[serde(flatten)]
+    claims: C,
+}
+const TYP: &str = "live";
+
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum TokenError {
     #[error("malformed token")]
@@ -38,7 +48,11 @@ fn mac(secret: &[u8]) -> Hmac<Sha256> {
 }
 
 pub fn sign(claims: &LiveClaims, secret: &[u8]) -> String {
-    let body = B64.encode(serde_json::to_vec(claims).expect("claims serialize"));
+    let envelope = Envelope {
+        typ: TYP.to_owned(),
+        claims,
+    };
+    let body = B64.encode(serde_json::to_vec(&envelope).expect("claims serialize"));
     let mut m = mac(secret);
     m.update(body.as_bytes());
     format!("{body}.{}", B64.encode(m.finalize().into_bytes()))
@@ -51,7 +65,11 @@ pub fn verify(token: &str, secret: &[u8], now_ms: f64) -> Result<LiveClaims, Tok
     m.update(body.as_bytes());
     m.verify_slice(&sig).map_err(|_| TokenError::BadSignature)?;
     let json = B64.decode(body).map_err(|_| TokenError::Malformed)?;
-    let claims: LiveClaims = serde_json::from_slice(&json).map_err(|_| TokenError::Malformed)?;
+    let Envelope { typ, claims } =
+        serde_json::from_slice::<Envelope<LiveClaims>>(&json).map_err(|_| TokenError::Malformed)?;
+    if typ != TYP {
+        return Err(TokenError::Malformed);
+    }
     if claims.exp < now_ms {
         return Err(TokenError::Expired);
     }
@@ -80,5 +98,11 @@ mod tests {
         assert_eq!(verify(&t, b"other", 1000.0), Err(TokenError::BadSignature));
         assert_eq!(verify(&t, b"k", 3000.0), Err(TokenError::Expired));
         assert_eq!(verify("nope", b"k", 0.0), Err(TokenError::Malformed));
+        // Correctly signed claims without the live type (e.g. a media token) are refused.
+        let body = B64.encode(serde_json::to_vec(&claims(2000.0)).unwrap());
+        let mut m = mac(b"k");
+        m.update(body.as_bytes());
+        let untyped = format!("{body}.{}", B64.encode(m.finalize().into_bytes()));
+        assert_eq!(verify(&untyped, b"k", 1000.0), Err(TokenError::Malformed));
     }
 }

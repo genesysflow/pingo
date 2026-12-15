@@ -1,7 +1,7 @@
 //! References between things (docs/WORK_PLAN.md §3.3): a message linking a task, a task created from a
 //! message. Written when the source is written, read for chips under messages and "Referenced in".
 //!
-//! Keys are short strings (`m:<id>`, `t:<id>`), so one pair of indexes serves every kind of source and target.
+//! Keys are short strings (`m:<id>`, `t:<id>`, `p:<id>` for pages, `b:<id>` for boards), so one pair of indexes serves every kind of source and target.
 use crate::boards::Readable;
 use crate::boards::StatusCategory;
 use crate::model::*;
@@ -50,6 +50,9 @@ pub fn message_key(m: Id<Message>) -> String {
 }
 pub fn task_key(t: Id<Task>) -> String {
     format!("t:{t}")
+}
+pub fn page_key(p: Id<crate::pages::Page>) -> String {
+    format!("p:{p}")
 }
 
 /// `(space id or slug, task number)` for every `/s/<slug>/t/<PREFIX>-<n>` in the text, in order, deduplicated.

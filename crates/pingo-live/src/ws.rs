@@ -1,6 +1,10 @@
 //! `/live/{doc}?token=…`: the y-websocket wire protocol, so the browser uses the stock `y-websocket` provider.
 //!
-//! W0 spike: one socket per document. The plan multiplexes every open doc and board topic on one socket.
+//! One socket per open document. (The plan's single multiplexed socket would need a custom client
+//! protocol; a page view opens one document at a time, so it waits until something needs more.)
+//!
+//! Close codes the client acts on: 1012 the server is restarting (reconnect); 4403 access changed (fetch a
+//! new token, which says what's allowed now, or stop if there's none); 4404 the page is gone (stop).
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -70,11 +74,28 @@ pub fn router<S: Clone + Send + Sync + 'static>(
     )
 }
 
+pub const CLOSE_RESTART: u16 = 1012;
+pub const CLOSE_ACCESS: u16 = 4403;
+pub const CLOSE_GONE: u16 = 4404;
+
+fn close(code: u16, reason: &str) -> WsMessage {
+    WsMessage::Close(Some(axum::extract::ws::CloseFrame {
+        code,
+        reason: reason.into(),
+    }))
+}
+
 async fn serve(hub: Hub, claims: LiveClaims, socket: WebSocket) {
-    let (room, origin) = match hub.join(&claims.doc).await {
+    let (room, origin) = match hub.join(&claims.doc, &claims.user).await {
         Ok(joined) => joined,
         Err(e) => {
             tracing::warn!(doc = %claims.doc, error = %e, "cannot open live doc");
+            let (mut sink, _) = socket.split();
+            let code = match e {
+                crate::hub::StoreError::Gone => CLOSE_GONE,
+                crate::hub::StoreError::Failed(_) => CLOSE_RESTART,
+            };
+            let _ = sink.send(close(code, "unavailable")).await;
             return;
         }
     };
@@ -86,19 +107,31 @@ async fn serve(hub: Hub, claims: LiveClaims, socket: WebSocket) {
         clients: Default::default(),
     };
     let mut frames = session.subscribe();
+    let mut verdicts = session.verdicts();
     let mut closing = hub.closing();
     let (mut sink, mut stream) = socket.split();
     let start = session.start().await;
-    if sink.send(WsMessage::Binary(start.into())).await.is_ok() {
+    let allowed = session.still_allowed(&verdicts.borrow_and_update());
+    if !allowed {
+        let _ = sink.send(close(CLOSE_ACCESS, "access changed")).await;
+    } else if sink.send(WsMessage::Binary(start.into())).await.is_ok() {
         loop {
             tokio::select! {
                 _ = async { closing.wait_for(|c| *c).await.map(|_| ()) } => {
-                    // 1012 "service restart": y-websocket reconnects at once.
-                    let _ = sink.send(WsMessage::Close(Some(axum::extract::ws::CloseFrame {
-                        code: 1012,
-                        reason: "restart".into(),
-                    }))).await;
+                    // "Service restart": y-websocket reconnects at once.
+                    let _ = sink.send(close(CLOSE_RESTART, "restart")).await;
                     break;
+                }
+                changed = verdicts.changed() => {
+                    let verdict = verdicts.borrow_and_update().clone();
+                    if changed.is_err() || verdict.gone {
+                        let _ = sink.send(close(CLOSE_GONE, "gone")).await;
+                        break;
+                    }
+                    if !session.still_allowed(&verdict) {
+                        let _ = sink.send(close(CLOSE_ACCESS, "access changed")).await;
+                        break;
+                    }
                 }
                 incoming = stream.next() => match incoming {
                     Some(Ok(WsMessage::Binary(data))) => match session.handle(&hub, &data).await {
@@ -126,7 +159,7 @@ async fn serve(hub: Hub, claims: LiveClaims, socket: WebSocket) {
         }
     }
     let clients: Vec<_> = session.clients.iter().copied().collect();
-    hub.leave(&session.room, &clients).await;
+    hub.leave(&session.room, &session.user, &clients).await;
 }
 
 impl IntoResponse for crate::hub::StoreError {

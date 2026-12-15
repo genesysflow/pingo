@@ -2370,5 +2370,7 @@ async fn subscribed_queries_recheck_policy_and_membership_after_each_change() {
     ws.close(None).await.unwrap();
 }
 
+#[path = "docs_tests.rs"]
+mod docs;
 #[path = "work_tests.rs"]
 mod work;

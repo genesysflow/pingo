@@ -10,6 +10,7 @@ mod access;
 mod boards;
 mod dev;
 mod dms;
+mod docs;
 mod files;
 mod inbox;
 mod invites;
@@ -19,6 +20,7 @@ mod messages;
 mod meta;
 mod migrations;
 mod model;
+mod pages;
 mod presence;
 mod profiles;
 mod rank;
@@ -28,8 +30,6 @@ mod rooms;
 mod spaces;
 #[cfg(feature = "work-spike")]
 mod spike_board;
-#[cfg(feature = "work-spike")]
-mod spike_docs;
 mod tasks;
 #[cfg(test)]
 mod tests;
@@ -43,10 +43,7 @@ use rxferrix::auth::{AuthConfig, Discord, GitHub, Google};
 fn mount_media(app: RxFerrix) -> rxferrix::Result<RxFerrix> {
     let media = media::Media::from_env()?;
     let routes = media.clone().router().merge(meta::router());
-    #[cfg(feature = "work-spike")]
-    let app = spike_docs::mount(app, routes);
-    #[cfg(not(feature = "work-spike"))]
-    let app = app.app_routes(routes);
+    let app = docs::mount(app, routes);
     Ok(app.on_start(move |app| async move { media.start(app).await }))
 }
 

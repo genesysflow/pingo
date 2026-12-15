@@ -215,6 +215,7 @@ pub async fn update(
 pub async fn remove(ctx: &MutationCtx, room: Id<Room>) -> Result<()> {
     let (r, _) = require_room(&ctx.db, room, ctx.auth.require_user()?, Perm::MANAGE_ROOMS).await?;
     crate::boards::unhome(ctx, &r).await?;
+    crate::pages::unhome(ctx, &r).await?;
     ctx.db.delete(room).await?;
     // No public function can read orphaned history. Bounded batches reclaim it asynchronously.
     ctx.scheduler

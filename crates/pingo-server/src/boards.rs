@@ -128,7 +128,7 @@ fn valid_icon(icon: &str) -> Result<String> {
 
 /// Whether `user` may read a board homed in `room`. Fails closed if the room is gone: deleting a room
 /// unhomes or archives its boards in the same mutation, so a dangling home means that was missed.
-async fn room_allows(db: &QueryDb, room: Option<Id<Room>>, user: Id<User>) -> Result<bool> {
+pub async fn room_allows(db: &QueryDb, room: Option<Id<Room>>, user: Id<User>) -> Result<bool> {
     let Some(room) = room else { return Ok(true) };
     match db.get(room).await? {
         Some(r) if r.private => Ok(require_room(db, room, user, Perm::VIEW).await.is_ok()),
@@ -327,7 +327,12 @@ pub async fn create(
 }
 
 /// A home room must be a readable room of the same space.
-async fn check_home(db: &QueryDb, space: Id<Space>, room: Id<Room>, user: Id<User>) -> Result<()> {
+pub async fn check_home(
+    db: &QueryDb,
+    space: Id<Space>,
+    room: Id<Room>,
+    user: Id<User>,
+) -> Result<()> {
     let (r, _) = require_room(db, room, user, Perm::VIEW).await?;
     if r.space != Some(space) {
         return Err(user_error("not_found", "That room isn't in this space"));

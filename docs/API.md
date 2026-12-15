@@ -15,7 +15,9 @@ Every function requires a signed-in user unless noted, and that user must be adm
 
 `spaces`, `space_members`, `roles`, `rooms`, `messages`, `reactions`, `read_states`, `typing`, `presence`,
 `voice_states`, `mentions`, `invites`, `profiles`, and for work (docs/WORK_PLAN.md §4): `boards`, `task_statuses`
-(board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `task_views`, `refs`.
+(board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `task_views`, `refs`,
+and for docs (§5): `pages` (the tree only), `page_snapshots`, `page_updates`, `page_text` (content, never read by a
+subscription except search).
 
 - `RoomKind` = `"chat" | "lounge" | "stage" | "dm" | "discussion"`. A discussion room holds a task's comments: it has
   `space: null`, `subjectTask` and `subjectSpace`, never shows in `rooms.list`, and anyone who can read the task
@@ -32,6 +34,11 @@ Every function requires a signed-in user unless noted, and that user must be adm
 - **Work access is per board.** A board homed in a private room is readable only by people who can open that
   room, and its tasks follow; other boards are readable with `VIEW`. `EDIT_WORK` creates boards and creates or
   edits tasks. A board's creator or `MANAGE_WORK` renames it, re-homes it, changes its columns or removes it.
+- **Pages follow their home room the same way.** A subpage copies its parent's room when created or moved, so a
+  page is never more visible than its parent (moving a page back to the top level keeps its room). `EDIT_WORK`
+  creates pages and edits titles and content; the creator or `MANAGE_WORK` re-homes or removes them. Removing
+  archives the page and its subpages.
+- `COVERS` (page covers) = `"sunset" | "sky" | "mint" | "rose" | "ocean"`: presets, never URLs.
 
 ## Shapes returned to the client
 
@@ -55,6 +62,10 @@ Member         { user, name, color, avatarUrl?, status, roles: Id[] }
 BoardSummary   { _id, space, name, icon, room?, rank }
 BoardInfo      { ...BoardSummary, intake?: Id<"task_statuses">, columns: ColumnInfo[], canManage, canEdit }
 ColumnInfo     { _id, name, category: StatusCategory, rank }
+PageSummary    { _id, space, parent?, rank, title, icon?, cover?, room? }
+PageInfo       { ...PageSummary, createdBy, canEdit, canManage }
+PageHit        { page: PageSummary, snippet /* start of the body text */ }
+LiveTicket     { token /* 60 s, for /live/<page>?token= */, canWrite }
 TaskCard       { _id, key /* "FW-12" */, number, board, status, rank, title, priority, due?, labels: string[],
                  assignees: Id<"_users">[], doneAt?, comments: number /* discussion messages; set by
                  tasks.column and tasks.get, 0 elsewhere */ }
@@ -139,12 +150,39 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | views | `list` | query | `board` | `ViewInfo[]` (tab order: shared views, then the caller's own) |
 | views | `save` | mutation | `board, view?, name, shared, layout, group, mine, assignee?, priorities, label?` | `Id<"task_views">` (creates, or replaces `view`; personal: EDIT_WORK; shared, or changing a shared one: the board's creator or MANAGE_WORK; ≤ 50 shared per board, ≤ 50 personal per board and person) |
 | views | `remove` | mutation | `view` | `null` (same rule as `save`) |
+| pages | `tree` | query | `space` | `PageSummary[]` (readable, unarchived, ordered by parent then rank; ≤ 1000; the client nests them) |
+| pages | `get` | query | `page` | `PageInfo` |
+| pages | `create` | mutation | `space, parent?, room?, title, icon?` | `Id<"pages">` (EDIT_WORK; appended to its siblings; a subpage takes its parent's room and `room` is ignored; ≤ 32 levels; rate-limited) |
+| pages | `update` | mutation | `page, title?, icon?, cover?` | `null` (EDIT_WORK; `""` clears icon or cover; skips no-op writes) |
+| pages | `moveTo` | mutation | `page, parent?, before?, after?` | new rank (EDIT_WORK; `parent` empty = top level; under a new parent the subtree takes its room; `invalid_move` into itself or a subpage; `stale_rank`) |
+| pages | `setRoom` | mutation | `page, room?` | `null` (top-level pages only, else `invalid_move`; creator or MANAGE_WORK; the subtree follows) |
+| pages | `remove` / `restore` | mutation | `page` | `null` (creator or MANAGE_WORK; with the subtree; a restored page whose parent is archived returns at the top level) |
+| docs | `connect` | mutation | `page` | `LiveTicket` (VIEW; `canWrite` with EDIT_WORK. Ask again before every reconnect) |
+| docs | `search` | query | `space, text` | `PageHit[]` (title and text, every word, the last as a prefix; readable pages only; ≤ 20) |
+| docs | `backlinks` | query | `page` | `PageSummary[]` (readable pages whose content links to this one) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
 
 Error codes: `not_found`, `forbidden`, `invalid_name`, `name_taken`, `invalid_invite`, `rate_limited`, `too_long`,
 `invite_required`, `email_not_allowed`, `email_not_verified`, `misconfigured` (an invalid registration setting),
-`invalid_title`, `too_large`, `stale_rank` (a move computed from an outdated view; refetch and retry), `not_empty`.
+`invalid_title`, `too_large`, `stale_rank` (a move computed from an outdated view; refetch and retry), `not_empty`,
+`invalid_move`, `too_deep`, `too_many`, `invalid_cover`.
+
+## Live documents: `/live/<page>?token=<LiveTicket.token>`
+
+A WebSocket speaking the y-websocket protocol (Yjs sync and awareness), so the stock `y-websocket` provider works.
+The editor binds the Yjs XML fragment `default` (TipTap's Collaboration default). Chips are inline nodes whose
+`id` attribute the server indexes into `refs`: `taskRef` (task id), `pageRef` (page id), `boardEmbed` (board id).
+
+- Edits live in the server's memory and are written at most once per page every 10 s, plus once when the last
+  editor leaves and on shutdown. Clients keep their own copy and resync on reconnect, so a crash loses nothing
+  that an open client still has.
+- Read-only tickets receive edits; the server drops theirs.
+- Access is rechecked on every write and every minute. Close codes: `1012` the server is restarting (reconnect);
+  `4403` access changed (get a new ticket from `docs.connect`, which says what's allowed now, or stop if it
+  fails); `4404` the page was removed (stop).
+- The ticket's signature uses the media key, with `"typ": "live"` in its claims so neither kind passes as the
+  other.
 
 ## Version and compatibility
 

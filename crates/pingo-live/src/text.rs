@@ -60,6 +60,44 @@ pub fn plain_text(txn: &impl ReadTxn, max_bytes: usize) -> String {
     text
 }
 
+/// At most this many distinct refs are reported per document.
+pub const MAX_REFS: usize = 200;
+
+/// What the document points at, as `refs` keys: `t:<task id>` for task chips, `p:<page id>` for page links,
+/// `b:<board id>` for embedded boards. Distinct, in document order. The server checks each one exists.
+pub fn refs(txn: &impl ReadTxn) -> Vec<String> {
+    fn visit<F: XmlFragment>(node: &F, txn: &impl ReadTxn, out: &mut Vec<String>) {
+        for child in node.children(txn) {
+            if out.len() >= MAX_REFS {
+                return;
+            }
+            let XmlOut::Element(el) = child else { continue };
+            let prefix = match el.tag().as_ref() {
+                "taskRef" => Some("t"),
+                "pageRef" => Some("p"),
+                "boardEmbed" => Some("b"),
+                _ => None,
+            };
+            if let Some(prefix) = prefix {
+                let id = el
+                    .get_attribute(txn, "id")
+                    .map(|v| v.to_string(txn))
+                    .unwrap_or_default();
+                let key = format!("{prefix}:{id}");
+                if !id.is_empty() && id.len() <= 64 && !out.contains(&key) {
+                    out.push(key);
+                }
+            }
+            visit(&el, txn, out);
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(root) = txn.get_xml_fragment(FIELD) {
+        visit(&root, txn, &mut out);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +136,30 @@ mod tests {
             "Launch plan\nShip it, @ada says hi!\ntests ".len() + 1,
         );
         assert!(cut.ends_with("tests "));
+    }
+
+    #[test]
+    fn refs_are_distinct_keys_in_document_order() {
+        let doc = Doc::new();
+        let root = doc.get_or_insert_xml_fragment(FIELD);
+        {
+            let mut txn = doc.transact_mut();
+            let p = root.insert(&mut txn, 0, XmlElementPrelim::empty("paragraph"));
+            let t = p.insert(&mut txn, 0, XmlElementPrelim::empty("taskRef"));
+            t.insert_attribute(&mut txn, "id", "task1");
+            let pr = p.insert(&mut txn, 1, XmlElementPrelim::empty("pageRef"));
+            pr.insert_attribute(&mut txn, "id", "page1");
+            let list = root.insert(&mut txn, 1, XmlElementPrelim::empty("taskList"));
+            let item = list.insert(&mut txn, 0, XmlElementPrelim::empty("taskItem"));
+            let ip = item.insert(&mut txn, 0, XmlElementPrelim::empty("paragraph"));
+            let again = ip.insert(&mut txn, 0, XmlElementPrelim::empty("taskRef"));
+            again.insert_attribute(&mut txn, "id", "task1");
+            let b = root.insert(&mut txn, 2, XmlElementPrelim::empty("boardEmbed"));
+            b.insert_attribute(&mut txn, "id", "board1");
+            // A chip without an id is ignored.
+            root.insert(&mut txn, 3, XmlElementPrelim::empty("taskRef"));
+        }
+        assert_eq!(refs(&doc.transact()), ["t:task1", "p:page1", "b:board1"]);
     }
 
     #[test]

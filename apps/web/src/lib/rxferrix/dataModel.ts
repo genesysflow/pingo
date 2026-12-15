@@ -20,6 +20,22 @@ export type DataModel = {
   "invites": { space: Id<"spaces">, code: string, uses: number, maxUses: number | null, expiresAt: number | null, };
   "mentions": { user: Id<"_users">, message: Id<"messages">, room: Id<"rooms">, kind: InboxKind, done: boolean, };
   "messages": { room: Id<"rooms">, author: Id<"_users">, body: string, threadRoot: Id<"messages"> | null, attachments: Array<Id<"_storage">>, editedAt: number | null, deleted: boolean, };
+  "page_snapshots": { page: Id<"pages">, through: number, inline: { $bytes: string } | null, file: Id<"_storage"> | null, };
+  "page_text": { page: Id<"pages">, space: Id<"spaces">, text: string, };
+  "page_updates": { page: Id<"pages">, seq: number, update: { $bytes: string } | null, file: Id<"_storage"> | null, authors: Array<Id<"_users">>, };
+  "pages": {
+    space: Id<"spaces">,
+    parent: Id<"pages"> | null,
+    rank: string,
+    /** Shows in this room's Docs tab, and takes its access when the room is private. */
+    room: Id<"rooms"> | null,
+    title: string,
+    icon: string | null,
+    /** One of [`COVERS`]: presets, so a page can't point anyone's browser at an arbitrary URL. */
+    cover: string | null,
+    createdBy: Id<"_users">,
+    archived: boolean,
+  };
   "presence": {
     user: Id<"_users">,
     status: PresenceStatus,
@@ -199,6 +215,13 @@ export type JoinResult = {
   iceExpiresAt: number | null,
 };
 
+export type LiveTicket = {
+  /** For `/live/<page>?token=…`; valid for a minute, so ask again before each reconnect. */
+  token: string,
+  /** Read-only sockets still see others' edits; the server drops their own. */
+  canWrite: boolean,
+};
+
 export type Member = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, status: PresenceStatus, roles: Array<Id<"roles">>, };
 
 export type MessageView = {
@@ -217,6 +240,30 @@ export type MessageView = {
   /** Task chips: tasks the message links to or was turned into. Absent when there are none. */
   links?: Array<TaskLink>,
 };
+
+export type PageHit = {
+  page: PageSummary,
+  /** The start of the matching text, after the title. */
+  snippet: string,
+};
+
+export type PageInfo = {
+  createdBy: Id<"_users">,
+  /** `EDIT_WORK`: may edit the title and the content. */
+  canEdit: boolean,
+  /** The page's creator, or `MANAGE_WORK`: may also re-home or remove it. */
+  canManage: boolean,
+  _id: Id<"pages">,
+  space: Id<"spaces">,
+  parent?: Id<"pages">,
+  rank: string,
+  title: string,
+  icon?: string,
+  cover?: string,
+  room?: Id<"rooms">,
+};
+
+export type PageSummary = { _id: Id<"pages">, space: Id<"spaces">, parent?: Id<"pages">, rank: string, title: string, icon?: string, cover?: string, room?: Id<"rooms">, };
 
 /** Which page to read. Usually received from the client as a query argument named `paginationOpts`. */
 export type PaginationOpts = {

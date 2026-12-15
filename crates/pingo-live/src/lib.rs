@@ -6,7 +6,7 @@ pub mod text;
 pub mod token;
 pub mod ws;
 
-pub use hub::{Flush, Hub, HubConfig, Stats, Store, StoreError};
+pub use hub::{Access, Flush, Hub, HubConfig, Stats, Store, StoreError};
 pub use ws::{SecretSource, router};
 
 #[derive(Debug, thiserror::Error)]

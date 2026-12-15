@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::{Mutex, Notify, OnceCell, broadcast, watch};
+use tokio::time::Instant;
 use yrs::sync::{Awareness, AwarenessUpdate, Message, SyncMessage};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::{Encode, Encoder, EncoderV1};
@@ -23,26 +24,49 @@ pub struct Flush {
     pub update: Vec<u8>,
     /// Plain text of the whole document after this update (see [`crate::text`]).
     pub text: String,
+    /// What the whole document points at after this update (see [`crate::text::refs`]).
+    pub refs: Vec<String>,
     /// Users whose edits are in `update`.
     pub authors: Vec<String>,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct StoreError(pub String);
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum StoreError {
+    /// Worth retrying: the next flush tries again.
+    #[error("{0}")]
+    Failed(String),
+    /// The document no longer exists (deleted or archived): the hub drops it and closes its sockets.
+    #[error("document is gone")]
+    Gone,
+}
 
-/// Durable storage for documents. The server implements it over RxFerrix; tests use memory.
+/// What a user may do with a document right now. Ordered: a drop below what a token granted closes the socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Access {
+    None,
+    Read,
+    Write,
+}
+
+/// Durable storage and access checks for documents. The server implements it over RxFerrix; tests use memory.
 #[async_trait]
 pub trait Store: Send + Sync + 'static {
     /// Every stored update of `doc`, oldest first. A compacted snapshot is just the first update.
     async fn load(&self, doc: &str) -> Result<Vec<Vec<u8>>, StoreError>;
     async fn persist(&self, doc: &str, flush: Flush) -> Result<(), StoreError>;
+    /// Rechecked for everyone connected on each flush and every `recheck_every`, so revoked access doesn't
+    /// last as long as the socket does.
+    async fn access(&self, _doc: &str, _user: &str) -> Result<Access, StoreError> {
+        Ok(Access::Write)
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct HubConfig {
     /// Minimum time between two flushes of one document while people keep editing.
     pub flush_every: Duration,
+    /// How often access is rechecked for an open document that nobody edits.
+    pub recheck_every: Duration,
     /// Text projection limit handed to search.
     pub max_text_bytes: usize,
 }
@@ -51,12 +75,13 @@ impl Default for HubConfig {
     fn default() -> Self {
         Self {
             flush_every: Duration::from_secs(10),
+            recheck_every: Duration::from_secs(60),
             max_text_bytes: 32 * 1024,
         }
     }
 }
 
-/// Counters for spikes and metrics.
+/// Counters for tests and metrics.
 #[derive(Debug, Default)]
 pub struct Stats {
     pub persists: AtomicU64,
@@ -69,6 +94,13 @@ pub struct Stats {
 pub(crate) struct Frame {
     pub origin: Origin,
     pub data: Arc<[u8]>,
+}
+
+/// The latest access decisions for a room's users, watched by its sockets.
+#[derive(Clone, Default)]
+pub(crate) struct Verdict {
+    pub gone: bool,
+    pub access: Arc<HashMap<String, Access>>,
 }
 
 struct RoomState {
@@ -85,6 +117,10 @@ pub(crate) struct Room {
     tx: broadcast::Sender<Frame>,
     dirty: Arc<AtomicBool>,
     conns: AtomicUsize,
+    /// Connected users and how many sockets each has open.
+    users: StdMutex<HashMap<String, usize>>,
+    verdict: watch::Sender<Verdict>,
+    gone: AtomicBool,
     idle: Notify,
     flushing: Mutex<()>,
 }
@@ -144,8 +180,20 @@ impl Hub {
         }
     }
 
+    /// Rechecks access for everyone connected to `doc` now, e.g. right after a permission change.
+    pub async fn recheck_doc(&self, doc: &str) {
+        let room = self.0.rooms.lock().unwrap().get(doc).cloned();
+        if let Some(room) = room {
+            self.recheck(&room).await;
+        }
+    }
+
     /// Joins a document, loading it from storage if no one has it open. Pair with [`Hub::leave`].
-    pub(crate) async fn join(&self, doc: &str) -> Result<(Arc<Room>, Origin), StoreError> {
+    pub(crate) async fn join(
+        &self,
+        doc: &str,
+        user: &str,
+    ) -> Result<(Arc<Room>, Origin), StoreError> {
         let room = {
             let mut rooms = self.0.rooms.lock().unwrap();
             let room = rooms
@@ -154,18 +202,27 @@ impl Hub {
                 .clone();
             // Counted under the map lock, so the flusher can't unload a room someone is joining.
             room.conns.fetch_add(1, Ordering::SeqCst);
+            *room
+                .users
+                .lock()
+                .unwrap()
+                .entry(user.to_owned())
+                .or_default() += 1;
             room
         };
         if let Err(e) = room.ready.get_or_try_init(|| self.load(&room)).await {
-            self.leave(&room, &[]).await;
-            return Err(e.clone_message());
+            if matches!(e, StoreError::Gone) {
+                self.drop_room(&room);
+            }
+            self.leave(&room, user, &[]).await;
+            return Err(e);
         }
         let origin = Origin::from(self.0.next_conn.fetch_add(1, Ordering::Relaxed));
         Ok((room, origin))
     }
 
     /// Leaves a document: removes the socket's cursors and, for the last socket, flushes now.
-    pub(crate) async fn leave(&self, room: &Arc<Room>, clients: &[ClientID]) {
+    pub(crate) async fn leave(&self, room: &Arc<Room>, user: &str, clients: &[ClientID]) {
         if !clients.is_empty() {
             let mut st = room.state.lock().await;
             for id in clients {
@@ -176,6 +233,15 @@ impl Hub {
                     origin: Origin::from(0u64),
                     data: Message::Awareness(update).encode_v1().into(),
                 });
+            }
+        }
+        {
+            let mut users = room.users.lock().unwrap();
+            if let Some(n) = users.get_mut(user) {
+                *n -= 1;
+                if *n == 0 {
+                    users.remove(user);
+                }
             }
         }
         if room.conns.fetch_sub(1, Ordering::SeqCst) == 1 {
@@ -198,6 +264,9 @@ impl Hub {
             tx,
             dirty: Arc::new(AtomicBool::new(false)),
             conns: AtomicUsize::new(0),
+            users: StdMutex::new(HashMap::new()),
+            verdict: watch::channel(Verdict::default()).0,
+            gone: AtomicBool::new(false),
             idle: Notify::new(),
             flushing: Mutex::new(()),
         });
@@ -207,20 +276,29 @@ impl Hub {
         room
     }
 
-    async fn load(&self, room: &Arc<Room>) -> Result<(), LoadError> {
-        let updates = self
-            .0
-            .store
-            .load(&room.name)
-            .await
-            .map_err(|e| LoadError(e.0))?;
+    /// The document no longer exists: forget it, so later joins load again (and fail), and close its sockets.
+    fn drop_room(&self, room: &Arc<Room>) {
+        room.gone.store(true, Ordering::SeqCst);
+        room.dirty.store(false, Ordering::SeqCst);
+        {
+            let mut rooms = self.0.rooms.lock().unwrap();
+            if rooms.get(&room.name).is_some_and(|r| Arc::ptr_eq(r, room)) {
+                rooms.remove(&room.name);
+            }
+        }
+        room.verdict.send_modify(|v| v.gone = true);
+        room.idle.notify_one();
+    }
+
+    async fn load(&self, room: &Arc<Room>) -> Result<(), StoreError> {
+        let updates = self.0.store.load(&room.name).await?;
+        let bad = |e: &dyn std::fmt::Display| StoreError::Failed(format!("stored update: {e}"));
         let mut st = room.state.lock().await;
         {
             let mut txn = st.awareness.doc().transact_mut();
             for bytes in updates {
-                let update = Update::decode_v1(&bytes).map_err(|e| LoadError(e.to_string()))?;
-                txn.apply_update(update)
-                    .map_err(|e| LoadError(e.to_string()))?;
+                let update = Update::decode_v1(&bytes).map_err(|e| bad(&e))?;
+                txn.apply_update(update).map_err(|e| bad(&e))?;
             }
         }
         let loaded = st.awareness.doc().transact().state_vector();
@@ -242,19 +320,34 @@ impl Hub {
                     });
                 },
             )
-            .map_err(|e| LoadError(e.to_string()))?;
+            .map_err(|e| bad(&e))?;
         Ok(())
     }
 
     async fn run_flusher(&self, room: Arc<Room>) {
         let every = self.0.config.flush_every;
+        let mut checked = Instant::now();
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(every) => {}
                 _ = room.idle.notified() => {}
             }
+            if room.gone.load(Ordering::SeqCst) {
+                return;
+            }
             if room.dirty.load(Ordering::SeqCst) {
-                self.flush(&room).await;
+                // A flush rechecks access itself.
+                if self.flush(&room).await {
+                    checked = Instant::now();
+                }
+            } else if room.conns.load(Ordering::SeqCst) > 0
+                && checked.elapsed() >= self.0.config.recheck_every
+            {
+                self.recheck(&room).await;
+                checked = Instant::now();
+            }
+            if room.gone.load(Ordering::SeqCst) {
+                return;
             }
             if room.conns.load(Ordering::SeqCst) == 0 && !room.dirty.load(Ordering::SeqCst) {
                 let mut rooms = self.0.rooms.lock().unwrap();
@@ -268,48 +361,80 @@ impl Hub {
         }
     }
 
+    /// Asks storage what each connected user may do now and tells their sockets.
+    async fn recheck(&self, room: &Arc<Room>) {
+        let users: Vec<String> = room.users.lock().unwrap().keys().cloned().collect();
+        let mut access = HashMap::with_capacity(users.len());
+        for user in users {
+            match self.0.store.access(&room.name, &user).await {
+                Ok(a) => {
+                    access.insert(user, a);
+                }
+                Err(StoreError::Gone) => {
+                    self.drop_room(room);
+                    return;
+                }
+                // Keep the last decision; the next check tries again.
+                Err(StoreError::Failed(e)) => {
+                    tracing::warn!(doc = %room.name, error = %e, "live access check failed");
+                    if let Some(a) = room.verdict.borrow().access.get(&user) {
+                        access.insert(user, *a);
+                    }
+                }
+            }
+        }
+        room.verdict.send_if_modified(|v| {
+            if *v.access == access {
+                return false;
+            }
+            v.access = Arc::new(access);
+            true
+        });
+    }
+
     /// Sends everything since the last successful flush to storage. Returns whether it succeeded.
     pub(crate) async fn flush(&self, room: &Arc<Room>) -> bool {
         let _one_at_a_time = room.flushing.lock().await;
         let (flush, sv) = {
-            let st = room.state.lock().await;
+            let mut st = room.state.lock().await;
             room.dirty.store(false, Ordering::SeqCst);
+            // Taken now: anyone who edits while the write is in flight belongs to the next flush.
+            let authors = std::mem::take(&mut st.authors);
             let txn = st.awareness.doc().transact();
             let flush = Flush {
                 update: txn.encode_diff_v1(&st.persisted),
                 text: crate::text::plain_text(&txn, self.0.config.max_text_bytes),
-                authors: st.authors.iter().cloned().collect(),
+                refs: crate::text::refs(&txn),
+                authors: authors.into_iter().collect(),
             };
             (flush, txn.state_vector())
         };
         let bytes = flush.update.len() as u64;
+        let authors = flush.authors.clone();
         match self.0.store.persist(&room.name, flush).await {
             Ok(()) => {
-                let mut st = room.state.lock().await;
-                st.persisted = sv;
-                st.authors.clear();
+                room.state.lock().await.persisted = sv;
                 self.0.stats.persists.fetch_add(1, Ordering::Relaxed);
                 self.0
                     .stats
                     .persisted_bytes
                     .fetch_add(bytes, Ordering::Relaxed);
+                self.recheck(room).await;
                 true
             }
-            Err(e) => {
+            Err(StoreError::Gone) => {
+                tracing::info!(doc = %room.name, "live doc is gone; closing it");
+                self.drop_room(room);
+                false
+            }
+            Err(StoreError::Failed(e)) => {
                 tracing::warn!(doc = %room.name, error = %e, "live doc flush failed; will retry");
+                room.state.lock().await.authors.extend(authors);
                 room.dirty.store(true, Ordering::SeqCst);
                 self.0.stats.failed_persists.fetch_add(1, Ordering::Relaxed);
                 false
             }
         }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct LoadError(String);
-impl LoadError {
-    fn clone_message(&self) -> StoreError {
-        StoreError(self.0.clone())
     }
 }
 
@@ -326,6 +451,23 @@ pub(crate) struct Session {
 impl Session {
     pub fn subscribe(&self) -> broadcast::Receiver<Frame> {
         self.room.tx.subscribe()
+    }
+
+    pub fn verdicts(&self) -> watch::Receiver<Verdict> {
+        self.room.verdict.subscribe()
+    }
+
+    /// Whether the latest verdict still allows what this socket's token granted.
+    pub fn still_allowed(&self, v: &Verdict) -> bool {
+        if v.gone {
+            return false;
+        }
+        let granted = if self.can_write {
+            Access::Write
+        } else {
+            Access::Read
+        };
+        v.access.get(&self.user).is_none_or(|a| *a >= granted)
     }
 
     /// The opening messages: the server's state vector (so the client sends what we miss) and current cursors.

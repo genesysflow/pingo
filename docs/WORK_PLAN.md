@@ -305,7 +305,12 @@ Not built: a paginated `tasks.list` (the List layout reuses the column feeds, �
 
 ## 5. Docs
 
-### 5.1 Data model (proposed)
+### 5.1 Data model (proposed; as built in W2: `crates/pingo-server/src/pages.rs`, `docs.rs`)
+
+As built, `pages` has no `task`, `discussion`, `private` or `participants` yet; `cover` is a preset name, not a
+file. Content is `page_snapshots` (the folded state, inline ≤ 46 KiB or a file) plus `page_updates` (one row per
+flush, inline or a file when a single flush is too big), and `page_text` holds the title on its first line so
+search finds titles too. `page_versions` isn't built.
 
 ```rust
 /// Tree metadata only, so the sidebar tree query never reads content.
@@ -544,6 +549,22 @@ and met.
 
 **Exit:** three people co-edit a 20-page spec for a week with no lost edits, including across a server
 `--takeover` restart. Editor criteria in §1 met.
+
+**W2 status (2026-12-15, branch `work/w1`, not pushed):** in progress.
+
+- Server, done: `pages` (tree, get, create, update, moveTo, setRoom, remove, restore) with access through the
+  home room, and subpages copying their parent's room so nothing under a private page is public; `docs`
+  (connect, search, backlinks) promoted from the W0 spike onto `pages`, with `/live` mounted in every build.
+  The hub now drops a removed page and closes its sockets (4404), rechecks access on every flush and every
+  minute and closes sockets whose access dropped (4403), extracts refs (`taskRef`, `pageRef`, `boardEmbed`)
+  next to the text and diffs them into `refs`, sends a flush too big to store inline through file storage,
+  keeps authors of a failed flush for the retry, and signs tickets with a `typ: live` claim.
+- Verified: `cargo test -p pingo-live` (13) and `cargo test -p pingo-server` (77, 8 for docs: tree access and
+  inheritance, permissions, live persistence with compaction, search, refs and a restart, a huge paste, an open
+  page being removed, search and backlinks hiding private pages, the compaction race), clippy clean.
+- Deviations: one socket per open document instead of one multiplexed socket (a page view opens one document
+  at a time); page mentions, page discussions, task description pages and board presence aren't built.
+
 
 ### W3: integration (3 weeks)
 
