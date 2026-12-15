@@ -598,9 +598,16 @@ week-long co-editing trial is still to run.
 
 **Exit:** each row of the §6 integration map works end to end in demo mode and against a real server.
 
-**W3 status (2026-12-15, branch `work/w1`, not pushed):** in progress. The exit, row by row (✓ proven by the
-named test, ✗ not built, – cut):
+**W3 status (2026-12-15, branch `work/w1`, not pushed):** done. Every row the plan kept works in demo mode and
+against a real server, except two proven in demo only: Hop in (it starts a call, which the real e2e doesn't
+drive from a task) and the Notifier. The rest are cut or deviate, as listed below. The exit, row by row (✓ proven by the
+named test, – cut or deviation):
 
+- Verified: `cargo test -p pingo-server` (89), `-p pingo-live` (13), `-p pingo-proto` (9), clippy and fmt
+  clean; `bun run check` clean, `bun run test` (94); mock e2e 30/30; real e2e 14/14. Main chunk 428.92 kB
+  (141.87 kB gzip), +8.9 kB against W2; the editor chunk is unchanged at 549 kB (176 kB gzip).
+- Contract: `PROTOCOL` is 2 (`MIN_PROTOCOL` stays 1). The desktop app shows work only on a protocol 2 server;
+  the web app always does. Live text indexes `mention` nodes as `u:` refs.
 - Notices are built as `notices.list/done/doneAll` plus `inbox.feedCount`, and the web merges them with
   `inbox.list` by time, instead of one server-side `inbox.feed`: no union type, and `inbox.list` stays exactly
   as old apps read it. `WatchedChanged` is cut: there's no watch feature.
@@ -614,7 +621,7 @@ named test, ✗ not built, – cut):
 | Chat rendering: task chips | ✓ | ✓ | same two specs |
 | Chat rendering: page chips | ✓ | ✓ | `MessageView.pages`; mock journeys and `real/docs.spec.ts` (meeting notes) |
 | Room header tabs | ✓ | ✓ | `real/work.spec.ts`, `real/docs.spec.ts` |
-| DMs: "Create task" asks for a space | ✗ | ✗ | it uses the current space's boards |
+| DMs: "Create task" asks for a space | – | – | deviation: DMs are listed inside a space's sidebar, so the task goes to the space being viewed (its room board, last board or first board); no picker |
 | Task discussion, Hop in | ✓ | ✓ (comments) | Hop in only in the mock spec |
 | Doc discussion | – | – | cut with page discussions |
 | Meeting notes | ✓ | ✓ | `real/docs.spec.ts`; `pages.meetingNotes` keys the page on room and the caller's date, race-free |
