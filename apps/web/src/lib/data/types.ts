@@ -214,6 +214,33 @@ export interface ViewInfo {
   label?: string;
   canEdit: boolean;
 }
+// Docs (docs/API.md, pages).
+/** Page covers are presets, never URLs. */
+export type PageCover = 'sunset' | 'sky' | 'mint' | 'rose' | 'ocean';
+export interface PageSummary {
+  _id: string;
+  space: string;
+  parent?: string;
+  rank: string;
+  title: string;
+  icon?: string;
+  cover?: string;
+  room?: string;
+}
+export interface PageInfo extends PageSummary {
+  createdBy: string;
+  canEdit: boolean;
+  canManage: boolean;
+}
+export interface PageHit {
+  page: PageSummary;
+  snippet: string;
+}
+/** For `/live/<page>?token=…`; valid for a minute, so ask again before each reconnect. */
+export interface LiveTicket {
+  token: string;
+  canWrite: boolean;
+}
 export interface TaskReference {
   message: MessageView;
   room: { _id: string; name: string; kind: RoomKind };

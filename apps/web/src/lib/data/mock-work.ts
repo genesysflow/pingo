@@ -17,6 +17,9 @@ import type {
   TaskLink,
   TaskReference,
   ViewInfo,
+  PageSummary,
+  PageInfo,
+  PageHit,
 } from './types';
 
 type Args = Record<string, unknown>;
@@ -58,6 +61,15 @@ interface Ref {
   target: string;
   kind: 'link' | 'created';
 }
+interface Page extends PageSummary {
+  createdBy: string;
+  archived: boolean;
+}
+/** Demo seed content: chips carry only a task's key (never its title) and no page label, as in the app. */
+const chip = (kind: 'task' | 'page' | 'board', id: string, label = '') =>
+  `<span data-${kind}-ref data-id="${id}" data-label="${label}"></span>`;
+export const COVERS = ['sunset', 'sky', 'mint', 'rose', 'ocean'] as const;
+
 /** What the work mock needs from the rest of the mock backend. */
 export interface Host {
   me: string;
@@ -107,8 +119,68 @@ export class WorkMock {
     },
   ];
 
+  pages: Page[] = [];
+  /** Demo only: HTML a page's editor starts from while its document is empty. The server never seeds. */
+  initial: Record<string, string> = {};
+  /** Demo only: what each page's content points at (`t:`, `p:`, `b:` keys), reported by the editor. */
+  pageRefs: Record<string, string[]> = {};
+  /** Demo only: each page's plain text, reported by the editor, for search. */
+  pageText: Record<string, string> = {};
+
   constructor(private host: Host) {
     this.seed(Date.now());
+    this.seedPages();
+  }
+
+  private seedPages() {
+    const page = (
+      p: Omit<Page, 'space' | 'rank' | 'archived' | 'createdBy'>,
+      html: string,
+      refs: string[],
+    ) => {
+      const siblings = this.pages.filter((x) => x.parent === p.parent).sort(byRank);
+      this.pages.push({
+        ...p,
+        space: 'fieldwork',
+        rank: between(siblings.at(-1)?.rank, undefined)!,
+        createdBy: 'maya',
+        archived: false,
+      });
+      this.initial[p._id] = html;
+      this.pageRefs[p._id] = refs;
+    };
+    page(
+      { _id: 'p-handbook', title: 'Team handbook', icon: '📘', cover: 'mint' },
+      '<p>Everything about how Fieldwork works, in one place. Start here.</p>' +
+        `<p>${chip('page', 'p-principles')}</p><p>${chip('page', 'p-release')}</p>` +
+        '<details><summary>How we use Pingo</summary><div data-type="detailsContent"><p>Chat for talking, boards for doing, docs for remembering. Calls are one click from all three.</p></div></details>',
+      ['p:p-principles', 'p:p-release'],
+    );
+    page(
+      { _id: 'p-principles', parent: 'p-handbook', title: 'Design principles', icon: '🎨', room: 'design' },
+      '<div data-callout data-emoji="💡"><p>Three ideas we check every screen against.</p></div>' +
+        '<h2>Less noise, more room to think</h2><p>Every screen earns its place. If it needs a tooltip, it needs a rethink.</p>' +
+        `<h2>Warmth in the small moments</h2><p>Joining a call should feel like pulling up a chair. Tracking it here: ${chip('task', 't2', 'FW-2')}</p>` +
+        '<ul><li><p>Soft colours, generous spacing</p></li><li><p>Motion that explains, never decorates</p></li></ul>',
+      ['t:t2'],
+    );
+    page(
+      { _id: 'p-release', parent: 'p-handbook', title: 'Release checklist', icon: '🚀', room: 'build' },
+      '<p>Before every release:</p><ul data-type="taskList">' +
+        '<li data-type="taskItem" data-checked="true"><p>Green CI on main</p></li>' +
+        `<li data-type="taskItem" data-checked="false"><p>Release notes ${chip('task', 't4', 'FW-4')}</p></li>` +
+        '<li data-type="taskItem" data-checked="false"><p>Desktop build signed</p></li></ul>' +
+        `<h2>This release</h2>${chip('board', 'b-release', 'Releases')}`,
+      ['t:t4', 'b:b-release'],
+    );
+    page(
+      { _id: 'p-roadmap', title: 'Roadmap 2027', icon: '🗺️', cover: 'sky' },
+      '<p>What we are building next, and why. Drag cards right on this page.</p>' +
+        chip('board', 'b-roadmap', 'Roadmap') +
+        '<h2>Why this order</h2><p>Work and docs first: every team asks for them, and they make chat stickier.</p>',
+      ['b:b-roadmap'],
+    );
+    for (const p of this.pages) this.pageText[p._id] = this.initial[p._id].replace(/<[^>]+>/g, ' ');
   }
 
   private seed(now: number) {
@@ -237,6 +309,48 @@ export class WorkMock {
   key(t: Task) {
     return `${this.prefixes[t.space] ?? 'T'}-${t.number}`;
   }
+  /** A task chip as the demo user sees it. */
+  private chip(t: Task, created: boolean): TaskLink {
+    const b = this.boards.find((b) => b._id === t.board && !b.archived);
+    const s = this.columns.find((c) => c._id === t.status);
+    return b && s && !t.archived && this.readable(b)
+      ? {
+          task: t._id,
+          created,
+          private: false,
+          key: this.key(t),
+          title: t.title,
+          statusName: s.name,
+          category: s.category,
+          assignees: [...t.assignees],
+        }
+      : { task: t._id, created, private: true, assignees: [] };
+  }
+  private page(id: string) {
+    const p = this.pages.find((p) => p._id === id && !p.archived);
+    return p && this.pageReadable(p) ? p : fail('Page no longer exists');
+  }
+  private pageReadable(p: Page) {
+    return !p.room || this.host.rooms.some((r) => r._id === p.room);
+  }
+  private pageSummary(p: Page): PageSummary {
+    const { createdBy: _c, archived: _a, ...summary } = p;
+    return { ...summary };
+  }
+  /** Every page under `id`, breadth first. */
+  private subtree(id: string): Page[] {
+    const out: Page[] = [];
+    const queue = [id];
+    while (queue.length) {
+      const at = queue.shift()!;
+      for (const p of this.pages)
+        if (p.parent === at) {
+          out.push(p);
+          queue.push(p._id);
+        }
+    }
+    return out;
+  }
   private card(t: Task): TaskCard {
     return {
       _id: t._id,
@@ -311,23 +425,7 @@ export class WorkMock {
         continue;
       }
       const t = this.tasks.find((t) => t._id === r.target);
-      if (!t) continue;
-      const b = this.boards.find((b) => b._id === t.board && !b.archived);
-      const s = this.columns.find((c) => c._id === t.status);
-      out.push(
-        b && s && !t.archived && this.readable(b)
-          ? {
-              task: t._id,
-              created: r.kind === 'created',
-              private: false,
-              key: this.key(t),
-              title: t.title,
-              statusName: s.name,
-              category: s.category,
-              assignees: [...t.assignees],
-            }
-          : { task: t._id, created: r.kind === 'created', private: true, assignees: [] },
-      );
+      if (t) out.push(this.chip(t, r.kind === 'created'));
     }
     return out.length ? out : undefined;
   }
@@ -431,6 +529,62 @@ export class WorkMock {
             });
         }
         return out.slice(0, 20);
+      }
+      case 'tasks:chips': {
+        const out: TaskLink[] = [];
+        for (const id of (a.tasks as string[]).slice(0, 200)) {
+          const t = this.tasks.find((t) => t._id === id);
+          if (t && !out.some((l) => l.task === id)) out.push(this.chip(t, false));
+        }
+        return out;
+      }
+      case 'pages:tree':
+        return this.pages
+          .filter((p) => p.space === a.space && !p.archived && this.pageReadable(p))
+          .sort((x, y) => (x.parent ?? '').localeCompare(y.parent ?? '') || byRank(x, y))
+          .map((p) => this.pageSummary(p));
+      case 'pages:get': {
+        const p = this.page(a.page as string);
+        return {
+          ...this.pageSummary(p),
+          createdBy: p.createdBy,
+          canEdit: true,
+          canManage: true,
+        } satisfies PageInfo;
+      }
+      case 'docs:search': {
+        const terms = String(a.text)
+          .toLowerCase()
+          .split(/[^\p{L}\p{N}]+/u)
+          .filter(Boolean);
+        if (!terms.length) return [];
+        const matches = (text: string) => {
+          const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+          return terms.every((term, i) =>
+            words.some((w) => (i === terms.length - 1 ? w.startsWith(term) : w === term)),
+          );
+        };
+        return this.pages
+          .filter((p) => p.space === a.space && !p.archived && this.pageReadable(p))
+          .filter((p) => matches(`${p.title}\n${this.pageText[p._id] ?? ''}`))
+          .slice(0, 20)
+          .map((p): PageHit => ({
+            page: this.pageSummary(p),
+            snippet: (this.pageText[p._id] ?? '').trim().slice(0, 160),
+          }));
+      }
+      case 'docs:backlinks': {
+        this.page(a.page as string);
+        const key = `p:${a.page}`;
+        return this.pages
+          .filter((p) => !p.archived && this.pageReadable(p) && this.pageRefs[p._id]?.includes(key))
+          .map((p) => this.pageSummary(p));
+      }
+      case 'docs:taskPages': {
+        const key = `t:${this.task(a.task as string)._id}`;
+        return this.pages
+          .filter((p) => !p.archived && this.pageReadable(p) && this.pageRefs[p._id]?.includes(key))
+          .map((p) => this.pageSummary(p));
       }
       case 'views:list':
         this.board(a.board as string);
@@ -736,6 +890,78 @@ export class WorkMock {
         if (at >= 0) this.views[at] = view;
         else this.views.push(view);
         return view._id;
+      }
+      case 'docs:connect':
+        this.page(a.page as string);
+        return { token: 'demo', canWrite: true };
+      case 'pages:create': {
+        const parent = a.parent ? this.page(a.parent as string) : undefined;
+        const siblings = this.pages
+          .filter((p) => p.space === a.space && !p.archived && p.parent === parent?._id)
+          .sort(byRank);
+        const id = `p-${crypto.randomUUID().slice(0, 8)}`;
+        this.pages.push({
+          _id: id,
+          space: a.space as string,
+          parent: parent?._id,
+          rank: between(siblings.at(-1)?.rank, undefined)!,
+          title: String(a.title ?? '')
+            .replace(/[\u0000-\u001f]/g, ' ')
+            .trim()
+            .slice(0, 120),
+          icon: (a.icon as string | null) || undefined,
+          room: parent ? parent.room : (a.room as string | null) || undefined,
+          createdBy: this.host.me,
+          archived: false,
+        });
+        return id;
+      }
+      case 'pages:update': {
+        const p = this.page(a.page as string);
+        if (typeof a.title === 'string')
+          p.title = a.title
+            .replace(/[\u0000-\u001f]/g, ' ')
+            .trim()
+            .slice(0, 120);
+        if (typeof a.icon === 'string') p.icon = a.icon || undefined;
+        if (typeof a.cover === 'string') {
+          if (a.cover && !(COVERS as readonly string[]).includes(a.cover)) fail('Pick one of the covers');
+          p.cover = a.cover || undefined;
+        }
+        return null;
+      }
+      case 'pages:moveTo': {
+        const p = this.page(a.page as string);
+        const parent = a.parent ? this.page(a.parent as string) : undefined;
+        if (parent && (parent._id === p._id || this.subtree(p._id).some((d) => d._id === parent._id)))
+          fail("A page can't go inside one of its own subpages");
+        const rank = between(
+          (a.before as string | null) ?? undefined,
+          (a.after as string | null) ?? undefined,
+        );
+        if (!rank) fail('The list changed; try again');
+        const room = parent ? parent.room : p.room;
+        for (const d of [p, ...this.subtree(p._id)]) d.room = room;
+        p.parent = parent?._id;
+        p.rank = rank!;
+        return rank;
+      }
+      case 'pages:setRoom': {
+        const p = this.page(a.page as string);
+        if (p.parent) fail("Subpages follow their parent's room");
+        for (const d of [p, ...this.subtree(p._id)]) d.room = (a.room as string | null) || undefined;
+        return null;
+      }
+      case 'pages:remove': {
+        const p = this.page(a.page as string);
+        for (const d of [p, ...this.subtree(p._id)]) d.archived = true;
+        return null;
+      }
+      case 'pages:restore': {
+        const p = this.pages.find((p) => p._id === a.page) ?? fail('Page no longer exists');
+        for (const d of [p, ...this.subtree(p._id)]) d.archived = false;
+        if (p.parent && this.pages.find((x) => x._id === p.parent)?.archived) p.parent = undefined;
+        return null;
       }
       case 'views:remove':
         this.views = this.views.filter((v) => v._id !== a.view);

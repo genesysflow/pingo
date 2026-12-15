@@ -1,42 +1,41 @@
 <script lang="ts">
-  // The main area for work: a board (on its own or in a room's Board tab), My work, and (demo only, W0
-  // prototype) a room's Docs tab and a page.
+  // The main area for work: a board (on its own or in a room's Board tab), My work, a room's Docs tab and a
+  // page.
   import Icon from '../components/Icon.svelte';
   import { api, errorMessage, useMutation, useQuery } from '../data';
   import Board from './Board.svelte';
   import MyWork from './MyWork.svelte';
-  import type { Work } from './store.svelte';
   import { workNav, workUi, type WorkView } from './ui.svelte';
 
-  let {
-    docs,
-    space,
-    view,
-    rooms,
-  }: { docs: Work | null; space: string; view: WorkView; rooms: { _id: string; name: string }[] } = $props();
-  // The docs prototype (editor, seed pages) stays out of the work chunk: demo mode loads it on demand.
-  const pageView = $derived(docs ? import('./PageView.svelte') : null);
+  let { space, view, rooms }: { space: string; view: WorkView; rooms: { _id: string; name: string }[] } =
+    $props();
+  // The editor (TipTap, Yjs) stays out of the work chunk until a page opens.
+  const pageView = $derived(view.kind === 'page' ? import('./PageView.svelte') : null);
   const boards = useQuery(api.boards.list, () => (space ? { space } : 'skip'));
-  const createBoard = useMutation(api.boards.create);
+  const pages = useQuery(api.pages.tree, () => (space && view.kind === 'docs' ? { space } : 'skip'));
+  const createBoard = useMutation(api.boards.create),
+    createPage = useMutation(api.pages.create);
   const roomBoards = $derived(
     view.kind === 'board' && view.room ? (boards.data ?? []).filter((b) => b.room === view.room) : [],
   );
   const boardId = $derived(view.kind === 'board' ? (view.id ?? roomBoards[0]?._id) : undefined);
   const roomName = (id?: string) => rooms.find((r) => r._id === id)?.name ?? 'room';
   let error = $state('');
-  const roomPages = $derived(
-    view.kind === 'docs' && docs
-      ? docs.pages
-          .filter(
-            (p) => p.space === space && p.room === view.room && docs.page(p.parent ?? '')?.room !== view.room,
-          )
-          .sort((a, b) => b.createdAt - a.createdAt)
-      : [],
-  );
-  function newPage(room?: string) {
-    if (!docs) return;
-    const p = docs.createPage({ space, room });
-    workNav.go({ kind: 'page', id: p.id });
+  /** The room's top pages: homed here, with a parent that isn't (subpages show inside their parent). */
+  const roomPages = $derived.by(() => {
+    if (view.kind !== 'docs') return [];
+    const room = new Map((pages.data ?? []).map((p) => [p._id, p.room]));
+    return (pages.data ?? []).filter(
+      (p) => p.room === view.room && (!p.parent || room.get(p.parent) !== view.room),
+    );
+  });
+  async function newPage(room?: string) {
+    error = '';
+    try {
+      workNav.go({ kind: 'page', id: await createPage({ space, room, title: '' }) });
+    } catch (e) {
+      error = errorMessage(e);
+    }
   }
   async function newBoard(room?: string) {
     error = '';
@@ -76,37 +75,23 @@
       </div>{/if}
   </div>
 {:else if view.kind === 'mywork'}<MyWork {space} />
-{:else if !docs}<div class="empty-state">
-    <h2>Docs are coming</h2>
-    <p>Pages aren't available on this server yet.</p>
-  </div>
-{:else if view.kind === 'docs'}{@const work = docs}
-  <div class="docs-list">
+{:else if view.kind === 'docs'}<div class="docs-list">
     <div class="docs-head">
-      <h2>Pages in #{work.roomName(view.room)}</h2>
+      <h2>Pages in #{roomName(view.room)}</h2>
       <button class="button primary small" onclick={() => newPage(view.room)}
         ><Icon name="plus" size={14} />New page</button
       >
     </div>
-    {#each roomPages as p (p.id)}{@const who = work.person(p.author)}<button
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#each roomPages as p (p._id)}<button
         class="doc-row"
-        onclick={() => workNav.go({ kind: 'page', id: p.id })}
-        ><span class="doc-icon">{p.icon ?? '📄'}</span><strong>{p.title || 'Untitled'}</strong><span
-          class="muted"
-          >{who?.name} · {new Date(p.createdAt).toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-          })}</span
-        ></button
-      >{:else}<p class="muted">
-        No pages here yet. Meeting notes and specs for this room will live here.
-      </p>{/each}
+        onclick={() => workNav.go({ kind: 'page', id: p._id })}
+        ><span class="doc-icon">{p.icon ?? '📄'}</span><strong>{p.title || 'Untitled'}</strong></button
+      >{:else}{#if pages.data}<p class="muted">
+          No pages here yet. Meeting notes and specs for this room will live here.
+        </p>{/if}{/each}
   </div>
-{:else if pageView}{#await pageView then P}{#key view.id}<P.default
-        work={docs}
-        {space}
-        id={view.id}
-      />{/key}{/await}{/if}
+{:else if pageView}{#await pageView then P}{#key view.id}<P.default {space} id={view.id} />{/key}{/await}{/if}
 
 <style>
   .error {
@@ -179,9 +164,6 @@
   .doc-row strong {
     flex: 1;
     font-weight: 600;
-  }
-  .doc-row span.muted {
-    font-size: 13px;
   }
   .doc-icon {
     font-size: 17px;

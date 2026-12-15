@@ -1,34 +1,47 @@
 <script lang="ts">
-  // Work sidebar sections: My work, the space's boards (API), and the Docs page tree (W0 prototype, demo only).
-  // It also answers "Create task" on messages, since it already holds the space's boards.
+  // Work sidebar sections: My work, the space's boards and the Docs page tree. It also answers "Create task"
+  // on messages and "Meeting notes" in calls, since it already holds the space's boards and pages.
   import { SvelteSet } from 'svelte/reactivity';
   import Icon from '../components/Icon.svelte';
-  import { api, errorMessage, useMutation, useQuery, type MessageView } from '../data';
-  import type { Work } from './store.svelte';
+  import { api, errorMessage, useMutation, useQuery, type MessageView, type PageSummary } from '../data';
+  import { pageWork } from './pages';
   import { workNav, workUi, type WorkView } from './ui.svelte';
 
   let {
-    docs,
     space,
     view,
     go,
     notice,
   }: {
-    /** The docs prototype store (demo mode); null hides Docs. */
-    docs: Work | null;
     space: string;
     view: WorkView | null;
     go: (v: WorkView) => void;
     notice: (text: string) => void;
   } = $props();
   const boards = useQuery(api.boards.list, () => (space ? { space } : 'skip'));
+  const pages = useQuery(api.pages.tree, () => (space ? { space } : 'skip'));
+  const rooms = useQuery(api.rooms.list, () => (space ? { space } : 'skip'));
+  const me = useQuery(api.profiles.me);
   const createBoard = useMutation(api.boards.create),
-    createTask = useMutation(api.tasks.create);
+    createTask = useMutation(api.tasks.create),
+    createPage = useMutation(api.pages.create),
+    send = useMutation(api.messages.send);
+  const byId = $derived(new Map((pages.data ?? []).map((p) => [p._id, p])));
+  const childrenOf = $derived.by(() => {
+    const out = new Map<string, PageSummary[]>();
+    for (const p of pages.data ?? []) {
+      // A page whose parent isn't readable here shows at the top level rather than vanishing.
+      const key = p.parent && byId.has(p.parent) ? p.parent : '';
+      out.set(key, [...(out.get(key) ?? []), p]);
+    }
+    for (const list of out.values()) list.sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
+    return out;
+  });
   const open = new SvelteSet<string>();
   // Keep the open page visible: expand its ancestors.
   $effect(() => {
-    if (view?.kind !== 'page' || !docs) return;
-    for (const p of docs.trail(view.id).slice(0, -1)) open.add(p.id);
+    if (view?.kind !== 'page') return;
+    for (let p = byId.get(view.id)?.parent, n = 0; p && n < 32; p = byId.get(p)?.parent, n++) open.add(p);
   });
   const currentBoard = $derived(view?.kind === 'board' && !view.room ? view.id : undefined);
   const currentPage = $derived(view?.kind === 'page' ? view.id : undefined);
@@ -38,6 +51,18 @@
       const id = await createBoard({ space, name: 'Untitled board' });
       workUi.freshBoard = id;
       go({ kind: 'board', id });
+    } catch (e) {
+      notice(errorMessage(e));
+    }
+  }
+  async function newPage(parent?: string) {
+    try {
+      const id = await createPage({ space, parent, title: '' });
+      if (parent) {
+        open.add(parent);
+        pageWork.link(parent, id);
+      }
+      go({ kind: 'page', id });
     } catch (e) {
       notice(errorMessage(e));
     }
@@ -71,9 +96,33 @@
   async function createInRoom(room: string, title: string) {
     return createTask({ board: await boardFor(room), title: title.slice(0, 200) });
   }
+  /** Today's notes for a call: one page per room per day, homed in the room, with who's in the call. */
+  async function meetingNotes(roomId: string) {
+    try {
+      const room = rooms.data?.find((r) => r._id === roomId);
+      const date = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const title = `Meeting notes · ${date}`;
+      const existing = pages.data?.find((p) => p.title === title && p.room === (room ? roomId : undefined));
+      if (existing) return go({ kind: 'page', id: existing._id });
+      const id = await createPage({ space, room: room ? roomId : undefined, title, icon: '📝' });
+      const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+      const attendees = [...new Set([me.data?.name ?? 'Me', ...(room?.voice ?? []).map((p) => p.name)])];
+      pageWork.seed(
+        id,
+        `<p><strong>Attendees:</strong> ${attendees.map(esc).join(', ')}</p>` +
+          '<h2>Agenda</h2><ul><li><p></p></li></ul><h2>Notes</h2><p></p><h2>Action items</h2>' +
+          '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p></p></li></ul>',
+      );
+      go({ kind: 'page', id });
+      if (room) await send({ room: roomId, body: `Started meeting notes: [${title}](/s/${space}/p/${id})` });
+    } catch (e) {
+      notice(errorMessage(e));
+    }
+  }
   $effect(() => {
     workNav.createFromMessage = createFromMessage;
     workNav.createTask = createInRoom;
+    workNav.meetingNotes = meetingNotes;
   });
 </script>
 
@@ -105,48 +154,41 @@
       ></button
     >{/each}
 </nav>
-{#if docs}{@const work = docs}
-  <div class="section-label">
-    <span>Docs</span><button
-      aria-label="New page"
-      title="New page"
-      onclick={() => go({ kind: 'page', id: work.createPage({ space }).id })}
-      ><Icon name="plus" size={14} /></button
-    >
-  </div>
-  <nav class="room-list doc-tree" aria-label="Docs">
-    {@render tree(work, undefined, 0)}
-  </nav>{/if}
+<div class="section-label">
+  <span>Docs</span><button aria-label="New page" title="New page" onclick={() => newPage()}
+    ><Icon name="plus" size={14} /></button
+  >
+</div>
+<nav class="room-list doc-tree" aria-label="Docs">
+  {@render tree('', 0)}
+</nav>
 
-{#snippet tree(work: Work, parent: string | undefined, depth: number)}
-  {#each work.children(space, parent) as p (p.id)}
-    {@const kids = work.children(space, p.id).length}
+{#snippet tree(parent: string, depth: number)}
+  {#each childrenOf.get(parent) ?? [] as p (p._id)}
+    {@const kids = childrenOf.get(p._id)?.length ?? 0}
     {@const title = p.title || 'Untitled'}
     <div class="tree-row" style:--depth={depth}>
       <button
         class="room-link"
-        class:active={currentPage === p.id}
-        aria-current={currentPage === p.id ? 'page' : undefined}
+        class:active={currentPage === p._id}
+        aria-current={currentPage === p._id ? 'page' : undefined}
         aria-label={title}
-        onclick={() => go({ kind: 'page', id: p.id })}
+        onclick={() => go({ kind: 'page', id: p._id })}
         ><span class="tree-icon">{p.icon ?? '📄'}</span><span class="conversation-name">{title}</span></button
       >{#if kids}<button
           class="tree-toggle"
-          aria-label={`${open.has(p.id) ? 'Collapse' : 'Expand'} ${title}`}
-          aria-expanded={open.has(p.id)}
-          onclick={() => (open.has(p.id) ? open.delete(p.id) : open.add(p.id))}
-          ><Icon name={open.has(p.id) ? 'down' : 'right'} size={13} /></button
+          aria-label={`${open.has(p._id) ? 'Collapse' : 'Expand'} ${title}`}
+          aria-expanded={open.has(p._id)}
+          onclick={() => (open.has(p._id) ? open.delete(p._id) : open.add(p._id))}
+          ><Icon name={open.has(p._id) ? 'down' : 'right'} size={13} /></button
         >{/if}<button
         class="tree-add"
         aria-label={`Add a page inside ${title}`}
         title="Add a page inside"
-        onclick={() => {
-          open.add(p.id);
-          go({ kind: 'page', id: work.createSubpage(p.id).id });
-        }}><Icon name="plus" size={13} /></button
+        onclick={() => newPage(p._id)}><Icon name="plus" size={13} /></button
       >
     </div>
-    {#if kids && open.has(p.id)}{@render tree(work, p.id, depth + 1)}{/if}
+    {#if kids && open.has(p._id)}{@render tree(p._id, depth + 1)}{/if}
   {/each}
 {/snippet}
 

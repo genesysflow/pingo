@@ -18,6 +18,7 @@
   const query = useQuery(api.tasks.get, () => (id ? { task: id } : 'skip'));
   const task = $derived(query.data);
   const refs = useQuery(api.tasks.references, () => (id ? { task: id } : 'skip'));
+  const pages = useQuery(api.docs.taskPages, () => (id ? { task: id } : 'skip'));
   const info = useQuery(api.boards.get, () => (task ? { board: task.board } : 'skip'));
   const boards = useQuery(api.boards.list, () => (task ? { space: task.space } : 'skip'));
   const members = useQuery(api.spaces.members, () => (task ? { space: task.space } : 'skip'));
@@ -39,7 +40,6 @@
   const markSeen = useMutation(api.inbox.markRead);
   const reads = createReadObserver((messages) => markSeen({ messages }));
   onDestroy(() => reads.destroy());
-  const pages = $derived(workUi.store?.pagesEmbedding('tasks', id) ?? []);
   const priorities: Priority[] = ['none', 'low', 'medium', 'high', 'urgent'];
   const label = (p: string) => p[0].toUpperCase() + p.slice(1);
   const person = (user?: string) => (user ? members.data?.find((m) => m.user === user) : undefined);
@@ -275,7 +275,7 @@
             >{/if}
         </dd>
       </dl>
-      {#if refs.data?.length || pages.length}<section class="task-refs" aria-label="Referenced in">
+      {#if refs.data?.length || pages.data?.length}<section class="task-refs" aria-label="Referenced in">
           <h3>Referenced in</h3>
           {#each refs.data ?? [] as r (r.message._id)}<button
               class="ref"
@@ -289,7 +289,9 @@
                 <span class="muted">{r.message.body.slice(0, 90)}</span></span
               ></button
             >{/each}
-          {#each pages as p (p.id)}<button class="ref" onclick={() => workNav.go({ kind: 'page', id: p.id })}
+          {#each pages.data ?? [] as p (p._id)}<button
+              class="ref"
+              onclick={() => workNav.go({ kind: 'page', id: p._id })}
               ><Icon name="page" size={14} /><span><strong>{p.title || 'Untitled'}</strong></span></button
             >{/each}
         </section>{/if}

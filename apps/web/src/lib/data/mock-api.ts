@@ -27,6 +27,11 @@ import type {
   ViewGroup,
   ViewInfo,
   ViewLayout,
+  TaskLink,
+  PageSummary,
+  PageInfo,
+  PageHit,
+  LiveTicket,
 } from './types';
 const q = <A, R>(path: string) => makeFunctionReference<'query', A, R>('query', path);
 const m = <A, R = void>(path: string) => makeFunctionReference<'mutation', A, R>('mutation', path);
@@ -132,6 +137,7 @@ export const api = {
     mine: q<Empty, TaskHit[]>('tasks:mine'),
     search: q<{ space: string; text: string }, TaskHit[]>('tasks:search'),
     references: q<{ task: string }, TaskReference[]>('tasks:references'),
+    chips: q<{ tasks: string[] }, TaskLink[]>('tasks:chips'),
     create: m<
       {
         board: string;
@@ -194,6 +200,30 @@ export const api = {
       string
     >('views:save'),
     remove: m<{ view: string }, null>('views:remove'),
+  },
+  pages: {
+    tree: q<{ space: string }, PageSummary[]>('pages:tree'),
+    get: q<{ page: string }, PageInfo>('pages:get'),
+    create: m<
+      { space: string; parent?: string | null; room?: string | null; title: string; icon?: string | null },
+      string
+    >('pages:create'),
+    update: m<{ page: string; title?: string | null; icon?: string | null; cover?: string | null }, null>(
+      'pages:update',
+    ),
+    moveTo: m<
+      { page: string; parent?: string | null; before?: string | null; after?: string | null },
+      string
+    >('pages:moveTo'),
+    setRoom: m<{ page: string; room?: string | null }, null>('pages:setRoom'),
+    remove: m<{ page: string }, null>('pages:remove'),
+    restore: m<{ page: string }, null>('pages:restore'),
+  },
+  docs: {
+    connect: m<{ page: string }, LiveTicket>('docs:connect'),
+    search: q<{ space: string; text: string }, PageHit[]>('docs:search'),
+    backlinks: q<{ page: string }, PageSummary[]>('docs:backlinks'),
+    taskPages: q<{ task: string }, PageSummary[]>('docs:taskPages'),
   },
   voice: {
     join: m<{ room: string }, import('../call/media').Admission>('voice:join'),

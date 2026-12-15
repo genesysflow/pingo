@@ -1,8 +1,7 @@
-// Work glue. Boards, tasks and My work run on the API; docs (pages) are still the W0 prototype, demo mode only.
-// The heavy parts load lazily; this file stays tiny so the chat bundle doesn't grow. App.svelte fills in the
-// navigation callbacks; components read and set the shared state.
+// Work glue for boards, tasks, My work and docs. The heavy parts load lazily; this file stays tiny so the chat
+// bundle doesn't grow. App.svelte and the work sidebar fill in the callbacks; components read and set the
+// shared state.
 import type { MessageView, RoomSummary } from '../data';
-import type { Work } from './store.svelte';
 
 /** A board on its own (`id`), or through a room's Board tab (`room`, plus `id` when the room has several). */
 export type WorkView =
@@ -12,7 +11,6 @@ export type WorkView =
   | { kind: 'mywork' };
 
 export const workUi = $state<{
-  store: Work | null;
   view: WorkView | null;
   /** Task open in the right panel: its id, or its key (`FW-12`) when it came from a link. */
   peek: string | null;
@@ -22,10 +20,16 @@ export const workUi = $state<{
   freshBoard: string | null;
   /** A task just created: its peek opens with the title selected. */
   freshTask: string | null;
-}>({ store: null, view: null, peek: null, lastBoard: null, freshBoard: null, freshTask: null });
+}>({ view: null, peek: null, lastBoard: null, freshBoard: null, freshTask: null });
 
 /** `FW-12` → 12. */
 export const taskNumber = (key: string) => Number(key.match(/^[A-Z][A-Z0-9]*-(\d+)$/)?.[1] ?? NaN);
+
+/** A page link inside the app: `/s/<space>/p/<id>`, as meeting notes post them. */
+export function parsePageLink(href: string): { space: string; id: string } | null {
+  const m = href.match(/^(?:https?:\/\/[^/]+)?\/s\/([^/]+)\/p\/([^/?#]+)\/?$/);
+  return m ? { space: decodeURIComponent(m[1]), id: decodeURIComponent(m[2]) } : null;
+}
 
 /** A task link inside the app: `/s/<space>/t/<KEY>`, as chips and `/task` write them. */
 export function parseTaskLink(href: string): { space: string; key: string } | null {
@@ -43,6 +47,8 @@ export const workNav: {
   createFromMessage: (m: MessageView) => Promise<void>;
   /** `/task` in the composer: a task on the room's board (else the last or first board). */
   createTask: (room: string, title: string) => Promise<{ id: string; key: string }>;
+  /** "Meeting notes" in the Call Pill and Stage: today's notes page for the call's room. */
+  meetingNotes: (room: string) => Promise<void>;
 } = {
   go: () => {},
   join: () => {},
@@ -51,6 +57,7 @@ export const workNav: {
   createTask: async () => {
     throw new Error('Boards are still loading. Try again in a moment.');
   },
+  meetingNotes: async () => {},
 };
 
 export function workPath(space: string, v: WorkView): string {
@@ -74,14 +81,7 @@ export function parseWorkPath(path: string): WorkView | null {
   return board ? { kind: 'board', id: board[1] } : null;
 }
 
-/** Loads the work store once (demo mode); components wait for `workUi.store`. */
-export function loadWork() {
-  if (!workUi.store) void import('./store.svelte').then((m) => (workUi.store = m.work));
-}
-
 /** "Meeting notes" in the Call Pill and Stage: create (or reopen) today's notes page and show it. */
 export function openMeetingNotes(room: string | null) {
-  if (!room || !workUi.store) return;
-  const page = workUi.store.meetingNotes(room);
-  workNav.go({ kind: 'page', id: page.id });
+  if (room) void workNav.meetingNotes(room);
 }

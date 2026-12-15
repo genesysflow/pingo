@@ -1,10 +1,12 @@
-// W0 prototype editor: TipTap on a local Y.Doc (no provider in demo mode; the spike covers /live).
+// The page editor: TipTap on a Yjs document, synced over /live with the server (docs/API.md, "Live documents"),
+// or in demo mode kept in memory (one doc per page, so leaving a page and coming back keeps its text).
 // Notion-style pieces live here: the `/`, `#` and `[[` menus (a plugin that keeps focus in the editor),
 // block operations for the drag handle, and live embeds for tasks, pages and boards.
-// One doc per page lives in memory, so leaving a page and coming back keeps its text.
 import { Editor, Node, mergeAttributes, type JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
+import CollaborationCaret from '@tiptap/extension-collaboration-caret';
+import { WebsocketProvider } from 'y-websocket';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Placeholder } from '@tiptap/extensions';
@@ -14,13 +16,22 @@ import type { EditorView } from '@tiptap/pm/view';
 import { mount, unmount } from 'svelte';
 import * as Y from 'yjs';
 import Board from './Board.svelte';
-import type { Work } from './store.svelte';
+import type { LiveTicket, PageSummary, TaskLink } from '../data';
+import { PENDING, pendingTitles } from './pages';
 import { workNav, workUi } from './ui.svelte';
 
-const docs = new Map<string, Y.Doc>();
+/** Demo mode only: there's no server to keep documents, so they live here for the session. */
+const localDocs = new Map<string, Y.Doc>();
 
-// Embeds. Each stores a `label` for plain-text extraction (pingo-live `text.rs` reads it); what you see
-// re-renders from the store, so a board move or a rename shows up in every page at once.
+/** What chips show, read reactively: the page's batched `tasks.chips` and the space's page tree. */
+export interface ChipSource {
+  task(id: string): TaskLink | undefined;
+  page(id: string): PageSummary | undefined;
+}
+
+// Embeds. Each stores a `label`, which becomes part of the page's search text (pingo-live `text.rs`), so it
+// holds only what any reader may see: a task's key, nothing for a page. What you see re-renders from
+// `ChipSource`, so a board move or a rename shows up in every page at once.
 
 function live(render: () => void) {
   return $effect.root(() => {
@@ -76,41 +87,59 @@ function refNode(
   });
 }
 
-const taskRef = (work: Work) =>
+const taskRef = (chips: ChipSource) =>
   refNode('taskRef', 'data-task-ref', (id, dom) => {
     dom.className = 'task-chip';
-    dom.addEventListener('click', () => (workUi.peek = id));
+    dom.addEventListener('click', () => {
+      if (!id.startsWith(PENDING)) workUi.peek = id;
+    });
     return live(() => {
-      const t = work.task(id);
-      if (!t) return void dom.replaceChildren(el('span', 'task-chip-title', 'Deleted task'));
-      const col = work.status(t);
-      const done = col.category === 'done' || col.category === 'canceled';
+      if (id.startsWith(PENDING)) {
+        dom.replaceChildren(el('span', 'task-chip-title', `${pendingTitles.get(id) ?? 'New task'}…`));
+        return;
+      }
+      const t = chips.task(id);
+      if (!t || t.private) {
+        dom.replaceChildren(el('span', 'task-chip-title', t ? 'Private task' : 'Task'));
+        dom.setAttribute('aria-label', t ? 'Private task' : 'Task');
+        return;
+      }
+      const done = t.category === 'done' || t.category === 'canceled';
       dom.replaceChildren(
         el('span', `task-chip-box${done ? ' done' : ''}`, done ? '✓' : ''),
-        el('span', 'task-chip-key', work.key(t)),
-        el('span', 'task-chip-title', t.title),
-        el('span', `task-chip-status c-${col.category}`, col.name),
+        el('span', 'task-chip-key', t.key ?? ''),
+        el('span', 'task-chip-title', t.title ?? ''),
+        el('span', `task-chip-status c-${t.category}`, t.statusName ?? ''),
       );
-      dom.setAttribute('aria-label', `${work.key(t)} ${t.title}, ${col.name}`);
+      dom.setAttribute('aria-label', `${t.key} ${t.title}, ${t.statusName}`);
     });
   });
 
-const pageRef = (work: Work) =>
+const pageRef = (chips: ChipSource) =>
   refNode('pageRef', 'data-page-ref', (id, dom) => {
     dom.className = 'page-chip';
-    dom.addEventListener('click', () => workNav.go({ kind: 'page', id }));
+    dom.addEventListener('click', () => {
+      if (!id.startsWith(PENDING)) workNav.go({ kind: 'page', id });
+    });
     return live(() => {
-      const p = work.page(id);
+      const pending = id.startsWith(PENDING);
+      const p = pending ? undefined : chips.page(id);
+      const title = pending
+        ? `${pendingTitles.get(id) || 'New page'}…`
+        : p
+          ? p.title || 'Untitled'
+          : 'Private or deleted page';
       dom.replaceChildren(
         el('span', 'page-chip-icon', p?.icon ?? '📄'),
-        el('span', 'page-chip-title', p ? p.title || 'Untitled' : 'Deleted page'),
+        el('span', 'page-chip-title', title),
       );
-      dom.setAttribute('aria-label', `Page ${p ? p.title || 'Untitled' : 'deleted'}`);
+      dom.setAttribute('aria-label', `Page ${title}`);
     });
   });
 
-/** A live board inside a page: the real Board component, so drag, peek and quick-add all work here. */
-const boardEmbed = () =>
+/** A live board inside a page: the real Board component, so drag, peek and quick-add all work here. It needs
+ *  the page's Svelte context (the RxFerrix client lives there). */
+const boardEmbed = (context: Map<unknown, unknown>) =>
   Node.create({
     name: 'boardEmbed',
     group: 'block',
@@ -143,6 +172,7 @@ const boardEmbed = () =>
         const app = mount(Board, {
           target: dom,
           props: { id: node.attrs.id as string, embedded: true },
+          context,
         });
         return {
           dom,
@@ -241,31 +271,76 @@ function menuPlugin(
   });
 }
 
+/** `connecting` until the first sync, then `live` or `readonly`; `offline` while reconnecting; `gone` when the
+ *  page was removed and `denied` when access was lost (both final). Demo mode is always `live`. */
+export type LiveStatus = 'connecting' | 'live' | 'readonly' | 'offline' | 'gone' | 'denied';
+
 export interface PageEditorOptions {
   element: HTMLElement;
-  work: Work;
   page: string;
-  initial?: string;
+  /** The server over /live (`ticket` is asked before every connect), or in demo mode a local doc. */
+  source:
+    { kind: 'live'; url: string; ticket: () => Promise<LiveTicket> } | { kind: 'local'; initial?: string };
+  /** HTML for a page this client just created (meeting notes): used once, if the doc is still empty after sync. */
+  seed?: string;
+  /** Page links to append once synced: subpages made from the tree while this page wasn't open. */
+  links?: string[];
+  user: { name: string; color: string };
+  /** The page component's Svelte context, for embeds that mount components. */
+  context: Map<unknown, unknown>;
+  chips: ChipSource;
+  /** The task ids the document shows chips for, whenever they change. */
+  onTasks: (ids: string[]) => void;
+  /** Demo mode: what the document points at and its text, as the server would extract them. */
+  onContent?: (refs: string[], text: string) => void;
+  onStatus: (s: LiveStatus) => void;
   onMenu: (s: MenuState | null) => void;
   /** Return true when the open menu handled the key. */
   onMenuKey: (e: KeyboardEvent, s: MenuState) => boolean;
   onBubble: (at: { left: number; top: number } | null) => void;
 }
 
+const isGone = (e: unknown) => /no longer exists|not_found/i.test(String((e as Error)?.message ?? e));
+
 export function startPageEditor(o: PageEditorOptions) {
-  let doc = docs.get(o.page);
-  if (!doc) docs.set(o.page, (doc = new Y.Doc()));
-  const fresh = doc.getXmlFragment('default').length === 0;
-  const syncRefs = (editor: Editor) => {
-    const refs = { tasks: [] as string[], pages: [] as string[], boards: [] as string[] };
+  const local = o.source.kind === 'local';
+  let doc = local ? localDocs.get(o.page) : undefined;
+  if (!doc) {
+    doc = new Y.Doc();
+    if (local) localDocs.set(o.page, doc);
+  }
+  const provider =
+    o.source.kind === 'live'
+      ? new WebsocketProvider(o.source.url, o.page, doc, { connect: false, disableBc: true })
+      : null;
+  let lastTasks = '',
+    settled = false,
+    stopped = false,
+    attempts = 0,
+    writable = false;
+  const scan = (editor: Editor) => {
+    const tasks: string[] = [];
+    const refs: string[] = [];
     editor.state.doc.descendants((n) => {
-      if (!n.attrs.id) return;
-      if (n.type.name === 'taskRef') refs.tasks.push(n.attrs.id);
-      else if (n.type.name === 'pageRef') refs.pages.push(n.attrs.id);
-      else if (n.type.name === 'boardEmbed') refs.boards.push(n.attrs.id);
+      const id = n.attrs.id as string | undefined;
+      if (!id || id.startsWith(PENDING)) return;
+      const key =
+        n.type.name === 'taskRef'
+          ? `t:${id}`
+          : n.type.name === 'pageRef'
+            ? `p:${id}`
+            : n.type.name === 'boardEmbed'
+              ? `b:${id}`
+              : '';
+      if (key && !refs.includes(key)) refs.push(key);
+      if (n.type.name === 'taskRef' && !tasks.includes(id)) tasks.push(id);
     });
-    const before = o.work.refs[o.page];
-    if (!before || JSON.stringify(before) !== JSON.stringify(refs)) o.work.refs[o.page] = refs;
+    const joined = tasks.join(',');
+    if (joined !== lastTasks) {
+      lastTasks = joined;
+      o.onTasks(tasks);
+    }
+    o.onContent?.(refs, editor.getText({ blockSeparator: '\n' }));
   };
   const bubble = (editor: Editor) => {
     const { selection } = editor.state;
@@ -282,6 +357,8 @@ export function startPageEditor(o: PageEditorOptions) {
   };
   const editor = new Editor({
     element: o.element,
+    // Nothing is editable until the server says this user may write.
+    editable: local,
     extensions: [
       StarterKit.configure({ undoRedo: false, link: { openOnClick: false } }),
       TaskList,
@@ -300,34 +377,96 @@ export function startPageEditor(o: PageEditorOptions) {
               : "Type '/' for commands, '#' for a task",
       }),
       Collaboration.configure({ document: doc }),
-      taskRef(o.work),
-      pageRef(o.work),
-      boardEmbed(),
+      ...(provider ? [CollaborationCaret.configure({ provider, user: o.user })] : []),
+      taskRef(o.chips),
+      pageRef(o.chips),
+      boardEmbed(o.context),
     ],
     editorProps: { attributes: { 'aria-label': 'Page content', class: 'page-prose' } },
     onCreate: ({ editor }) => {
-      if (fresh && o.initial) editor.commands.setContent(o.initial);
-      // Subpages made from the sidebar show up as link blocks at the end, as in Notion.
-      for (const id of o.work.pendingLinks[o.page] ?? []) {
-        const p = o.work.page(id);
-        if (!p) continue;
-        editor.commands.insertContentAt(editor.state.doc.content.size, {
-          type: 'paragraph',
-          content: [{ type: 'pageRef', attrs: { id, label: p.title || 'Untitled' } }],
-        });
-      }
-      delete o.work.pendingLinks[o.page];
       // First in line, so an open menu sees Enter and arrows before the editor's own keymaps.
       editor.registerPlugin(menuPlugin(o.onMenu, o.onMenuKey), (plugin, plugins) => [plugin, ...plugins]);
-      syncRefs(editor);
+      if (local) {
+        if (doc.getXmlFragment('default').length === 0 && o.source.kind === 'local' && o.source.initial)
+          editor.commands.setContent(o.source.initial);
+        settle(editor);
+      }
+      scan(editor);
     },
-    onUpdate: ({ editor }) => syncRefs(editor),
+    onUpdate: ({ editor }) => scan(editor),
     onSelectionUpdate: ({ editor }) => bubble(editor),
     onBlur: ({ editor }) =>
       queueMicrotask(() => {
         if (!editor.isDestroyed && !editor.isFocused) o.onBubble(null);
       }),
   });
+
+  /** After the first sync: a brand-new page's template and links to subpages made meanwhile. Seeding before
+   *  sync would make every early client insert its own copy. */
+  function settle(editor: Editor) {
+    if (settled || editor.isDestroyed) return;
+    settled = true;
+    if (o.seed && doc!.getXmlFragment('default').length === 0) editor.commands.setContent(o.seed);
+    for (const id of o.links ?? [])
+      editor.commands.insertContentAt(editor.state.doc.content.size, {
+        type: 'paragraph',
+        content: [{ type: 'pageRef', attrs: { id, label: '' } }],
+      });
+  }
+
+  // The provider's own reconnects would reuse an expired ticket, so this loop owns them: every attempt asks
+  // the server for a fresh ticket first, which also tells what this user may do now.
+  async function connect() {
+    if (stopped || !provider || o.source.kind !== 'live') return;
+    let ticket: LiveTicket;
+    try {
+      ticket = await o.source.ticket();
+    } catch (e) {
+      if (stopped) return;
+      if (isGone(e) || /forbidden|private|join this space/i.test(String((e as Error)?.message ?? e))) {
+        stopped = true;
+        editor.setEditable(false);
+        return o.onStatus(isGone(e) ? 'gone' : 'denied');
+      }
+      return retry();
+    }
+    if (stopped) return;
+    if (writable && !ticket.canWrite) {
+      // Downgraded: local edits made since the last sync will never be accepted. Start over from the server.
+      stopped = true;
+      return o.onStatus('denied');
+    }
+    writable = ticket.canWrite;
+    provider.params = { token: ticket.token };
+    provider.connect();
+  }
+  function retry() {
+    attempts++;
+    o.onStatus('offline');
+    setTimeout(connect, Math.min(200 * 2 ** attempts, 8000));
+  }
+  provider?.on('connection-close', (event) => {
+    // Stop the provider's scheduled reconnect (a no-op once `shouldConnect` is off); `connect` resumes.
+    provider.shouldConnect = false;
+    if (stopped) return;
+    if (event?.code === 4404) {
+      stopped = true;
+      editor.setEditable(false);
+      return o.onStatus('gone');
+    }
+    retry();
+  });
+  provider?.on('sync', (synced: boolean) => {
+    if (!synced || stopped) return;
+    attempts = 0;
+    settle(editor);
+    editor.setEditable(writable);
+    o.onStatus(writable ? 'live' : 'readonly');
+  });
+  if (provider) {
+    o.onStatus('connecting');
+    void connect();
+  } else o.onStatus('live');
 
   const view = () => editor.view;
   const nodeAt = (pos: number) => editor.state.doc.nodeAt(pos);
@@ -479,8 +618,30 @@ export function startPageEditor(o: PageEditorOptions) {
         .setTextSelection(at + 2)
         .run();
     },
+    /** Swaps a pending chip for the real task or page, or (when creating it failed) back to its text. */
+    patchRef(pendingId: string, to: { id: string; label: string } | null, text = '') {
+      const state = view().state;
+      const tr = state.tr;
+      // Back to front, so earlier positions stay valid.
+      const found: { pos: number; node: PMNode }[] = [];
+      state.doc.descendants((n, pos) => {
+        if (n.attrs.id === pendingId) found.push({ pos, node: n });
+      });
+      for (const { pos, node } of found.reverse()) {
+        if (to) tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...to });
+        else if (text) tr.replaceWith(pos, pos + node.nodeSize, state.schema.text(text));
+        else tr.delete(pos, pos + node.nodeSize);
+      }
+      pendingTitles.delete(pendingId);
+      if (found.length) view().dispatch(tr);
+    },
     destroy() {
+      stopped = true;
       editor.destroy();
+      if (provider) {
+        provider.destroy();
+        doc!.destroy();
+      }
     },
   };
 }

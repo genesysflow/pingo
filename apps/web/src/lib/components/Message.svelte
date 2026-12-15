@@ -101,12 +101,6 @@
             >{:else}<span class="work-chip-key">{l.key}</span><span class="work-chip-title">{l.title}</span
             ><span class="work-chip-status">{l.statusName}</span>{/if}</button
         >{/each}
-      {#if isDemo && workUi.store?.chips[m._id]?.kind === 'page'}{@const p = workUi.store.page(
-          workUi.store.chips[m._id].id,
-        )}{#if p}<button class="work-chip" onclick={() => workNav.go({ kind: 'page', id: p.id })}
-            ><Icon name="page" size={14} /><span class="work-chip-title">{p.title || 'Untitled'}</span
-            ></button
-          >{/if}{/if}
       {#if m.reactions.length}<div class="reactions">
           {#each m.reactions as r}<button
               class:mine={r.mine}

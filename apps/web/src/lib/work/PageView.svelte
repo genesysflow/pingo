@@ -1,24 +1,58 @@
 <script lang="ts">
-  // W0 prototype page, Notion style: cover, icon, breadcrumbs, a toolbar-free editor with `/`, `#` and `[[`
-  // menus, a hover block handle (drag, turn into, convert to task) and a bubble menu on selection.
-  import { onDestroy, onMount } from 'svelte';
+  // A page, Notion style: cover, icon, breadcrumbs, a toolbar-free editor with `/`, `#` and `[[` menus, a hover
+  // block handle (drag, turn into, convert to task) and a bubble menu on selection. Metadata comes from
+  // `pages.*`; the content is a Yjs document over /live (demo mode keeps it in memory).
+  import { getAllContexts, onDestroy, onMount } from 'svelte';
   import Icon from '../components/Icon.svelte';
-  import { covers, pageIcons, type Work } from './store.svelte';
-  import { workNav } from './ui.svelte';
-  import type { MenuState, PageEditor } from './editor.svelte';
+  import { api, errorMessage, isDemo, useMutation, useQuery, type TaskLink } from '../data';
+  import { backend } from '../data/hooks.svelte';
+  import { serverOrigin } from '../desktop/bridge';
+  import { coverStyle, coverNames, pageIcons, pageWork } from './pages';
+  import { workNav, workUi } from './ui.svelte';
+  import type { LiveStatus, MenuState, PageEditor } from './editor.svelte';
 
-  let { work, space, id }: { work: Work; space: string; id: string } = $props();
-  const page = $derived(work.page(id));
-  const trail = $derived(work.trail(id));
-  const author = $derived(work.person(page?.author));
-  const backlinks = $derived(work.backlinks(id));
-  const chatRefs = $derived(Object.values(work.chips).filter((c) => c.kind === 'page' && c.id === id).length);
+  let { space, id }: { space: string; id: string } = $props();
+  const info = useQuery(api.pages.get, () => ({ page: id }));
+  const page = $derived(info.data);
+  const tree = useQuery(api.pages.tree, () => ({ space }));
+  const byId = $derived(new Map((tree.data ?? []).map((p) => [p._id, p])));
+  const trail = $derived.by(() => {
+    const out = [];
+    for (
+      let p = page ? (byId.get(page._id) ?? page) : undefined;
+      p && out.length < 32;
+      p = p.parent ? byId.get(p.parent) : undefined
+    )
+      out.unshift(p);
+    return out;
+  });
+  const backlinks = useQuery(api.docs.backlinks, () => ({ page: id }));
+  const members = useQuery(api.spaces.members, () => ({ space }));
+  const rooms = useQuery(api.rooms.list, () => ({ space }));
+  const me = useQuery(api.profiles.me);
+  const boards = useQuery(api.boards.list, () => ({ space }));
+  const author = $derived(members.data?.find((m) => m.user === page?.createdBy));
+  const roomName = (room?: string) => rooms.data?.find((r) => r._id === room)?.name;
+
+  const update = useMutation(api.pages.update),
+    create = useMutation(api.pages.create),
+    remove = useMutation(api.pages.remove),
+    connect = useMutation(api.docs.connect),
+    createTask = useMutation(api.tasks.create),
+    createBoard = useMutation(api.boards.create);
+
+  // Task chips, all in one subscription: the editor reports which tasks the document shows.
+  let taskIds = $state<string[]>([]);
+  const chips = useQuery(api.tasks.chips, () => (taskIds.length ? { tasks: taskIds } : 'skip'));
+  const chipMap = $derived(new Map((chips.data ?? []).map((c: TaskLink) => [c.task, c])));
 
   let host = $state<HTMLDivElement>(),
     wrap = $state<HTMLDivElement>(),
     titleInput = $state<HTMLTextAreaElement>();
   let ed = $state.raw<PageEditor | null>(null),
-    loadError = $state('');
+    loadError = $state(''),
+    status = $state<LiveStatus>('connecting'),
+    notice = $state('');
   let menu = $state<MenuState | null>(null),
     selected = $state(0),
     navigated = false;
@@ -26,6 +60,76 @@
   let handle = $state<{ pos: number; top: number } | null>(null),
     blockMenu = $state<{ pos: number; top: number; kind: string } | null>(null);
   let iconMenu = $state(false);
+  const editable = $derived(
+    !!page?.canEdit && status !== 'readonly' && status !== 'gone' && status !== 'denied',
+  );
+
+  // The title saves after a pause (and on blur, Enter or leaving): one write per word, not per key.
+  let title = $state(''),
+    titleDirty = false,
+    titleTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    if (page && !titleDirty) title = page.title;
+  });
+  function editTitle(value: string) {
+    title = value.replace(/\n/g, ' ');
+    titleDirty = true;
+    clearTimeout(titleTimer);
+    titleTimer = setTimeout(saveTitle, 700);
+  }
+  function saveTitle() {
+    clearTimeout(titleTimer);
+    if (!titleDirty) return;
+    titleDirty = false;
+    if (page && title !== page.title) update({ page: id, title }).catch((e) => (notice = errorMessage(e)));
+  }
+  onDestroy(saveTitle);
+
+  const say = (e: unknown) => (notice = errorMessage(e));
+  const patch = (fields: { icon?: string; cover?: string }) => update({ page: id, ...fields }).catch(say);
+
+  /** Where a new task goes from a page: its room's board, else the board last open, else the first. */
+  async function targetBoard() {
+    const list = boards.data;
+    if (!list) throw new Error('Boards are still loading. Try again in a moment.');
+    return (
+      (page?.room ? list.find((b) => b.room === page.room)?._id : undefined) ??
+      list.find((b) => b._id === workUi.lastBoard)?._id ??
+      list[0]?._id ??
+      (await createBoard({ space, name: 'Tasks', icon: '✅' }))
+    );
+  }
+  const targetBoardName = $derived(
+    (page?.room ? boards.data?.find((b) => b.room === page.room) : undefined)?.name ??
+      boards.data?.find((b) => b._id === workUi.lastBoard)?.name ??
+      boards.data?.[0]?.name ??
+      'a new board',
+  );
+  /** Puts a chip in now and makes the task meanwhile; the chip turns real (or back into text) when it's done. */
+  function taskChip(title: string) {
+    const pending = pageWork.pendingId(title);
+    void targetBoard()
+      .then((board) => createTask({ board, title: title.slice(0, 200) }))
+      .then((t) => ed?.patchRef(pending, { id: t.id, label: t.key }))
+      .catch((e) => {
+        ed?.patchRef(pending, null, title);
+        say(e);
+      });
+    return pending;
+  }
+  function pageChip(title: string, go = false) {
+    const pending = pageWork.pendingId(title);
+    void create({ space, parent: id, title })
+      .then((made) => {
+        ed?.patchRef(pending, { id: made, label: '' });
+        if (go) workNav.go({ kind: 'page', id: made });
+      })
+      .catch((e) => {
+        ed?.patchRef(pending, null, title);
+        say(e);
+      });
+    return pending;
+  }
 
   type Item = {
     key: string;
@@ -47,7 +151,6 @@
     ['quote', 'Quote', '❝', 'blockquote'],
     ['callout', 'Callout', '💡', 'note info'],
   ] as const;
-  const targetBoard = () => work.boardFor(space, page?.room);
 
   function slashItems(): Item[] {
     const turn = (kind: string) => (s: MenuState) => {
@@ -93,11 +196,7 @@
         hint: 'A new page inside this one',
         glyph: '📄',
         words: 'subpage doc',
-        run: (s) => {
-          const p = work.createPage({ space, parent: id });
-          ed!.insertPage(s, p.id, 'Untitled');
-          workNav.go({ kind: 'page', id: p.id });
-        },
+        run: (s) => ed!.insertPage(s, pageChip('', true), ''),
       },
       {
         key: 'link',
@@ -107,13 +206,13 @@
         words: 'mention ref',
         run: (s) => ed!.replace(s).insertContent('[[').run(),
       },
-      ...work.boardsIn(space).map((b) => ({
-        key: `board-${b.id}`,
+      ...(boards.data ?? []).map((b) => ({
+        key: `board-${b._id}`,
         label: `Board: ${b.name || 'Untitled board'}`,
         hint: 'Live board view',
         glyph: b.icon,
         words: 'kanban database view',
-        run: (s: MenuState) => ed!.insertBoard(s, b.id, b.name),
+        run: (s: MenuState) => ed!.insertBoard(s, b._id, b.name),
       })),
       {
         key: 'new-board',
@@ -122,16 +221,26 @@
         glyph: '＋',
         words: 'kanban database',
         run: (s) => {
-          const b = work.createBoard({
-            space,
-            name: page?.title ? `${page.title} board` : 'New board',
-            room: page?.room,
-          });
-          ed!.insertBoard(s, b.id, b.name);
+          const name = page?.title ? `${page.title} board` : 'New board';
+          ed!.replace(s).run();
+          createBoard({ space, name, room: page?.room })
+            .then((board) =>
+              ed?.editor
+                .chain()
+                .focus()
+                .insertContent([
+                  { type: 'boardEmbed', attrs: { id: board, label: name } },
+                  { type: 'paragraph' },
+                ])
+                .run(),
+            )
+            .catch(say);
         },
       },
     ];
   }
+  const taskQuery = $derived(menu?.kind === 'task' ? menu.query.trim() : '');
+  const foundTasks = useQuery(api.tasks.search, () => (taskQuery ? { space, text: taskQuery } : 'skip'));
   const items = $derived.by((): Item[] => {
     if (!menu || !ed) return [];
     const q = menu.query.toLowerCase();
@@ -139,37 +248,34 @@
       return slashItems().filter((i) => `${i.label} ${i.key} ${i.words ?? ''}`.toLowerCase().includes(q));
     if (menu.kind === 'task')
       return [
-        ...work.find(space, menu.query).map((t) => ({
-          key: t.id,
-          label: `${work.key(t)} ${t.title}`,
-          hint: work.status(t).name,
+        ...(foundTasks.data ?? []).slice(0, 8).map((t) => ({
+          key: t._id,
+          label: `${t.key} ${t.title}`,
+          hint: t.statusName,
           glyph: '☑',
-          run: (s: MenuState) => ed!.insertTask(s, t.id, `${work.key(t)} ${t.title}`),
+          run: (s: MenuState) => ed!.insertTask(s, t._id, t.key),
         })),
         ...(menu.query.trim()
           ? [
               {
                 key: 'create',
                 label: `Create task “${menu.query}”`,
-                hint: `in ${targetBoard().name}`,
+                hint: `in ${targetBoardName}`,
                 glyph: '＋',
-                run: (s: MenuState) => {
-                  const t = work.createTask({ board: targetBoard().id, title: s.query.replace(/-/g, ' ') });
-                  ed!.insertTask(s, t.id, `${work.key(t)} ${t.title}`);
-                },
+                run: (s: MenuState) => ed!.insertTask(s, taskChip(s.query.replace(/-/g, ' ')), ''),
               },
             ]
           : []),
       ];
     return [
-      ...work.pages
-        .filter((p) => p.space === space && p.id !== id && (p.title || 'Untitled').toLowerCase().includes(q))
+      ...(tree.data ?? [])
+        .filter((p) => p._id !== id && (p.title || 'Untitled').toLowerCase().includes(q))
         .slice(0, 8)
         .map((p) => ({
-          key: p.id,
+          key: p._id,
           label: p.title || 'Untitled',
           glyph: p.icon ?? '📄',
-          run: (s: MenuState) => ed!.insertPage(s, p.id, p.title || 'Untitled'),
+          run: (s: MenuState) => ed!.insertPage(s, p._id, ''),
         })),
       ...(menu.query.trim()
         ? [
@@ -178,10 +284,7 @@
               label: `New page “${menu.query}”`,
               hint: 'inside this page',
               glyph: '＋',
-              run: (s: MenuState) => {
-                const p = work.createPage({ space, parent: id, title: s.query });
-                ed!.insertPage(s, p.id, p.title);
-              },
+              run: (s: MenuState) => ed!.insertPage(s, pageChip(s.query), ''),
             },
           ]
         : []),
@@ -223,39 +326,82 @@
     return false;
   }
 
-  let focusWanted = false;
+  const context = getAllContexts();
+  /** Where the body should take focus once it can (it may still be loading or syncing). A soft request (on
+   *  opening) gives way if the user has meanwhile started typing somewhere else. */
+  let focusWanted: { where: 'start' | 'end'; soft: boolean } | null = null;
   onMount(() => {
     let dead = false;
     import('./editor.svelte')
       .then(({ startPageEditor }) => {
-        if (dead || !page || !host) return;
+        if (dead || !host) return;
+        const origin = serverOrigin().replace(/^http/, 'ws');
         ed = startPageEditor({
           element: host,
-          work,
           page: id,
-          initial: page.initial,
+          source: isDemo
+            ? { kind: 'local', initial: backend.work?.initial[id] }
+            : { kind: 'live', url: `${origin}/live`, ticket: () => connect({ page: id }) },
+          seed: pageWork.takeSeed(id),
+          links: pageWork.takeLinks(id),
+          user: { name: me.data?.name ?? 'Someone', color: me.data?.color ?? '#8064cc' },
+          context,
+          chips: { task: (t) => chipMap.get(t), page: (p) => byId.get(p) },
+          onTasks: (ids) => (taskIds = ids),
+          onContent: isDemo
+            ? (refs, text) => {
+                if (!backend.work) return;
+                backend.work.pageRefs[id] = refs;
+                backend.work.pageText[id] = text;
+              }
+            : undefined,
+          onStatus: (s) => (status = s),
           onMenu,
           onMenuKey,
           onBubble: (at) => (bubble = at),
         });
-        if (focusWanted) ed.editor.commands.focus('start');
-        // Never steal focus from the title while someone is still typing it.
-        else if (page.title && document.activeElement !== titleInput) ed.editor.commands.focus('end');
+        if (focusWanted) focusBody(focusWanted.where, focusWanted.soft);
       })
       .catch((e) => (loadError = String(e)));
-    if (page && !page.title) titleInput?.focus();
     return () => (dead = true);
   });
-  onDestroy(() => ed?.destroy());
+  // First focus, once the page is known (it may arrive after mount): an untitled page asks for its title,
+  // anything else for its body. Never steal focus from the title while someone is still typing it.
+  let placed = false;
   $effect(() => {
-    void page?.title;
+    if (placed || !page || !titleInput) return;
+    placed = true;
+    if (!page.title && page.canEdit) titleInput.focus();
+    else focusBody('end', true);
+  });
+  onDestroy(() => ed?.destroy());
+  /** The body takes focus once the server has said this user may write (at once in demo mode). */
+  function focusBody(where: 'start' | 'end', soft = false) {
+    // Editable only after the first sync, not merely once the ticket allows writing.
+    if (!ed?.editor.isEditable) focusWanted = { where, soft };
+    else if (!soft || !typing()) ed.editor.commands.focus(where);
+  }
+  const typing = () => {
+    const a = document.activeElement;
+    return a instanceof HTMLElement && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  };
+  $effect(() => {
+    // `status` first: `focusWanted` isn't reactive, so reading it first would leave the effect untracked.
+    if (status === 'live' && ed && focusWanted) {
+      const { where, soft } = focusWanted;
+      focusWanted = null;
+      if (!soft || !typing()) ed.editor.commands.focus(where);
+    }
+  });
+  $effect(() => {
+    void title;
     if (!titleInput) return;
     titleInput.style.height = 'auto';
     titleInput.style.height = `${titleInput.scrollHeight}px`;
   });
 
   function hover(e: MouseEvent) {
-    if (!ed || !wrap || blockMenu || menu) return;
+    if (!ed || !wrap || blockMenu || menu || !editable) return;
     const b = ed.blockAt(e.clientY);
     if (!b) return;
     const box = wrap.getBoundingClientRect(),
@@ -275,6 +421,22 @@
   }
   const textual = (kind: string) =>
     ['paragraph', 'heading', 'bulletList', 'orderedList', 'taskList', 'blockquote'].includes(kind);
+  async function removePage() {
+    try {
+      await remove({ page: id });
+      const parent = page?.parent;
+      workNav.go(
+        parent ? { kind: 'page', id: parent } : page?.room ? { kind: 'docs', room: page.room } : null,
+      );
+    } catch (e) {
+      say(e);
+    }
+  }
+  const statusText: Partial<Record<LiveStatus, string>> = {
+    connecting: 'Connecting…',
+    offline: 'Offline: your changes will sync when the connection is back',
+    readonly: 'View only',
+  };
 </script>
 
 <svelte:window
@@ -285,50 +447,61 @@
     }
   }}
 />
-{#if page}<div class="page-scroll">
+{#if status === 'gone' || (info.error && !page)}<div class="empty-state">
+    <h2>This page was removed</h2>
+    <p>It's gone from the tree, along with the pages inside it.</p>
+  </div>
+{:else if status === 'denied'}<div class="empty-state">
+    <h2>You can't open this page anymore</h2>
+    <p>Its access changed. Ask its creator if you still need it.</p>
+  </div>
+{:else if page}<div class="page-scroll">
     <nav class="crumbs" aria-label="Breadcrumbs">
-      {#each trail as p, i (p.id)}{#if i}<span class="sep">/</span>{/if}<button
-          aria-current={p.id === id ? 'page' : undefined}
-          onclick={() => workNav.go({ kind: 'page', id: p.id })}
+      {#each trail as p, i (p._id)}{#if i}<span class="sep">/</span>{/if}<button
+          aria-current={p._id === id ? 'page' : undefined}
+          onclick={() => workNav.go({ kind: 'page', id: p._id })}
           >{p.icon ?? '📄'} {p.title || 'Untitled'}</button
         >{/each}
+      {#if statusText[status]}<span class="live-status" role="status">{statusText[status]}</span>{/if}
     </nav>
-    {#if page.cover}<div class="page-cover" style:background={page.cover}>
-        <div class="cover-actions">
-          <button
-            class="button small"
-            onclick={() =>
-              work.updatePage(id, { cover: covers[(covers.indexOf(page.cover!) + 1) % covers.length] })}
-            >Change cover</button
-          ><button class="button small" onclick={() => work.updatePage(id, { cover: undefined })}
-            >Remove</button
-          >
-        </div>
+    {#if page.cover}<div class="page-cover" style:background={coverStyle(page.cover)}>
+        {#if page.canEdit}<div class="cover-actions">
+            <button
+              class="button small"
+              onclick={() =>
+                patch({ cover: coverNames[(coverNames.indexOf(page.cover!) + 1) % coverNames.length] })}
+              >Change cover</button
+            ><button class="button small" onclick={() => patch({ cover: '' })}>Remove</button>
+          </div>{/if}
       </div>{/if}
     <div class="page-column" class:has-cover={!!page.cover}>
       <div class="page-head">
         {#if page.icon}<div class="icon-wrap">
-            <button class="page-icon" aria-label="Change page icon" onclick={() => (iconMenu = !iconMenu)}
-              >{page.icon}</button
+            <button
+              class="page-icon"
+              aria-label="Change page icon"
+              disabled={!page.canEdit}
+              onclick={() => (iconMenu = !iconMenu)}>{page.icon}</button
             >
           </div>{/if}
-        <div class="head-actions">
-          {#if !page.icon}<button onclick={() => (iconMenu = !iconMenu)}>☺ Add icon</button>{/if}
-          {#if !page.cover}<button
-              onclick={() => work.updatePage(id, { cover: covers[id.length % covers.length] })}
-              >▭ Add cover</button
-            >{/if}
-        </div>
+        {#if page.canEdit}<div class="head-actions">
+            {#if !page.icon}<button onclick={() => (iconMenu = !iconMenu)}>☺ Add icon</button>{/if}
+            {#if !page.cover}<button
+                onclick={() => patch({ cover: coverNames[id.length % coverNames.length] })}
+                >▭ Add cover</button
+              >{/if}
+            {#if page.canManage}<button class="danger" onclick={removePage}>✕ Delete page</button>{/if}
+          </div>{/if}
         {#if iconMenu}<div class="icon-menu" role="group" aria-label="Page icons">
             {#each pageIcons as icon}<button
                 onclick={() => {
-                  work.updatePage(id, { icon });
+                  patch({ icon });
                   iconMenu = false;
                 }}>{icon}</button
               >{/each}<button
               class="remove"
               onclick={() => {
-                work.updatePage(id, { icon: undefined });
+                patch({ icon: '' });
                 iconMenu = false;
               }}>Remove</button
             >
@@ -340,34 +513,31 @@
           maxlength="120"
           rows="1"
           bind:this={titleInput}
-          value={page.title}
-          oninput={(e) => work.updatePage(id, { title: e.currentTarget.value.replace(/\n/g, ' ') })}
+          value={title}
+          readonly={!page.canEdit}
+          oninput={(e) => editTitle(e.currentTarget.value)}
+          onblur={saveTitle}
           onkeydown={(e) => {
             if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.shiftKey)) {
               e.preventDefault();
-              // The editor loads lazily; focus it as soon as it exists.
-              if (ed) ed.editor.commands.focus('start');
-              else focusWanted = true;
+              saveTitle();
+              // The editor loads lazily and may still be syncing; it takes focus as soon as it can.
+              focusBody('start');
             }
           }}></textarea>
         <p class="page-meta">
-          {author?.name ?? 'Someone'} · {new Date(page.createdAt).toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-          })}
+          Created by {author?.name ?? 'someone'}
           {#if page.room}· <button class="text-link" onclick={() => workNav.room(page.room!)}
-              >#{work.roomName(page.room)}</button
+              >#{roomName(page.room) ?? 'room'}</button
             >{/if}
         </p>
-        {#if backlinks.length || chatRefs}<div class="backlinks" aria-label="Linked from">
+        {#if backlinks.data?.length}<div class="backlinks" aria-label="Linked from">
             <span>Linked from</span>
-            {#each backlinks as p (p.id)}<button onclick={() => workNav.go({ kind: 'page', id: p.id })}
+            {#each backlinks.data as p (p._id)}<button onclick={() => workNav.go({ kind: 'page', id: p._id })}
                 >{p.icon ?? '📄'} {p.title || 'Untitled'}</button
               >{/each}
-            {#if chatRefs && page.room}<button onclick={() => workNav.room(page.room!)}
-                ><Icon name="thread" size={12} /> #{work.roomName(page.room)}</button
-              >{/if}
           </div>{/if}
+        {#if notice}<p class="error" role="alert">{notice}</p>{/if}
       </div>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -410,10 +580,7 @@
                 role="menuitem"
                 onclick={() =>
                   blockAction((pos) =>
-                    ed!.convertToTasks(pos, (title) => {
-                      const t = work.createTask({ board: targetBoard().id, title });
-                      return { id: t.id, label: `${work.key(t)} ${t.title}` };
-                    }),
+                    ed!.convertToTasks(pos, (title) => ({ id: taskChip(title), label: '' })),
                   )}
                 ><span class="glyph">☑</span>{blockMenu.kind.endsWith('List')
                   ? 'Convert items to tasks'
@@ -455,7 +622,7 @@
       </div>
     </div>
   </div>
-  {#if bubble && ed}<div
+  {#if bubble && ed && editable}<div
       class="bubble"
       style:left="{bubble.left}px"
       style:top="{bubble.top - 44}px"
@@ -476,21 +643,28 @@
           const { from, to } = ed!.editor.state.selection;
           const text = ed!.editor.state.doc.textBetween(from, to, ' ').trim();
           if (!text) return;
-          const t = work.createTask({ board: targetBoard().id, title: text });
           ed!.editor
             .chain()
             .focus()
-            .insertContentAt(
-              { from, to },
-              { type: 'taskRef', attrs: { id: t.id, label: `${work.key(t)} ${t.title}` } },
-            )
+            .insertContentAt({ from, to }, { type: 'taskRef', attrs: { id: taskChip(text), label: '' } })
             .run();
         }}>☑ Task</button
       >
     </div>{/if}
-{:else}<div class="empty-state"><h2>Page not found</h2></div>{/if}
+{:else}<p class="muted loading">Loading page…</p>{/if}
 
 <style>
+  .live-status {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .head-actions .danger:hover {
+    color: var(--danger, #c0392b);
+  }
+  .loading {
+    padding: 32px;
+  }
   .page-scroll {
     flex: 1;
     min-width: 0;

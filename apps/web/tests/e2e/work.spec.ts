@@ -111,7 +111,8 @@ test('five work journeys: message → task, drag, peek + comment, page embed, me
   await expect(panel.getByRole('region', { name: 'Referenced in' })).toContainText('Call polish plan');
   await panel.getByRole('button', { name: 'Close task' }).click();
 
-  // 5. Meeting notes from a call: a dated page with attendees, and a chip in the room's chat.
+  // 5. Meeting notes from a call: a dated page with attendees, and a link in the room's chat that opens it
+  //    in place.
   await page.getByRole('tab', { name: 'Chat' }).click();
   await page.locator('.room-call-banner').getByRole('button', { name: 'Join', exact: true }).click();
   await expect(page.locator('.stage-tile').first()).toBeVisible();
@@ -121,8 +122,7 @@ test('five work journeys: message → task, drag, peek + comment, page embed, me
   await expect(page.getByRole('region', { name: 'Call controls' })).toBeVisible();
   await page.getByRole('tab', { name: 'Chat' }).click();
   const notesMessage = page.getByRole('article').filter({ hasText: 'Started meeting notes' });
-  await expect(notesMessage.locator('.work-chip')).toContainText('Meeting notes');
-  await notesMessage.locator('.work-chip').click();
+  await notesMessage.getByRole('link', { name: /^Meeting notes · / }).click();
   await expect(pageTitle).toHaveValue(/^Meeting notes · /);
   // The pill's button reopens the same page instead of making a second one.
   await page

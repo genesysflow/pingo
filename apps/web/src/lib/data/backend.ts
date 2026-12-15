@@ -46,7 +46,7 @@ export class MockBackend {
           this.notify();
         })
       : null;
-  private static isWork = (path: string) => /^(boards|tasks|views):/.test(path);
+  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs):/.test(path);
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {

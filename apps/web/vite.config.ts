@@ -31,6 +31,7 @@ export default defineConfig({
   server: { proxy: {
     '/api': { target: backend, ws: true },
     '/rtc': { target: backend, ws: true },
+    '/live': { target: backend, ws: true },
   } },
   test: { include: ['tests/**/*.test.ts'] },
 });

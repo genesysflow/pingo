@@ -3,7 +3,6 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
   import Meter from './Meter.svelte';
-  import { isDemo } from '../data';
   import { openMeetingNotes } from '../work/ui.svelte';
   let {
     call,
@@ -121,11 +120,9 @@
           call.toggleShare();
           if (starting) expand();
         }}><Icon name="share" size={16} /></button
-      >{#if isDemo}<button
-          aria-label="Meeting notes"
-          title="Meeting notes"
-          onclick={() => openMeetingNotes(call.room)}><Icon name="notes" size={16} /></button
-        >{/if}<button class="leave-control" aria-label="Leave call" title="Leave" onclick={() => call.leave()}
+      ><button aria-label="Meeting notes" title="Meeting notes" onclick={() => openMeetingNotes(call.room)}
+        ><Icon name="notes" size={16} /></button
+      ><button class="leave-control" aria-label="Leave call" title="Leave" onclick={() => call.leave()}
         ><Icon name="leave" size={16} /></button
       >
     </div>

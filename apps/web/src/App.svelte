@@ -39,20 +39,17 @@
     workPath,
     parseWorkPath,
     parseTaskLink,
-    loadWork,
+    parsePageLink,
     type WorkView,
   } from './lib/work/ui.svelte';
   import { DEFAULT_ACCENT, inkFor as onAccent, storedTheme } from './lib/theme';
   initializeData();
-  // Work (boards, tasks, My work) loads lazily so the chat bundle stays the same. Docs are still the W0
-  // prototype store: demo mode only.
+  // Work (boards, tasks, docs, My work) loads lazily so the chat bundle stays the same.
   const workMain = import('./lib/work/WorkMain.svelte'),
     taskPanel = import('./lib/work/TaskPanel.svelte'),
     workSidebar = import('./lib/work/Sidebar.svelte');
-  if (isDemo) loadWork();
   workUi.view = parseWorkPath(location.pathname);
   workUi.peek = parseTaskLink(location.pathname)?.key ?? null;
-  const docs = $derived(isDemo ? workUi.store : null);
   const auth = useAuth(),
     call = createCall();
   let path = $state(location.pathname),
@@ -138,7 +135,8 @@
     thread = null;
     members = false;
     mobileSidebar = false;
-    const home = v.kind === 'page' ? docs?.page(v.id)?.room : v.kind === 'mywork' ? undefined : v.room;
+    // A page's home room arrives with `pages.get` (below); boards and docs lists name theirs.
+    const home = v.kind === 'page' || v.kind === 'mywork' ? undefined : v.room;
     if (home) roomId = home;
     route(workPath(space, v));
     workUi.view = v;
@@ -146,21 +144,30 @@
   workNav.go = goWork;
   workNav.join = (r) => void join(r);
   workNav.room = (id) => navigate(id);
-  /** Task links in messages (`/s/<space>/t/KEY`) open the peek instead of reloading the page. */
+  /** Task links in messages (`/s/<space>/t/KEY`) open the peek, and page links (`/s/<space>/p/<id>`) the
+   *  page, instead of reloading the app. Links inside the editor are handled there. */
   function openTaskLink(e: MouseEvent) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
     const a = (e.target as Element | null)?.closest?.('a[href]');
-    const link =
-      a && new URL(a.getAttribute('href')!, location.href).origin === location.origin
-        ? parseTaskLink(new URL(a.getAttribute('href')!, location.href).pathname)
-        : null;
+    const url = a ? new URL(a.getAttribute('href')!, location.href) : null;
+    if (!url || url.origin !== location.origin) return;
+    const link = parseTaskLink(url.pathname) ?? parsePageLink(url.pathname);
     if (!link) return;
     e.preventDefault();
     const target = spaces.data?.find((x) => x._id === link.space || x.slug === link.space)?._id ?? link.space;
     if (target !== space) navigate('', target);
     if (view !== 'chat') view = 'chat';
-    workUi.peek = link.key;
+    if ('key' in link) workUi.peek = link.key;
+    else goWork({ kind: 'page', id: link.id });
   }
+  const openPage = useQuery(api.pages.get, () =>
+    workUi.view?.kind === 'page' ? { page: workUi.view.id } : 'skip',
+  );
+  // An open page shows under its home room, so the room's tabs and header follow it.
+  $effect(() => {
+    const home = workUi.view?.kind === 'page' ? openPage.data?.room : undefined;
+    if (home && openPage.data?._id === (workUi.view as { id: string }).id) untrack(() => (roomId = home));
+  });
   $effect(() => {
     if (workUi.peek)
       untrack(() => {
@@ -175,7 +182,7 @@
         ? 'My work'
         : workUi.view.kind === 'board' && !workUi.view.room
           ? 'Boards'
-          : workUi.view.kind === 'page' && !docs?.page(workUi.view.id)?.room
+          : workUi.view.kind === 'page' && (!openPage.data || !openPage.data.room)
             ? 'Docs'
             : null,
   );
@@ -639,7 +646,6 @@
               >{/each}
           </nav>{/if}
         {#if space}{#await workSidebar then S}<S.default
-              {docs}
               {space}
               view={view === 'chat' ? workUi.view : null}
               go={goWork}
@@ -752,12 +758,12 @@
               aria-selected={activeTab === 'board'}
               onclick={() => goWork({ kind: 'board', room: roomId })}
               ><Icon name="board" size={14} />Board</button
-            >{#if docs}<button
-                role="tab"
-                aria-selected={activeTab === 'docs'}
-                onclick={() => goWork({ kind: 'docs', room: roomId })}
-                ><Icon name="page" size={14} />Docs</button
-              >{/if}
+            ><button
+              role="tab"
+              aria-selected={activeTab === 'docs'}
+              onclick={() => goWork({ kind: 'docs', room: roomId })}
+              ><Icon name="page" size={14} />Docs</button
+            >
           </div>{/if}
         <div class="header-actions">
           {#if view === 'chat'}{#if currentRoom.data && currentRoom.data.myPerms & 8 && currentRoom.data.kind !== 'dm'}<button
@@ -835,7 +841,6 @@
             room={callRoom.data}
             collapse={() => (stage = false)}
           />{:else if workUi.view}{#await workMain then W}<W.default
-              {docs}
               {space}
               view={workUi.view}
               rooms={(rooms.data ?? []).filter((r) => r.kind === 'chat' || r.kind === 'stage')}

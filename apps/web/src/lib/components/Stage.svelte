@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, useQuery, isDemo, type RoomSummary } from '../data';
+  import { api, useQuery, type RoomSummary } from '../data';
   import { openMeetingNotes } from '../work/ui.svelte';
   import type { CallController } from '../call/controller.svelte';
   import CallVideo from './CallVideo.svelte';
@@ -114,9 +114,9 @@
             : 'Connecting…'}</span
       >{/if}
     <span class="stage-bar-actions">
-      {#if isDemo}<button class="button small soft meeting-notes" onclick={() => openMeetingNotes(call.room)}
-          ><Icon name="notes" size={14} />Meeting notes</button
-        >{/if}<button class="icon-button" aria-label="Minimize call" title="Minimize" onclick={collapse}
+      <button class="button small soft meeting-notes" onclick={() => openMeetingNotes(call.room)}
+        ><Icon name="notes" size={14} />Meeting notes</button
+      ><button class="icon-button" aria-label="Minimize call" title="Minimize" onclick={collapse}
         ><Icon name="collapse" size={16} /></button
       >
     </span>

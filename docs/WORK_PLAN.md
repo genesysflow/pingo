@@ -550,21 +550,37 @@ and met.
 **Exit:** three people co-edit a 20-page spec for a week with no lost edits, including across a server
 `--takeover` restart. Editor criteria in §1 met.
 
-**W2 status (2026-12-15, branch `work/w1`, not pushed):** in progress.
+**W2 status (2026-12-15, branch `work/w1`, not pushed):** built, apart from the cuts below; the exit's
+week-long co-editing trial is still to run.
 
-- Server, done: `pages` (tree, get, create, update, moveTo, setRoom, remove, restore) with access through the
-  home room, and subpages copying their parent's room so nothing under a private page is public; `docs`
-  (connect, search, backlinks) promoted from the W0 spike onto `pages`, with `/live` mounted in every build.
-  The hub now drops a removed page and closes its sockets (4404), rechecks access on every flush and every
-  minute and closes sockets whose access dropped (4403), extracts refs (`taskRef`, `pageRef`, `boardEmbed`)
-  next to the text and diffs them into `refs`, sends a flush too big to store inline through file storage,
-  keeps authors of a failed flush for the retry, and signs tickets with a `typ: live` claim.
-- Verified: `cargo test -p pingo-live` (13) and `cargo test -p pingo-server` (77, 8 for docs: tree access and
-  inheritance, permissions, live persistence with compaction, search, refs and a restart, a huge paste, an open
-  page being removed, search and backlinks hiding private pages, the compaction race), clippy clean.
-- Deviations: one socket per open document instead of one multiplexed socket (a page view opens one document
-  at a time); page mentions, page discussions, task description pages and board presence aren't built.
-
+- Server: `pages` (tree, get, create, update, moveTo, setRoom, remove, restore) with access through the
+  home room, and subpages copying their parent's room so nothing under a private page is public. A move that
+  changes who can read a page needs its creator or MANAGE_WORK. `docs` (connect, search, backlinks, taskPages)
+  is promoted from the W0 spike onto `pages`, with `/live` mounted in every build. The hub drops a removed page
+  and closes its sockets (4404), rechecks access on every flush and every minute and closes sockets whose
+  access dropped (4403), extracts refs (`taskRef`, `pageRef`, `boardEmbed`) next to the text and diffs them
+  into `refs`, sends a flush too big to store inline through file storage, keeps the authors of a failed
+  flush for the retry, and signs tickets with a `typ: live` claim. `tasks.chips` hydrates every task chip of
+  a page in one query.
+- Web: one UI path in both modes. The Docs tree, the room's Docs tab, the page header and backlinks read
+  `api.pages.*`/`api.docs.*`, and the demo mock implements the same functions. Only the document source
+  differs: a local TipTap document in demo mode, Yjs over `/live` (y-websocket, cursors, reconnect with a
+  fresh ticket, gone and denied states) against a server. Meeting notes from the Call Pill and Stage now work
+  against a server too: one page per room per day, a template seeded by the client that created it, and a
+  link posted in the room. The task peek's "Referenced in" lists the pages that mention the task. The prototype
+  store (`store.svelte.ts`) is gone.
+- Verified: `cargo test -p pingo-live` (13), `cargo test -p pingo-server` (80; 11 for docs), clippy clean;
+  `bun run check` clean, `bun run test` (93); mock e2e 28/28; real e2e 12/12 (the calls test, which doesn't touch docs, failed once on the shared machine and passed twice on
+  a rerun), including a new two-browser
+  docs test (live typing both ways, reload, a subpage link from the tree, delete closing the other editor);
+  the spike's durability e2e 3/3 (WebKitGTK peer, SIGKILL recovery). Main chunk 420.03 kB (139.23 kB gzip),
+  +0.9 kB against W1; the editor chunk (TipTap, Yjs, y-websocket) loads with the first page, 549 kB (176 kB
+  gzip).
+- Deviations and cuts: one socket per open document instead of one multiplexed socket (a page view opens one
+  document at a time). Not built: board presence over `/live`, task descriptions as pages, page discussions,
+  `@` mentions in pages, version history, and the page chip under a message (a meeting-notes message carries
+  a plain page link, which opens in place). No role editor exists yet, so read-only pages can't be reached
+  from the UI; the Rust tests cover read-only tickets.
 
 ### W3: integration (3 weeks)
 
