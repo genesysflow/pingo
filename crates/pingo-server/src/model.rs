@@ -48,6 +48,10 @@ bitflags! {
         const VIDEO = 1 << 7;
         const SHARE_SCREEN = 1 << 8;
         const MODERATE_VOICE = 1 << 9;
+        /// Create and edit tasks, boards and pages.
+        const EDIT_WORK = 1 << 10;
+        /// Change any board's columns and settings, and remove other people's boards.
+        const MANAGE_WORK = 1 << 11;
     }
 }
 pub const DEFAULT_PERMS: Perm = Perm::VIEW
@@ -55,7 +59,10 @@ pub const DEFAULT_PERMS: Perm = Perm::VIEW
     .union(Perm::INVITE)
     .union(Perm::SPEAK)
     .union(Perm::VIDEO)
-    .union(Perm::SHARE_SCREEN);
+    .union(Perm::SHARE_SCREEN)
+    .union(Perm::EDIT_WORK);
+/// DMs have no space, so nothing in them can hold tasks or boards.
+pub const DM_PERMS: Perm = DEFAULT_PERMS.difference(Perm::EDIT_WORK);
 
 #[table(name = "spaces")]
 #[index(by_slug = [slug])]
@@ -286,13 +293,13 @@ pub async fn require_room(
             perms
         }
         None if r.kind == RoomKind::Dm && r.participants.contains(&user) => {
-            if !DEFAULT_PERMS.contains(needed) {
+            if !DM_PERMS.contains(needed) {
                 return Err(user_error(
                     "forbidden",
                     "This action is not available in DMs",
                 ));
             }
-            DEFAULT_PERMS
+            DM_PERMS
         }
         None => return Err(user_error("forbidden", "This conversation is private")),
     };

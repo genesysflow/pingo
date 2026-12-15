@@ -2369,3 +2369,6 @@ async fn subscribed_queries_recheck_policy_and_membership_after_each_change() {
     assert_eq!(update["value"], true);
     ws.close(None).await.unwrap();
 }
+
+#[path = "work_tests.rs"]
+mod work;

@@ -1,0 +1,431 @@
+//! Boards and tasks: access through boards, the key counter, moves, and the work-permission migration.
+use super::*;
+use crate::boards::{self, BoardInfo, StatusCategory};
+use crate::migrations;
+use crate::tasks::{self, Priority};
+use rxferrix::migrations::RunOptions;
+
+async fn board(f: &Fixture, who: Id<User>, name: &str, room: Option<Id<Room>>) -> BoardInfo {
+    let id =
+        f.t.as_user(who)
+            .mutation::<boards::create>((f.space, name.into(), None, room))
+            .await
+            .unwrap();
+    f.t.as_user(who).query::<boards::get>((id,)).await.unwrap()
+}
+async fn task(f: &Fixture, who: Id<User>, b: &BoardInfo, title: &str) -> tasks::Created {
+    f.t.as_user(who)
+        .mutation::<tasks::create>((
+            b.board.id,
+            title.into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ))
+        .await
+        .unwrap()
+}
+async fn column(f: &Fixture, who: Id<User>, b: &BoardInfo, i: usize) -> tasks::ColumnCards {
+    f.t.as_user(who)
+        .query::<tasks::column>((b.board.id, b.columns[i].id))
+        .await
+        .unwrap()
+}
+fn titles(c: &tasks::ColumnCards) -> Vec<&str> {
+    c.cards.iter().map(|c| c.title.as_str()).collect()
+}
+async fn private_room(f: &Fixture) -> Id<Room> {
+    f.t.as_user(f.ann)
+        .mutation::<rooms::create>((f.space, "secret".into(), None, RoomKind::Chat, true))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn boards_start_with_three_columns_and_keys_count_per_space() {
+    let f = fixture().await;
+    let b = board(&f, f.bob, "Design", Some(f.room)).await;
+    let names: Vec<_> = b.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["To do", "In progress", "Done"]);
+    assert_eq!(b.intake, Some(b.columns[0].id));
+    assert!(b.can_manage && b.can_edit);
+    let other = board(&f, f.ann, "Releases", None).await;
+    // Space "Team" → prefix "TEA". Keys keep counting across boards.
+    assert_eq!(
+        task(&f, f.bob, &b, "  Sketch   the empty state ").await.key,
+        "TEA-1"
+    );
+    assert_eq!(task(&f, f.ann, &other, "Ship 0.2").await.key, "TEA-2");
+    assert_eq!(task(&f, f.bob, &b, "Pick colors").await.key, "TEA-3");
+    let todo = column(&f, f.bob, &b, 0).await;
+    assert_eq!(titles(&todo), ["Sketch the empty state", "Pick colors"]);
+    assert_eq!(todo.count, 2);
+    let listed =
+        f.t.as_user(f.bob)
+            .query::<boards::list>((f.space,))
+            .await
+            .unwrap();
+    assert_eq!(
+        listed.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+        ["Design", "Releases"]
+    );
+    let id =
+        f.t.as_user(f.bob)
+            .query::<tasks::find>((f.space, 3))
+            .await
+            .unwrap();
+    assert_eq!(id, Some(todo.cards[1].id));
+    // Eve isn't in the space.
+    let err =
+        f.t.as_user(f.eve)
+            .query::<tasks::column>((b.board.id, b.columns[0].id))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<tasks::create>((
+                b.board.id,
+                " ".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "invalid_title");
+}
+
+#[tokio::test]
+async fn moves_reorder_close_and_reopen() {
+    let f = fixture().await;
+    let b = board(&f, f.ann, "Design", None).await;
+    let a = task(&f, f.ann, &b, "A").await;
+    let c = task(&f, f.ann, &b, "C").await;
+    f.t.as_user(f.ann)
+        .mutation::<tasks::assign>((a.id, f.bob, true))
+        .await
+        .unwrap();
+    let todo = column(&f, f.ann, &b, 0).await;
+    // Drop A after C.
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveTask>((
+            a.id,
+            b.columns[0].id,
+            Some(todo.cards[1].rank.clone()),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(titles(&column(&f, f.ann, &b, 0).await), ["C", "A"]);
+    // A stale view (neighbours out of order) is refused.
+    let err = f
+        .t
+        .as_user(f.ann)
+        .mutation::<tasks::moveTask>((c.id, b.columns[0].id, Some("b".into()), Some("a".into())))
+        .await;
+    assert_eq!(code(err.unwrap_err()), "stale_rank");
+    // Two people dropping into the same gap both land, in some order.
+    let done = b.columns[2].id;
+    for id in [a.id, c.id] {
+        f.t.as_user(f.ann)
+            .mutation::<tasks::moveTask>((id, done, None, None))
+            .await
+            .unwrap();
+    }
+    let closed = column(&f, f.ann, &b, 2).await;
+    assert_eq!(closed.count, 2);
+    assert!(closed.cards[0].rank != closed.cards[1].rank);
+    assert!(closed.cards.iter().all(|c| c.done_at.is_some()));
+    // Closed tasks leave My work; reopening brings them back.
+    assert!(
+        f.t.as_user(f.bob)
+            .query::<tasks::mine>(())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveTask>((a.id, b.columns[1].id, None, None))
+        .await
+        .unwrap();
+    let mine = f.t.as_user(f.bob).query::<tasks::mine>(()).await.unwrap();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(
+        (mine[0].status_name.as_str(), mine[0].category),
+        ("In progress", StatusCategory::Doing)
+    );
+    assert_eq!(mine[0].card.done_at, None);
+    let detail =
+        f.t.as_user(f.bob)
+            .query::<tasks::get>((a.id,))
+            .await
+            .unwrap();
+    let kinds: Vec<_> = detail.events.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds, ["status", "status", "assigned", "created"]);
+    // Archive and restore.
+    f.t.as_user(f.ann)
+        .mutation::<tasks::archive>((a.id,))
+        .await
+        .unwrap();
+    assert!(
+        f.t.as_user(f.bob)
+            .query::<tasks::mine>(())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(column(&f, f.ann, &b, 1).await.count, 0);
+    f.t.as_user(f.ann)
+        .mutation::<tasks::restore>((a.id,))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.t.as_user(f.bob)
+            .query::<tasks::mine>(())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn moving_between_boards_keeps_the_key_and_finds_a_column() {
+    let f = fixture().await;
+    let from = board(&f, f.ann, "Design", None).await;
+    let to = board(&f, f.ann, "Releases", None).await;
+    let testing =
+        f.t.as_user(f.ann)
+            .mutation::<boards::addColumn>((to.board.id, "Testing".into(), None))
+            .await
+            .unwrap();
+    // A same-named column wins; the new column sits before Done.
+    let renamed =
+        f.t.as_user(f.ann)
+            .query::<boards::get>((to.board.id,))
+            .await
+            .unwrap();
+    let names: Vec<_> = renamed.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["To do", "In progress", "Testing", "Done"]);
+    let t = task(&f, f.ann, &from, "Polish").await;
+    f.t.as_user(f.ann)
+        .mutation::<boards::addColumn>((from.board.id, "Testing".into(), None))
+        .await
+        .unwrap();
+    let from =
+        f.t.as_user(f.ann)
+            .query::<boards::get>((from.board.id,))
+            .await
+            .unwrap();
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveTask>((t.id, from.columns[2].id, None, None))
+        .await
+        .unwrap();
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveToBoard>((t.id, to.board.id))
+        .await
+        .unwrap();
+    let detail =
+        f.t.as_user(f.ann)
+            .query::<tasks::get>((t.id,))
+            .await
+            .unwrap();
+    assert_eq!(
+        (detail.card.board, detail.card.status),
+        (to.board.id, testing)
+    );
+    assert_eq!(detail.card.key, t.key);
+    // Columns: only empty ones can go, and a board keeps at least one.
+    let err =
+        f.t.as_user(f.ann)
+            .mutation::<boards::removeColumn>((testing,))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "not_empty");
+    f.t.as_user(f.ann)
+        .mutation::<boards::removeColumn>((from.columns[0].id,))
+        .await
+        .unwrap();
+    let from =
+        f.t.as_user(f.ann)
+            .query::<boards::get>((from.board.id,))
+            .await
+            .unwrap();
+    assert_eq!(from.columns.len(), 3);
+    // The intake moved off the removed column.
+    assert!(
+        from.intake
+            .is_some_and(|i| from.columns.iter().any(|c| c.id == i))
+    );
+}
+
+#[tokio::test]
+async fn boards_in_private_rooms_are_private() {
+    let f = fixture().await;
+    let secret = private_room(&f).await;
+    let b = board(&f, f.ann, "Secret plans", Some(secret)).await;
+    task(&f, f.ann, &b, "Surprise party").await;
+    let listed =
+        f.t.as_user(f.bob)
+            .query::<boards::list>((f.space,))
+            .await
+            .unwrap();
+    assert!(listed.is_empty());
+    for err in [
+        f.t.as_user(f.bob)
+            .query::<boards::get>((b.board.id,))
+            .await
+            .map(|_| ()),
+        f.t.as_user(f.bob)
+            .query::<tasks::column>((b.board.id, b.columns[0].id))
+            .await
+            .map(|_| ()),
+    ] {
+        assert_eq!(code(err.unwrap_err()), "forbidden");
+    }
+    assert_eq!(
+        f.t.as_user(f.bob)
+            .query::<tasks::find>((f.space, 1))
+            .await
+            .unwrap(),
+        None
+    );
+    let hits =
+        f.t.as_user(f.bob)
+            .query::<tasks::search>((f.space, "surprise".into()))
+            .await
+            .unwrap();
+    assert!(hits.is_empty());
+    let hits =
+        f.t.as_user(f.ann)
+            .query::<tasks::search>((f.space, "surprise".into()))
+            .await
+            .unwrap();
+    assert_eq!(hits.len(), 1);
+    // Bob can't home a board in a room he can't open.
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<boards::create>((f.space, "Mine".into(), None, Some(secret)))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    // Deleting a private room archives its boards rather than showing them to everyone.
+    f.t.as_user(f.ann)
+        .mutation::<rooms::remove>((secret,))
+        .await
+        .unwrap();
+    let err = f.t.as_user(f.ann).query::<boards::get>((b.board.id,)).await;
+    assert_eq!(code(err.unwrap_err()), "not_found");
+    // A public room's boards just lose their home.
+    let open = board(&f, f.ann, "Open", Some(f.room)).await;
+    f.t.as_user(f.ann)
+        .mutation::<rooms::remove>((f.room,))
+        .await
+        .unwrap();
+    let open =
+        f.t.as_user(f.bob)
+            .query::<boards::get>((open.board.id,))
+            .await
+            .unwrap();
+    assert_eq!(open.board.room, None);
+}
+
+#[tokio::test]
+async fn only_creators_and_work_managers_change_a_board() {
+    let f = fixture().await;
+    let b = board(&f, f.ann, "Design", None).await;
+    let bob =
+        f.t.as_user(f.bob)
+            .query::<boards::get>((b.board.id,))
+            .await
+            .unwrap();
+    assert!(!bob.can_manage && bob.can_edit);
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<boards::update>((b.board.id, Some("Mine".into()), None, None))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    // Anyone with EDIT_WORK works on the cards, though.
+    let t = task(&f, f.bob, &b, "Bob's task").await;
+    f.t.as_user(f.bob)
+        .mutation::<tasks::update>((
+            t.id,
+            None,
+            Some(Priority::High),
+            None,
+            None,
+            Some(vec!["#Bug".into(), "bug".into()]),
+        ))
+        .await
+        .unwrap();
+    let detail =
+        f.t.as_user(f.ann)
+            .query::<tasks::get>((t.id,))
+            .await
+            .unwrap();
+    assert_eq!(
+        (detail.card.priority, detail.card.labels),
+        (Priority::High, vec!["bug".to_string()])
+    );
+    // A space that locked @everyone down to reading also locks out task edits.
+    f.t.mutation::<everyone>((f.space, Perm::VIEW.bits()))
+        .await
+        .unwrap();
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<tasks::update>((t.id, Some("x".into()), None, None, None, None))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    // Assignees must be members.
+    let err =
+        f.t.as_user(f.ann)
+            .mutation::<tasks::assign>((t.id, f.eve, true))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "not_found");
+}
+
+#[tokio::test]
+async fn the_migration_grants_edit_work_where_everyone_can_send() {
+    let f = fixture().await;
+    let quiet =
+        f.t.as_user(f.ann)
+            .mutation::<spaces::create>(("Quiet".into(), None))
+            .await
+            .unwrap();
+    // As stored by v0.1.7: no EDIT_WORK. One space lets everyone send, the other is read-only.
+    f.t.mutation::<everyone>((f.space, (Perm::VIEW | Perm::SEND).bits()))
+        .await
+        .unwrap();
+    f.t.mutation::<everyone>((quiet, Perm::VIEW.bits()))
+        .await
+        .unwrap();
+    let report =
+        f.t.app()
+            .run_migration::<migrations::work_perms>(RunOptions {
+                restart: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    assert_eq!(report.changed, 1, "{report:?}");
+    let team =
+        f.t.as_user(f.ann)
+            .query::<spaces::get>((f.space,))
+            .await
+            .unwrap();
+    assert_eq!(
+        team.roles[0].perms,
+        (Perm::VIEW | Perm::SEND | Perm::EDIT_WORK).bits()
+    );
+    let quiet =
+        f.t.as_user(f.ann)
+            .query::<spaces::get>((quiet,))
+            .await
+            .unwrap();
+    assert_eq!(quiet.roles[0].perms, Perm::VIEW.bits());
+}

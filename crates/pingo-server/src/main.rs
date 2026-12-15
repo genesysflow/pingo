@@ -7,6 +7,7 @@
 //! `cargo run -p pingo-server -- env set PINGO_MEDIA_SECRET` (reads the value from stdin).
 
 mod access;
+mod boards;
 mod dev;
 mod dms;
 mod files;
@@ -16,9 +17,11 @@ mod mail;
 mod media;
 mod messages;
 mod meta;
+mod migrations;
 mod model;
 mod presence;
 mod profiles;
+mod rank;
 mod reactions;
 mod rooms;
 mod spaces;
@@ -26,8 +29,7 @@ mod spaces;
 mod spike_board;
 #[cfg(feature = "work-spike")]
 mod spike_docs;
-#[cfg(feature = "work-spike")]
-mod spike_rank;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod typing;
@@ -76,6 +78,12 @@ fn main() -> rxferrix::Result<()> {
             );
         }
         Ok(_) => {}
+    }
+    // Pending data migrations (`migrations.rs`) run in the background after startup unless the operator
+    // says otherwise; without them, existing spaces couldn't use tasks.
+    if std::env::var_os("RXFERRIX_MIGRATE").is_none() {
+        // SAFETY: still single-threaded; nothing else reads or writes the environment yet.
+        unsafe { std::env::set_var("RXFERRIX_MIGRATE", "true") };
     }
     let auth = AuthConfig::password()
         .magic_link()

@@ -15,6 +15,7 @@ tower = { version = "0.5", features = ["util"] }
 pingo-proto = { workspace = true }
 rxferrix = { workspace = true }
 bitflags = "2"
+serde_json = { workspace = true }
 tracing = { workspace = true }
 url = "2"
 pingo-live = { workspace = true, optional = true }
@@ -29,5 +30,4 @@ futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = "0.29"
 str0m = { workspace = true }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
-serde_json = { workspace = true }
 yrs = { version = "0.28", features = ["sync"] }

@@ -67,7 +67,11 @@ These primitives make the two parts one app. Build them first; every feature in 
   (`0001_work_perms` on `roles`, the server's first migration) grants it to `@everyone` **only where that role
   already has `SEND`**. A space that locked `@everyone` down stays locked down. Space owners already hold
   `Perm::all()`.
-- **Restricted tasks.** A task is *restricted* when it's private or homed in a private room. It carries a
+- **As built in W1: access is per board.** Every task belongs to a board, so a board homed in a private room
+  is readable only by people who can open that room, and its tasks follow. Columns, counts and search check
+  once per board; there's no per-task `restricted` flag to keep in step. Deleting a private room archives
+  its boards. Private individual tasks (below) are deferred.
+- **Restricted tasks (original proposal, deferred).** A task is *restricted* when it's private or homed in a private room. It carries a
   denormalized `restricted: bool` (in its indexes, see §4.1). Board columns read the public range, plus the
   restricted range filtered per card by `participants` or by room access (checked once per distinct room).
   Aggregate counts cover only public cards, and visible restricted cards are counted on top, so counts never

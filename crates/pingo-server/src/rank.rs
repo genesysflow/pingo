@@ -1,7 +1,7 @@
 //! Fractional ranks: order keys you can always insert between, so a drag writes one row and never
 //! renumbers a column. Base-62 digits in ASCII order; a rank never ends in '0', so there's always room before it.
 //!
-//! The TypeScript twin is `apps/web/src/spike/rank.ts`; both check the same vectors.
+//! The TypeScript twin is `apps/web/src/lib/logic/rank.ts`; both check the same vectors.
 
 const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 

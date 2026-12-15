@@ -4,6 +4,18 @@ import type { Id as GenericId } from "@rxferrix/client";
 
 /** Every table, mapped to the type of its documents (without the system fields). */
 export type DataModel = {
+  "boards": {
+    space: Id<"spaces">,
+    name: string,
+    icon: string,
+    /** Shows in this room's Board tab, and takes its access when the room is private. */
+    room: Id<"rooms"> | null,
+    /** Where new tasks land when the creator doesn't pick a column. */
+    intake: Id<"task_statuses"> | null,
+    rank: string,
+    createdBy: Id<"_users">,
+    archived: boolean,
+  };
   "dm_members": { user: Id<"_users">, room: Id<"rooms">, };
   "invites": { space: Id<"spaces">, code: string, uses: number, maxUses: number | null, expiresAt: number | null, };
   "mentions": { user: Id<"_users">, message: Id<"messages">, room: Id<"rooms">, kind: InboxKind, done: boolean, };
@@ -36,6 +48,34 @@ export type DataModel = {
   };
   "space_members": { space: Id<"spaces">, user: Id<"_users">, roles: Array<Id<"roles">>, nick: string | null, };
   "spaces": { name: string, slug: string, icon: Id<"_storage"> | null, accent: string, owner: Id<"_users">, };
+  "task_assignees": {
+    task: Id<"tasks">,
+    user: Id<"_users">,
+    space: Id<"spaces">,
+    /** Not archived and not in a closed column. */
+    open: boolean,
+  };
+  "task_events": { task: Id<"tasks">, actor: Id<"_users">, kind: string, detail: string, };
+  "task_settings": { space: Id<"spaces">, prefix: string, nextNumber: number, };
+  "task_statuses": { board: Id<"boards">, name: string, category: StatusCategory, rank: string, };
+  "tasks": {
+    space: Id<"spaces">,
+    board: Id<"boards">,
+    number: number,
+    title: string,
+    status: Id<"task_statuses">,
+    rank: string,
+    /** Set on entering a closed (Done or Canceled) column. */
+    doneAt: number | null,
+    parent: Id<"tasks"> | null,
+    priority: Priority,
+    due: number | null,
+    labels: Array<string>,
+    assignees: Array<Id<"_users">>,
+    createdBy: Id<"_users">,
+    sourceMessage: Id<"messages"> | null,
+    archived: boolean,
+  };
   "typing": { room: Id<"rooms">, user: Id<"_users">, expiresAt: number, };
   "voice_states": { room: Id<"rooms">, user: Id<"_users">, muted: boolean, deafened: boolean, sharingScreen: boolean, video: boolean, joinedAt: number, updatedAt: number, };
 };
@@ -76,6 +116,33 @@ export type Attachment = { id: Id<"_storage">, url: string, name: string, conten
 export type AudioProfile = "voice" | "studio";
 
 export type Author = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, };
+
+export type BoardInfo = {
+  intake?: Id<"task_statuses">,
+  columns: Array<ColumnInfo>,
+  /** The board's creator, or `MANAGE_WORK`: may rename it, change its columns, or remove it. */
+  canManage: boolean,
+  canEdit: boolean,
+  _id: Id<"boards">,
+  space: Id<"spaces">,
+  name: string,
+  icon: string,
+  room?: Id<"rooms">,
+  rank: string,
+};
+
+export type BoardSummary = { _id: Id<"boards">, space: Id<"spaces">, name: string, icon: string, room?: Id<"rooms">, rank: string, };
+
+export type ColumnCards = {
+  status: Id<"task_statuses">,
+  cards: Array<TaskCard>,
+  /** Every card in the column, including the ones past `cards`. */
+  count: number,
+};
+
+export type ColumnInfo = { _id: Id<"task_statuses">, name: string, category: StatusCategory, rank: string, };
+
+export type Created = { id: Id<"tasks">, key: string, };
 
 export type DmSummary = { room: Id<"rooms">, other: Member, unread: number, lastMessageAt: number, };
 
@@ -125,6 +192,8 @@ export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
 export type Preview = { spaceName: string, accent: string, memberCount: number, };
 
+export type Priority = "none" | "low" | "medium" | "high" | "urgent";
+
 export type ProfileView = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, status: PresenceStatus, statusText: string, };
 
 export type ReactionGroup = { emoji: string, count: number, mine: boolean, };
@@ -140,6 +209,46 @@ export type RoomSummary = { _id: Id<"rooms">, name: string, topic: string, kind:
 export type SpaceInfo = { myPerms: number, memberCount: number, roles: Array<Doc<"roles">>, } & Doc<"spaces">;
 
 export type SpaceSummary = { _id: Id<"spaces">, name: string, slug: string, accent: string, iconUrl?: string, unread: boolean, mentions: number, };
+
+/** Drives "done" semantics, moves between boards, and My work. */
+export type StatusCategory = "todo" | "doing" | "done" | "canceled";
+
+/** Flat, so an optimistic update can move it between columns locally. */
+export type TaskCard = { _id: Id<"tasks">, key: string, number: number, board: Id<"boards">, status: Id<"task_statuses">, rank: string, title: string, priority: Priority, due?: number, labels: Array<string>, assignees: Array<Id<"_users">>, doneAt?: number, };
+
+export type TaskDetail = {
+  space: Id<"spaces">,
+  boardName: string,
+  boardIcon: string,
+  boardRoom?: Id<"rooms">,
+  statusName: string,
+  category: StatusCategory,
+  createdBy: Id<"_users">,
+  createdAt: number,
+  sourceMessage?: Id<"messages">,
+  parent?: Id<"tasks">,
+  archived: boolean,
+  canEdit: boolean,
+  /** Newest first, at most 20. */
+  events: Array<TaskEventView>,
+  _id: Id<"tasks">,
+  key: string,
+  number: number,
+  board: Id<"boards">,
+  status: Id<"task_statuses">,
+  rank: string,
+  title: string,
+  priority: Priority,
+  due?: number,
+  labels: Array<string>,
+  assignees: Array<Id<"_users">>,
+  doneAt?: number,
+};
+
+export type TaskEventView = { actor: Id<"_users">, kind: string, detail: string, at: number, };
+
+/** A task in My work or search results: the card plus where it lives. */
+export type TaskHit = { space: Id<"spaces">, boardName: string, boardIcon: string, statusName: string, category: StatusCategory, _id: Id<"tasks">, key: string, number: number, board: Id<"boards">, status: Id<"task_statuses">, rank: string, title: string, priority: Priority, due?: number, labels: Array<string>, assignees: Array<Id<"_users">>, doneAt?: number, };
 
 export type Thread = { root: MessageView, replies: Array<MessageView>, };
 

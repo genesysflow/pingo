@@ -14,14 +14,22 @@ Every function requires a signed-in user unless noted, and that user must be adm
 ## Tables (see PLAN.md §4.1)
 
 `spaces`, `space_members`, `roles`, `rooms`, `messages`, `reactions`, `read_states`, `typing`, `presence`,
-`voice_states`, `mentions`, `invites`, `profiles`.
+`voice_states`, `mentions`, `invites`, `profiles`, and for work (docs/WORK_PLAN.md §4): `boards`, `task_statuses`
+(board columns), `task_settings`, `tasks`, `task_assignees`, `task_events`.
 
 - `RoomKind` = `"chat" | "lounge" | "stage" | "dm"`
 - `AudioProfile` = `"voice" | "studio"`
 - `PresenceStatus` = `"online" | "idle" | "dnd" | "offline"`
+- `StatusCategory` = `"todo" | "doing" | "done" | "canceled"` (done and canceled are *closed*)
+- `Priority` = `"none" | "low" | "medium" | "high" | "urgent"`
 - Permissions are a `u64` bitflag on roles: `VIEW, SEND, MANAGE_MESSAGES, MANAGE_ROOMS, MANAGE_SPACE, INVITE, SPEAK,
-  VIDEO, SHARE_SCREEN, MODERATE_VOICE`. Space owners have every permission. A default `@everyone` role is created
-  with each space: `VIEW|SEND|INVITE|SPEAK|VIDEO|SHARE_SCREEN`.
+  VIDEO, SHARE_SCREEN, MODERATE_VOICE, EDIT_WORK (1<<10), MANAGE_WORK (1<<11)`. Space owners have every permission.
+  A default `@everyone` role is created with each space: `VIEW|SEND|INVITE|SPEAK|VIDEO|SHARE_SCREEN|EDIT_WORK`.
+  Migration `0001_work_perms` grants `EDIT_WORK` to existing `@everyone` roles that have `SEND`; the server runs
+  pending migrations in the background at startup (`RXFERRIX_MIGRATE`, on unless set).
+- **Work access is per board.** A board homed in a private room is readable only by people who can open that
+  room, and its tasks follow; other boards are readable with `VIEW`. `EDIT_WORK` creates boards and creates or
+  edits tasks. A board's creator or `MANAGE_WORK` renames it, re-homes it, changes its columns or removes it.
 
 ## Shapes returned to the client
 
@@ -39,6 +47,15 @@ InboxItem      { _id, kind: "mention" | "reply" | "dm", message: MessageView, ro
                  space?: { _id, name }, done: boolean }
 TypingUser     { user, name }
 Member         { user, name, color, avatarUrl?, status, roles: Id[] }
+BoardSummary   { _id, space, name, icon, room?, rank }
+BoardInfo      { ...BoardSummary, intake?: Id<"task_statuses">, columns: ColumnInfo[], canManage, canEdit }
+ColumnInfo     { _id, name, category: StatusCategory, rank }
+TaskCard       { _id, key /* "FW-12" */, number, board, status, rank, title, priority, due?, labels: string[],
+                 assignees: Id<"_users">[], doneAt? }
+ColumnCards    { status, cards: TaskCard[] /* ≤ 200, rank order */, count /* all open cards in the column */ }
+TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusName, category, createdBy, createdAt,
+                 sourceMessage?, parent?, archived, canEdit, events: { actor, kind, detail, at }[] /* newest 20 */ }
+TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category }
 ```
 
 ## Functions
@@ -84,11 +101,33 @@ Member         { user, name, color, avatarUrl?, status, roles: Id[] }
 | inbox | `markAllDone` | mutation | – | – |
 | voice | `join` | mutation | `room` | `{ token, url: "/rtc", iceServers: { urls: string[], username: string, credential: string }[], iceExpiresAt: number \| null }` – signs a `pingo_proto::MediaClaims` token (60 s) with env `PINGO_MEDIA_SECRET`; capabilities from perms. Optional coturn REST credentials last one hour; `iceExpiresAt` is Unix milliseconds. TURN disabled: `[]` and `null`. |
 | voice | `participants` | query | `room` | `VoiceParticipant[]` |
+| boards | `list` | query | `space` | `BoardSummary[]` (readable boards, sidebar order; filter by `room` for a room's Board tab) |
+| boards | `get` | query | `board` | `BoardInfo` (columns in order) |
+| boards | `create` | mutation | `space, name, icon?, room?` | `Id<"boards">` (EDIT_WORK; columns To do · In progress · Done, intake To do; a home room must be readable and in the space; rate-limited) |
+| boards | `update` | mutation | `board, name?, icon?, intake?` | – (creator or MANAGE_WORK; skips no-op writes) |
+| boards | `setRoom` | mutation | `board, room?` | – (creator or MANAGE_WORK; `null` = no home room) |
+| boards | `reorder` | mutation | `board, before?, after?` | new rank (EDIT_WORK) |
+| boards | `remove` | mutation | `board` | – (creator or MANAGE_WORK; archives) |
+| boards | `addColumn` | mutation | `board, name, category?` | `Id<"task_statuses">` (creator or MANAGE_WORK; default `doing`; placed before the first closed column; ≤ 20) |
+| boards | `updateColumn` | mutation | `status, name?, category?, before?, after?` | – (creator or MANAGE_WORK; can't switch between open and closed) |
+| boards | `removeColumn` | mutation | `status` | – (creator or MANAGE_WORK; `not_empty` unless empty, keeps ≥ 1 column; archived tasks move to the intake) |
+| tasks | `column` | query | `board, status` | `ColumnCards` (subscribe once per column) |
+| tasks | `get` | query | `task` | `TaskDetail` |
+| tasks | `find` | query | `space, number` | `Id<"tasks"> \| null` (resolves `FW-12` links; null if unreadable) |
+| tasks | `mine` | query | – | `TaskHit[]` (open tasks assigned to me, all spaces, ≤ 200) |
+| tasks | `search` | query | `space, text` | `TaskHit[]` (exact key or number first, then title FTS; ≤ 20) |
+| tasks | `create` | mutation | `board, title, status?, assignees?, priority?, due?, labels?, parent?, sourceMessage?` | `{ id, key }` (EDIT_WORK; lands in `status` or the intake; open columns append, closed ones prepend; rate-limited) |
+| tasks | `update` | mutation | `task, title?, priority?, due?, clearDue?, labels?` | – (EDIT_WORK; skips no-op writes) |
+| tasks | `moveTask` | mutation | `task, status, before?, after?` | new rank (EDIT_WORK; `before`/`after` = neighbours' ranks in the mover's view; `stale_rank` if out of order) |
+| tasks | `moveToBoard` | mutation | `task, board` | – (same space; keeps the key; same-named column, else the intake for to-do work, else the same category) |
+| tasks | `assign` | mutation | `task, user, on` | – (assignees must be space members; ≤ 10) |
+| tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
 
 Error codes: `not_found`, `forbidden`, `invalid_name`, `name_taken`, `invalid_invite`, `rate_limited`, `too_long`,
-`invite_required`, `email_not_allowed`, `email_not_verified`, `misconfigured` (an invalid registration setting).
+`invite_required`, `email_not_allowed`, `email_not_verified`, `misconfigured` (an invalid registration setting),
+`invalid_title`, `too_large`, `stale_rank` (a move computed from an outdated view; refetch and retry), `not_empty`.
 
 ## Version and compatibility
 
