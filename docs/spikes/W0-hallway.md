@@ -1,0 +1,74 @@
+# W0 hallway test: script
+
+The clickable prototype from W0 (branch `spike/work-w0`) runs in demo mode on the mock backend. Five
+people, about 15 minutes each, one at a time. The goal is to find where people hesitate. Each task is
+phrased as a goal. Don't name buttons or say where things are.
+
+## Setup
+
+```sh
+cd apps/web
+VITE_PINGO_MOCK=1 bun run dev        # then open http://localhost:5173
+```
+
+- Use a 1440 × 900 or larger window, in Chromium or the desktop app.
+- **Reset between testers by reloading the page.** The mock keeps everything in memory, so a reload brings
+  back the seed data.
+- Before the first tester, join a call once and finish the sound check. It's remembered per browser, so
+  testers go straight into the call.
+- Start each session on `#design-studio`.
+
+## The five tasks
+
+Read each one aloud. Hand over the mouse and keyboard. Don't help unless the tester is stuck for more than
+a minute, and note that you helped.
+
+1. **Message → task.** "Sofia's message about pulling up a chair is something the team should actually
+   do. Make sure it doesn't get lost, then give it a shorter title."
+2. **Board.** "Find where the team's tasks for this room are tracked, and show that someone has started
+   on the one you just made." Then: "Oops, you didn't mean to do that. Put it back."
+3. **Peek and comment.** "Ask Sofia, on that task, whether she can pair on it Friday, and make her the
+   owner."
+4. **Page with a task embed.** "Start a short plan for this room called 'Call polish plan' and mention the
+   task in it, so anyone reading the plan can see how it's going." Then: "Mark the task as done. Does the
+   plan show that?"
+5. **Meeting notes.** "Maya, Leo and Sofia are in a call in this room. Join them and start notes for the
+   meeting." Then: "Where would someone who missed the call find those notes?"
+
+## What to watch for
+
+For each task, note:
+
+- the time to complete it, and whether you had to help;
+- the first place the tester looked or clicked;
+- what they said out loud: confusion, surprise, delight.
+
+Specific questions:
+
+| Task | Watch for |
+|---|---|
+| 1 | Do they find the "Create task" icon in the hover toolbar? Do they notice the chip under the message and the panel that opened? |
+| 2 | Do they find the Board tab, or go to "Work" in the sidebar first? Do they drag, or use the Status field in the panel? Do they see the Undo toast? |
+| 3 | Do they understand the comments are a conversation (a Pingo room)? Do they find the Assignee field? |
+| 4 | New page from the Docs tab or from the sidebar "+"? Do they find `#` or the Task button? Do they notice that the chip updates? |
+| 5 | Do they find "Meeting notes" on the call screen or in the Call Pill? Do they find the chip posted in chat afterwards? |
+
+## Afterwards
+
+Ask three questions:
+
+- "What was the hardest part?"
+- "Was anything where you didn't expect it?"
+- "Would you use this instead of what you use now for tasks and notes? Why, or why not?"
+
+Write up the results in `docs/spikes/W0.md` §4: per task, completed alone / completed with help / failed,
+plus the top three problems. Feed them into W1's UI work.
+
+## Known prototype limits
+
+Tell testers these up front if they ask:
+
+- Data isn't saved. A reload resets everything.
+- No other people act live. Cards only move when you move them.
+- In demo mode the editor has no collaboration cursors. The W0 co-editing spike covers that separately.
+- There's no `/task` in the composer, no `C` quick-add, and no palette entries for tasks or pages yet.

@@ -433,8 +433,8 @@ release.
 
 ### W0: spikes (1–2 weeks). Each gives a yes or no answer.
 
-> Results: [`docs/spikes/W0.md`](spikes/W0.md). Co-editing, board and bundle all came back **yes**; the
-> prototype and hallway test are still open.
+> Results: [`docs/spikes/W0.md`](spikes/W0.md). Co-editing, board and bundle all came back **yes**. The
+> clickable prototype is built; the hallway test ([script](spikes/W0-hallway.md)) still needs five people.
 
 - [ ] **Co-editing spike:**
   - Setup: `pingo-live` with `yrs` behind `/live`, and TipTap + Yjs in the browser *and* in the Tauri webview

@@ -72,6 +72,10 @@
     Compass,
     Globe,
     Zap,
+    SquareKanban,
+    FileText,
+    SquareCheckBig,
+    NotebookPen,
   } from '@lucide/svelte';
   const icons = {
     hash: Hash,
@@ -147,6 +151,10 @@
     compass: Compass,
     globe: Globe,
     zap: Zap,
+    board: SquareKanban,
+    page: FileText,
+    task: SquareCheckBig,
+    notes: NotebookPen,
   };
   let {
     name,

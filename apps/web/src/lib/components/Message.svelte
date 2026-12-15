@@ -5,6 +5,7 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
+  import { workNav, workUi } from '../work/ui.svelte';
   const auth = useAuth();
   let {
     message: m,
@@ -91,6 +92,18 @@
             ><Icon name="download" /></a
           >{/if}
       {/each}
+      {#if isDemo && workUi.store?.chips[m._id]}{@const chip = workUi.store.chips[m._id]}{@const t =
+          chip.kind === 'task' ? workUi.store.task(chip.id) : undefined}{@const p =
+          chip.kind === 'page' ? workUi.store.page(chip.id) : undefined}{#if t}<button
+            class="work-chip"
+            onclick={() => (workUi.peek = t.id)}
+            ><Icon name="task" size={14} /><span class="work-chip-key">{workUi.store.key(t)}</span><span
+              class="work-chip-title">{t.title}</span
+            ><span class="work-chip-status">{workUi.store.status(t.status).name}</span></button
+          >{:else if p}<button class="work-chip" onclick={() => workNav.go({ kind: 'page', id: p.id })}
+            ><Icon name="page" size={14} /><span class="work-chip-title">{p.title || 'Untitled'}</span
+            ></button
+          >{/if}{/if}
       {#if m.reactions.length}<div class="reactions">
           {#each m.reactions as r}<button
               class:mine={r.mine}
@@ -149,7 +162,12 @@
   {#if !m.deleted && !editing}<div class="message-tools">
       <button aria-label="React to message" onclick={() => (picker = !picker)}
         ><Icon name="smile" size={16} /></button
-      >{#if onThread}<button aria-label="Reply in thread" onclick={() => onThread?.(m._id)}
+      >{#if isDemo && workUi.store}<button
+          aria-label="Create task"
+          title="Create task"
+          onclick={() => (workUi.peek = workUi.store!.createFromMessage(m).id)}
+          ><Icon name="task" size={16} /></button
+        >{/if}{#if onThread}<button aria-label="Reply in thread" onclick={() => onThread?.(m._id)}
           ><Icon name="thread" size={16} /></button
         >{/if}{#if m.author.user === auth.userId}<button
           aria-label="Edit message"
