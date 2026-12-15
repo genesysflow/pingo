@@ -72,6 +72,8 @@ test('boards and tasks on the real server: create, drag, task from a message, ch
     await comment.fill('Can you take this one?');
     await comment.press('Enter');
     await expect(panel.getByRole('article').filter({ hasText: 'Can you take this one?' })).toBeVisible();
+    // The sidebar badge counts it before Bob even looks.
+    await expect(bob.getByRole('button', { name: 'My work' })).toHaveAccessibleDescription('1 open task');
     await bob.getByRole('button', { name: 'My work' }).click();
     await expect(bob.getByRole('button', { name: /-2 We should add screenshots/ })).toBeVisible();
     await bob.getByRole('button', { name: 'Inbox', exact: true }).first().click();

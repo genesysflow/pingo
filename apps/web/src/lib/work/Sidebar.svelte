@@ -22,6 +22,19 @@
   const pages = useQuery(api.pages.tree, () => (space ? { space } : 'skip'));
   const rooms = useQuery(api.rooms.list, () => (space ? { space } : 'skip'));
   const me = useQuery(api.profiles.me);
+  // The My work badge: my open tasks in this space, in the accent colour when any is overdue. Same query as the
+  // My work view, so opening it costs nothing more.
+  const mine = useQuery(api.tasks.mine, () => ({}));
+  const myOpen = $derived((mine.data ?? []).filter((t) => t.space === space));
+  const overdue = $derived.by(() => {
+    const today = new Date().setHours(0, 0, 0, 0);
+    return myOpen.filter((t) => t.due !== undefined && t.due < today).length;
+  });
+  const myWorkLabel = $derived(
+    myOpen.length
+      ? `${myOpen.length} open task${myOpen.length === 1 ? '' : 's'}${overdue ? `, ${overdue} overdue` : ''}`
+      : '',
+  );
   const createBoard = useMutation(api.boards.create),
     createTask = useMutation(api.tasks.create),
     createPage = useMutation(api.pages.create),
@@ -140,10 +153,16 @@
     class:active={view?.kind === 'mywork'}
     aria-current={view?.kind === 'mywork' ? 'page' : undefined}
     onclick={() => go({ kind: 'mywork' })}
+    aria-describedby={myOpen.length ? 'my-work-count' : undefined}
     ><span class="tree-icon"><Icon name="task" size={15} /></span><span class="conversation-name"
       >My work</span
-    ></button
-  >
+    >{#if myOpen.length}<span
+        class="count my-work-count"
+        class:accent={overdue > 0}
+        title={myWorkLabel}
+        aria-hidden="true">{myOpen.length >= 100 ? '99+' : myOpen.length}</span
+      >{/if}</button
+  >{#if myOpen.length}<span class="sr-only" id="my-work-count">{myWorkLabel}</span>{/if}
 </nav>
 <div class="section-label">
   <span>Boards</span><button aria-label="New board" title="New board" onclick={newBoard}
@@ -200,6 +219,10 @@
 {/snippet}
 
 <style>
+  .my-work-count {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
   .tree-icon {
     width: 16px;
     text-align: center;

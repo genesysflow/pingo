@@ -535,7 +535,13 @@ test('the palette finds tasks and pages, and Members shows what someone is worki
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox').fill('My work');
   await page.getByRole('combobox').press('Enter');
-  await expect(page.getByRole('heading', { name: 'My work', exact: true })).toBeVisible();
+  const heading = page.locator('.my-work h2');
+  await expect(heading).toHaveText(/^My work \d+$/);
+  // The sidebar badge counts the same open tasks in this space.
+  const total = (await heading.textContent())!.replace(/\D/g, '');
+  await expect(
+    page.getByRole('navigation', { name: 'Work' }).getByRole('button', { name: 'My work' }),
+  ).toHaveAccessibleDescription(new RegExp(`^${total} open tasks?`));
 
   await page.getByRole('button', { name: 'design-studio', exact: true }).first().click();
   await page.getByRole('button', { name: 'Show members' }).click();

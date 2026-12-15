@@ -623,7 +623,7 @@ named test, ✗ not built, – cut):
 | Catch up: notices | ✓ | ✓ | mock `Catch up shows work notices`; `real/work.spec.ts` (assigned); due soon in `notices_tests.rs` only |
 | Command palette: tasks, pages | ✓ | ✓ | mock `the palette finds tasks and pages`; `real/work.spec.ts` (task), `real/docs.spec.ts` (page); plus "My work" and "New page" actions ("New task" isn't one) |
 | `search.all` | ✓ | ✓ | the palette's query; access per kind in `work_tests.rs` |
-| Sidebar: My work, Docs tree | ✓ | ✓ | the open-count badge isn't built |
+| Sidebar: My work, Docs tree | ✓ | ✓ | the badge counts my open tasks in the space (accent when any is overdue) from the same `tasks.mine` query; mock palette spec, `real/work.spec.ts` |
 | Members: "Working on" | ✓ | ✓ | a toggle per member in the Members panel (there's no profile card); mock spec and `real/work.spec.ts` |
 | Notifier for notices | ✓ | not checked | alerts and chimes like messages, and Do not disturb now holds all alerts; no e2e drives background notifications |
 | Room activity lines | – | – | optional, cut |
