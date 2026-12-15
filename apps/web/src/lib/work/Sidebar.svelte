@@ -42,16 +42,20 @@
       notice(errorMessage(e));
     }
   }
-  /** The message's room board, else the board last open, else the first; a space with none gets one. */
-  async function createFromMessage(m: MessageView) {
+  /** The room's board, else the board last open, else the first; a space with none gets one. */
+  async function boardFor(room: string) {
     // Choosing before the list arrives would make a spurious "Tasks" board in a space that has boards.
     if (!boards.data) throw new Error('Boards are still loading. Try again in a moment.');
     const list = boards.data;
-    const board =
-      list.find((b) => b.room === m.room)?._id ??
+    return (
+      list.find((b) => b.room === room)?._id ??
       list.find((b) => b._id === workUi.lastBoard)?._id ??
       list[0]?._id ??
-      (await createBoard({ space, name: 'Tasks', icon: '✅' }));
+      (await createBoard({ space, name: 'Tasks', icon: '✅' }))
+    );
+  }
+  async function createFromMessage(m: MessageView) {
+    const board = await boardFor(m.room);
     const line = m.body.split('\n').find((l) => l.trim()) ?? '';
     // The first sentence makes a better title than the whole message; it stays editable in the peek.
     const title =
@@ -64,8 +68,12 @@
     workUi.freshTask = made.id;
     workUi.peek = made.id;
   }
+  async function createInRoom(room: string, title: string) {
+    return createTask({ board: await boardFor(room), title: title.slice(0, 200) });
+  }
   $effect(() => {
     workNav.createFromMessage = createFromMessage;
+    workNav.createTask = createInRoom;
   });
 </script>
 

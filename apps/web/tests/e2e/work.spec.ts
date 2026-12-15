@@ -339,3 +339,29 @@ test('a reload resets the prototype to its seed (hallway testers start fresh)', 
   await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^FW-17 / })).toHaveCount(0);
 });
+
+test('`/task` creates a task from the composer, `#` links one, and link clicks open the peek', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByRole('textbox', { name: 'Message design-studio' });
+  await input.fill('/task Write the changelog');
+  await input.press('Enter');
+  const created = page.getByRole('article').filter({ hasText: 'Created FW-17' });
+  await expect(created.locator('.work-chip')).toContainText('Write the changelog');
+  await expect(created.locator('.work-chip')).toContainText('To do');
+
+  await input.fill('Blocked on #FW-1');
+  await expect(page.getByRole('listbox', { name: 'Suggestions' })).toContainText('FW-1 Softer palette');
+  await input.press('Enter');
+  await expect(input).toHaveValue('Blocked on [FW-1](/s/fieldwork/t/FW-1) ');
+  await input.press('Enter');
+  const linked = page.getByRole('article').filter({ hasText: 'Blocked on' });
+  await expect(linked.locator('.work-chip')).toContainText('Softer palette for empty states');
+  await linked.getByRole('link', { name: 'FW-1' }).click();
+  await expect(page.getByRole('complementary', { name: 'Task FW-1' })).toBeVisible();
+  await expect(page).not.toHaveURL(/\/t\/FW-1/);
+  // A shared task URL opens the same peek.
+  await page.goto('/s/fieldwork/t/FW-3');
+  await expect(
+    page.getByRole('complementary', { name: 'Task FW-3' }).getByRole('textbox', { name: 'Task title' }),
+  ).toHaveValue('Connection indicator copy: Great, OK, Poor');
+});

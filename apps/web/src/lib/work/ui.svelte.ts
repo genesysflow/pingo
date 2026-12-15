@@ -41,7 +41,17 @@ export const workNav: {
   room: (id: string) => void;
   /** "Create task" on a message; the work sidebar (which knows the space's boards) fills this in. */
   createFromMessage: (m: MessageView) => Promise<void>;
-} = { go: () => {}, join: () => {}, room: () => {}, createFromMessage: async () => {} };
+  /** `/task` in the composer: a task on the room's board (else the last or first board). */
+  createTask: (room: string, title: string) => Promise<{ id: string; key: string }>;
+} = {
+  go: () => {},
+  join: () => {},
+  room: () => {},
+  createFromMessage: async () => {},
+  createTask: async () => {
+    throw new Error('Boards are still loading. Try again in a moment.');
+  },
+};
 
 export function workPath(space: string, v: WorkView): string {
   if (v.kind === 'mywork') return `/s/${space}/my-work`;

@@ -4,6 +4,7 @@
   import { api, useMutation, useQuery, uploadFile, insertAtTop, type MessageView } from '../data';
   import { emoji, expandEmoji } from '../logic/chat';
   import Icon from './Icon.svelte';
+  import { workNav } from '../work/ui.svelte';
   let {
     room,
     name,
@@ -37,7 +38,11 @@
     generateUrl = useMutation(api.files.generateUploadUrl);
   const me = useQuery(api.profiles.me);
   const members = useQuery(api.spaces.members, () => (space ? { space } : 'skip'));
-  const token = $derived(text.match(/(?:^|\s)([@:/][\w-]*)$/)?.[1] ?? '');
+  const token = $derived(text.match(/(?:^|\s)([@:/#][\w-]*)$/)?.[1] ?? '');
+  // `#login` or `#FW-12`: link a task. Searches only once something follows the `#`.
+  const taskHits = useQuery(api.tasks.search, () =>
+    token.startsWith('#') && token.length > 1 && space ? { space, text: token.slice(1) } : 'skip',
+  );
   const suggestions = $derived(
     (dismissed === text
       ? []
@@ -54,14 +59,22 @@
           ? Object.entries(emoji)
               .filter(([key]) => key.includes(token.slice(1)))
               .map(([key, val]) => ({ label: `:${key}:`, value: `${val} `, detail: '', icon: val }))
-          : token.startsWith('/')
-            ? [
-                { label: '/call', value: '/call', detail: 'Start or join the call', icon: '↗' },
-                { label: '/share', value: '/share', detail: 'Share your screen', icon: '↗' },
-                { label: '/status', value: '/status', detail: 'Set your status', icon: '◉' },
-                { label: '/shrug', value: '¯\\_(ツ)_/¯ ', detail: 'Insert a shrug', icon: '¯' },
-              ].filter((s) => s.label.includes(token))
-            : []
+          : token.startsWith('#')
+            ? (taskHits.data ?? []).map((t) => ({
+                label: `${t.key} ${t.title}`,
+                value: `[${t.key}](/s/${space}/t/${t.key}) `,
+                detail: t.statusName,
+                icon: '#',
+              }))
+            : token.startsWith('/')
+              ? [
+                  { label: '/task', value: '/task ', detail: 'Create a task', icon: '✓' },
+                  { label: '/call', value: '/call', detail: 'Start or join the call', icon: '↗' },
+                  { label: '/share', value: '/share', detail: 'Share your screen', icon: '↗' },
+                  { label: '/status', value: '/status', detail: 'Set your status', icon: '◉' },
+                  { label: '/shrug', value: '¯\\_(ツ)_/¯ ', detail: 'Insert a shrug', icon: '¯' },
+                ].filter((s) => s.label.includes(token))
+              : []
     ).slice(0, 8),
   );
   function choose(i: number) {
@@ -86,6 +99,21 @@
       command?.(text.trim().slice(1));
       text = '';
       return;
+    }
+    const task = text.match(/^\/task(?:\s+([\s\S]*))?$/);
+    if (task) {
+      const title = task[1]?.trim();
+      if (!title) {
+        error = 'Add a title after /task, like “/task Fix the login”.';
+        return;
+      }
+      try {
+        const made = await workNav.createTask(room, title);
+        text = `Created [${made.key}](/s/${space}/t/${made.key})`;
+      } catch (e) {
+        error = errorMessage(e);
+        return;
+      }
     }
     const body = expandEmoji(text),
       files = attachments;
