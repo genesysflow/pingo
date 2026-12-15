@@ -20,6 +20,7 @@ mod messages;
 mod meta;
 mod migrations;
 mod model;
+mod notices;
 mod pages;
 mod presence;
 mod profiles;

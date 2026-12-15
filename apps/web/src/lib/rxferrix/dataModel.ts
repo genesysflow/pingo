@@ -20,6 +20,17 @@ export type DataModel = {
   "invites": { space: Id<"spaces">, code: string, uses: number, maxUses: number | null, expiresAt: number | null, };
   "mentions": { user: Id<"_users">, message: Id<"messages">, room: Id<"rooms">, kind: InboxKind, done: boolean, };
   "messages": { room: Id<"rooms">, author: Id<"_users">, body: string, threadRoot: Id<"messages"> | null, attachments: Array<Id<"_storage">>, editedAt: number | null, deleted: boolean, };
+  "notices": {
+    user: Id<"_users">,
+    kind: NoticeKind,
+    actor: Id<"_users"> | null,
+    space: Id<"spaces">,
+    task: Id<"tasks"> | null,
+    page: Id<"pages"> | null,
+    /** When it last happened; a repeat moves the notice back to the top. */
+    at: number,
+    done: boolean,
+  };
   "page_snapshots": { page: Id<"pages">, through: number, inline: { $bytes: string } | null, file: Id<"_storage"> | null, };
   "page_text": { page: Id<"pages">, space: Id<"spaces">, text: string, };
   "page_updates": { page: Id<"pages">, seq: number, update: { $bytes: string } | null, file: Id<"_storage"> | null, authors: Array<Id<"_users">>, };
@@ -240,6 +251,12 @@ export type MessageView = {
   /** Task chips: tasks the message links to or was turned into. Absent when there are none. */
   links?: Array<TaskLink>,
 };
+
+export type NoticeKind = "assigned" | "dueSoon" | "mentionedInPage";
+
+export type NoticePage = { _id: Id<"pages">, title: string, icon?: string, };
+
+export type NoticeView = { _id: Id<"notices">, kind: NoticeKind, actor?: Author, space: InboxSpace, task?: InboxTask, due?: number, page?: NoticePage, at: number, done: boolean, };
 
 export type PageHit = {
   page: PageSummary,

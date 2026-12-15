@@ -281,7 +281,9 @@ pub async fn append(
         })
         .await?;
     write_text(ctx, page, p.space, &p.title, &text).await?;
-    index_refs(ctx, &p, &refs).await?;
+    // Whoever wrote this flush mentioned anyone new in it; with several authors, the first is named.
+    let actor = authors.iter().find_map(|a| a.parse::<Id<User>>().ok());
+    index_refs(ctx, &p, &refs, actor).await?;
     if seq - through >= COMPACT_EVERY {
         ctx.scheduler
             .run_after::<compact>(Duration::ZERO, (page,))
@@ -348,7 +350,12 @@ pub async fn retitle(
 
 /// Replaces the page's `link` refs with what the document points at now: tasks, pages and boards of the
 /// same space that exist. Skips no-op writes.
-async fn index_refs(ctx: &MutationCtx, p: &Doc<Page>, keys: &[String]) -> Result<()> {
+async fn index_refs(
+    ctx: &MutationCtx,
+    p: &Doc<Page>,
+    keys: &[String],
+    actor: Option<Id<User>>,
+) -> Result<()> {
     let source = refs::page_key(p.id);
     let mut want: Vec<String> = Vec::new();
     for key in keys.iter().take(MAX_REFS) {
@@ -368,6 +375,10 @@ async fn index_refs(ctx: &MutationCtx, p: &Doc<Page>, keys: &[String]) -> Result
             },
             "b" => match id.parse::<Id<crate::boards::Board>>() {
                 Ok(b) => ctx.db.get(b).await?.is_some_and(|b| b.space == p.space),
+                Err(_) => false,
+            },
+            "u" => match id.parse::<Id<User>>() {
+                Ok(u) => require_perm(&ctx.db, p.space, u, Perm::VIEW).await.is_ok(),
                 Err(_) => false,
             },
             _ => false,
@@ -390,17 +401,33 @@ async fn index_refs(ctx: &MutationCtx, p: &Doc<Page>, keys: &[String]) -> Result
             ctx.db.delete(r.id).await?;
         }
     }
+    let mut readable = pages::Readable::default();
     for target in want {
-        if !have.iter().any(|r| r.target == target) {
-            ctx.db
-                .insert(Ref {
-                    space: Some(p.space),
-                    source: source.clone(),
-                    target,
-                    kind: "link".into(),
-                })
-                .await?;
+        if have.iter().any(|r| r.target == target) {
+            continue;
         }
+        // Only a mention added now notifies, and only someone who can open the page.
+        if let Some(user) = target.strip_prefix("u:").and_then(|u| u.parse().ok())
+            && readable.page(&ctx.db, p.id, user).await?.is_some()
+        {
+            crate::notices::notify(
+                ctx,
+                user,
+                crate::notices::NoticeKind::MentionedInPage,
+                actor,
+                p.space,
+                crate::notices::Subject::Page(p.id),
+            )
+            .await?;
+        }
+        ctx.db
+            .insert(Ref {
+                space: Some(p.space),
+                source: source.clone(),
+                target,
+                kind: "link".into(),
+            })
+            .await?;
     }
     Ok(())
 }

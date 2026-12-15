@@ -136,6 +136,14 @@ pub async fn count(ctx: &QueryCtx) -> Result<u64> {
         .await?
         .count)
 }
+/// The Catch up badge for clients that show notices: pending mentions plus pending notices. `count` stays
+/// mentions-only for older apps.
+#[query]
+#[allow(non_snake_case)]
+pub async fn feedCount(ctx: &QueryCtx) -> Result<u64> {
+    let user = ctx.auth.require_user()?;
+    Ok(count(ctx).await? + crate::notices::pending_count(&ctx.db, user).await?)
+}
 #[mutation]
 #[allow(non_snake_case)]
 pub async fn markDone(ctx: &MutationCtx, item: Id<Mention>) -> Result<()> {

@@ -3,6 +3,7 @@
 //! The board reads one subscription per column, so a move reruns only the two columns it touches.
 use crate::boards::{self, Board, Readable, StatusCategory, TaskStatus, require_board};
 use crate::model::*;
+use crate::notices::{self, NoticeKind, Subject};
 use crate::rank::between;
 use rxferrix::QueryDb;
 use rxferrix::auth::User;
@@ -644,7 +645,17 @@ pub async fn create(
                 open: !closed,
             })
             .await?;
+        notices::notify(
+            ctx,
+            a,
+            NoticeKind::Assigned,
+            Some(user),
+            b.space,
+            Subject::Task(id),
+        )
+        .await?;
     }
+    notices::schedule_due(ctx, id, due).await?;
     if let Some(m) = source_message {
         crate::refs::created_from(ctx, m, id, b.space).await?;
     }
@@ -718,6 +729,7 @@ pub async fn update(
         && due != t.due
     {
         patch.insert("due".into(), json!(due));
+        notices::schedule_due(ctx, task, due).await?;
     }
     if let Some(labels) = labels {
         let labels = valid_labels(labels)?;
@@ -936,12 +948,22 @@ async fn set_assignee(
             all.push(user);
             ctx.db.patch(task, json!({ "assignees": all })).await?;
             log(ctx, task, me, "assigned", user.to_string()).await?;
+            notices::notify(
+                ctx,
+                user,
+                NoticeKind::Assigned,
+                Some(me),
+                t.space,
+                Subject::Task(task),
+            )
+            .await?;
         }
         (false, Some(r)) => {
             ctx.db.delete(r.id).await?;
             let rest: Vec<_> = t.assignees.iter().copied().filter(|u| *u != user).collect();
             ctx.db.patch(task, json!({ "assignees": rest })).await?;
             log(ctx, task, me, "unassigned", user.to_string()).await?;
+            notices::withdraw(ctx, user, NoticeKind::Assigned, Subject::Task(task)).await?;
         }
         _ => {}
     }

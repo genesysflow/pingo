@@ -64,7 +64,8 @@ pub fn plain_text(txn: &impl ReadTxn, max_bytes: usize) -> String {
 pub const MAX_REFS: usize = 200;
 
 /// What the document points at, as `refs` keys: `t:<task id>` for task chips, `p:<page id>` for page links,
-/// `b:<board id>` for embedded boards. Distinct, in document order. The server checks each one exists.
+/// `b:<board id>` for embedded boards, `u:<user id>` for `@` mentions (`m:` already means a message).
+/// Distinct, in document order. The server checks each one exists.
 pub fn refs(txn: &impl ReadTxn) -> Vec<String> {
     fn visit<F: XmlFragment>(node: &F, txn: &impl ReadTxn, out: &mut Vec<String>) {
         for child in node.children(txn) {
@@ -76,6 +77,7 @@ pub fn refs(txn: &impl ReadTxn) -> Vec<String> {
                 "taskRef" => Some("t"),
                 "pageRef" => Some("p"),
                 "boardEmbed" => Some("b"),
+                "mention" => Some("u"),
                 _ => None,
             };
             if let Some(prefix) = prefix {
@@ -156,10 +158,15 @@ mod tests {
             again.insert_attribute(&mut txn, "id", "task1");
             let b = root.insert(&mut txn, 2, XmlElementPrelim::empty("boardEmbed"));
             b.insert_attribute(&mut txn, "id", "board1");
+            let m = ip.insert(&mut txn, 1, XmlElementPrelim::empty("mention"));
+            m.insert_attribute(&mut txn, "id", "user1");
             // A chip without an id is ignored.
             root.insert(&mut txn, 3, XmlElementPrelim::empty("taskRef"));
         }
-        assert_eq!(refs(&doc.transact()), ["t:task1", "p:page1", "b:board1"]);
+        assert_eq!(
+            refs(&doc.transact()),
+            ["t:task1", "p:page1", "u:user1", "b:board1"]
+        );
     }
 
     #[test]

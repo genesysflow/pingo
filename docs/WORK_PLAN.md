@@ -599,6 +599,32 @@ week-long co-editing trial is still to run.
 
 **Exit:** each row of the §6 integration map works end to end in demo mode and against a real server.
 
+**W3 status (2026-12-15, branch `work/w1`, not pushed):** in progress. The exit, row by row (✓ proven by the
+named test, ✗ not built, – cut):
+
+| §6 row | Demo | Real server | Proof / note |
+|---|---|---|---|
+| Message actions | ✓ | ✓ | `e2e/work.spec.ts` journeys; `real/work.spec.ts` |
+| Composer: `/task`, `#` | ✓ | ✓ | same two specs |
+| Composer: `[[` pages, pasted page URLs as chips | ✗ | ✗ | |
+| Chat rendering: task chips | ✓ | ✓ | same two specs |
+| Chat rendering: page chips | ✗ | ✗ | a page link renders as a link and opens in place (`real/docs.spec.ts`) |
+| Room header tabs | ✓ | ✓ | `real/work.spec.ts`, `real/docs.spec.ts` |
+| DMs: "Create task" asks for a space | ✗ | ✗ | it uses the current space's boards |
+| Task discussion, Hop in | ✓ | ✓ (comments) | Hop in only in the mock spec |
+| Doc discussion | – | – | cut with page discussions |
+| Meeting notes | ✓ | ✓ | `real/docs.spec.ts`; today's page is matched on the client |
+| Docs: `[ ]` → task, board embeds | ✓ | not checked | mock `Notion-style docs` spec |
+| Docs: `@` notifies | ✗ | ✗ | |
+| Catch up: notices | ✗ | ✗ | |
+| Command palette: tasks, pages | ✗ | ✗ | |
+| `search.all` | ✗ | ✗ | |
+| Sidebar: My work, Docs tree | ✓ | ✓ | the open-count badge isn't built |
+| Members: "Working on" | ✗ | ✗ | |
+| Notifier for notices | ✗ | ✗ | |
+| Room activity lines | – | – | optional, cut |
+| Message-quote embeds in docs | – | – | cut |
+
 ### W4: power features (later, pick by demand)
 
 - Custom fields (`task_fields` + `task_values` tables) and a calendar layout.

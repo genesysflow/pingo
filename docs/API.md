@@ -17,7 +17,7 @@ Every function requires a signed-in user unless noted, and that user must be adm
 `voice_states`, `mentions`, `invites`, `profiles`, and for work (docs/WORK_PLAN.md §4): `boards`, `task_statuses`
 (board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `task_views`, `refs`,
 and for docs (§5): `pages` (the tree only), `page_snapshots`, `page_updates`, `page_text` (content, never read by a
-subscription except search).
+subscription except search), and `notices` (inbox items that aren't messages, WORK_PLAN §3.4).
 
 - `RoomKind` = `"chat" | "lounge" | "stage" | "dm" | "discussion"`. A discussion room holds a task's comments: it has
   `space: null`, `subjectTask` and `subjectSpace`, never shows in `rooms.list`, and anyone who can read the task
@@ -57,6 +57,9 @@ TaskLink       { task, created: boolean, private: boolean /* unreadable: no key/
                  statusName?, category?, assignees: Id<"_users">[] }
 InboxItem      { _id, kind: "mention" | "reply" | "dm", message: MessageView, room: { _id, name, kind },
                  space?: { _id, name }, task?: { _id, key, title } /* comments on a task */, done: boolean }
+NoticeView     { _id, kind: "assigned" | "dueSoon" | "mentionedInPage", actor?: { user, name, color, avatarUrl? },
+                 space: { _id, name }, task?: { _id, key, title }, due?, page?: { _id, title, icon? },
+                 at /* when it last happened */, done: boolean }
 TypingUser     { user, name }
 Member         { user, name, color, avatarUrl?, status, roles: Id[] }
 BoardSummary   { _id, space, name, icon, room?, rank }
@@ -121,6 +124,10 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | inbox | `markDone` | mutation | `item` | – |
 | inbox | `markRead` | mutation | `messages: Id<"messages">[]` | – (max 100; completes only the caller's inbox items for these readable messages; skips no-op writes; clients acknowledge visible messages in chat/thread views, not inbox previews or hidden tabs) |
 | inbox | `markAllDone` | mutation | – | – |
+| inbox | `feedCount` | query | – | `number` (pending mentions plus pending notices: the badge for clients that show notices; `count` stays mentions-only) |
+| notices | `list` | query | `includeDone?` | `NoticeView[]` (≤ 100, newest first; items whose task or page the caller can't read, or whose task is archived, are left out. `assigned`: someone else assigned you, withdrawn if undone before you saw it. `dueSoon`: 24 h before `due`, at once if it's less than a day away, to whoever is assigned then; never for a closed, archived or past-due task. One pending item per kind and subject; a repeat moves it to the top) |
+| notices | `done` | mutation | `notice, done?` | `null` (the caller's own; `done: false` undoes) |
+| notices | `doneAll` | mutation | – | `null` (up to 500 pending) |
 | voice | `join` | mutation | `room` | `{ token, url: "/rtc", iceServers: { urls: string[], username: string, credential: string }[], iceExpiresAt: number \| null }` – signs a `pingo_proto::MediaClaims` token (60 s) with env `PINGO_MEDIA_SECRET`; capabilities from perms. Optional coturn REST credentials last one hour; `iceExpiresAt` is Unix milliseconds. TURN disabled: `[]` and `null`. |
 | voice | `participants` | query | `room` | `VoiceParticipant[]` |
 | boards | `list` | query | `space` | `BoardSummary[]` (readable boards, sidebar order; filter by `room` for a room's Board tab) |
@@ -174,7 +181,9 @@ Error codes: `not_found`, `forbidden`, `invalid_name`, `name_taken`, `invalid_in
 
 A WebSocket speaking the y-websocket protocol (Yjs sync and awareness), so the stock `y-websocket` provider works.
 The editor binds the Yjs XML fragment `default` (TipTap's Collaboration default). Chips are inline nodes whose
-`id` attribute the server indexes into `refs`: `taskRef` (task id), `pageRef` (page id), `boardEmbed` (board id).
+`id` attribute the server indexes into `refs`: `taskRef` (task id), `pageRef` (page id), `boardEmbed` (board id),
+`mention` (user id; a space member). A mention that appears in a flush sends that person a `mentionedInPage`
+notice if they can open the page, named after the flush's first author.
 Their `label` goes into the page's search text, so it holds only what every reader of the page may see: a task's
 key, never its title, and nothing for a page link.
 
