@@ -44,6 +44,8 @@ pub async fn open(ctx: &MutationCtx, user: Id<User>) -> Result<Id<Room>> {
             audio_profile: AudioProfile::Voice,
             participants: vec![me, user],
             dm_key: key,
+            subject_task: None,
+            subject_space: None,
         })
         .await?;
     for user in [me, user] {

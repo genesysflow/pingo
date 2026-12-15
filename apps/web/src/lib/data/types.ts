@@ -1,5 +1,5 @@
 export type PresenceStatus = 'online' | 'idle' | 'dnd' | 'offline';
-export type RoomKind = 'chat' | 'lounge' | 'stage' | 'dm';
+export type RoomKind = 'chat' | 'lounge' | 'stage' | 'dm' | 'discussion';
 export type AudioProfile = 'voice' | 'studio';
 export type Registration = 'open' | 'invite';
 export type Admission = 'admitted' | 'verifyEmail' | 'emailNotAllowed' | 'inviteRequired';
@@ -91,6 +91,8 @@ export interface MessageView {
   reactions: { emoji: string; count: number; mine: boolean }[];
   editedAt?: number;
   deleted: boolean;
+  /** Task chips: tasks the message links to or was turned into. */
+  links?: TaskLink[];
 }
 export interface InboxItem {
   _id: string;
@@ -98,6 +100,8 @@ export interface InboxItem {
   message: MessageView;
   room: Pick<Room, '_id' | 'name' | 'kind'>;
   space?: { _id: string; name: string };
+  /** A comment on a task (its discussion room). */
+  task?: { _id: string; key: string; title: string };
   done: boolean;
 }
 export interface TypingUser {
@@ -109,4 +113,92 @@ export interface Dm {
   other: Member;
   unread: number;
   lastMessageAt: number;
+}
+
+// Work (docs/API.md, boards and tasks).
+export type StatusCategory = 'todo' | 'doing' | 'done' | 'canceled';
+export type Priority = 'none' | 'low' | 'medium' | 'high' | 'urgent';
+export interface TaskLink {
+  task: string;
+  created: boolean;
+  private: boolean;
+  key?: string;
+  title?: string;
+  statusName?: string;
+  category?: StatusCategory;
+  assignees: string[];
+}
+export interface BoardSummary {
+  _id: string;
+  space: string;
+  name: string;
+  icon: string;
+  room?: string;
+  rank: string;
+}
+export interface ColumnInfo {
+  _id: string;
+  name: string;
+  category: StatusCategory;
+  rank: string;
+}
+export interface BoardInfo extends BoardSummary {
+  intake?: string;
+  columns: ColumnInfo[];
+  canManage: boolean;
+  canEdit: boolean;
+}
+export interface TaskCard {
+  _id: string;
+  key: string;
+  number: number;
+  board: string;
+  status: string;
+  rank: string;
+  title: string;
+  priority: Priority;
+  due?: number;
+  labels: string[];
+  assignees: string[];
+  doneAt?: number;
+}
+export interface ColumnCards {
+  status: string;
+  cards: TaskCard[];
+  count: number;
+}
+export interface TaskEventView {
+  actor: string;
+  kind: string;
+  detail: string;
+  at: number;
+}
+export interface TaskDetail extends TaskCard {
+  space: string;
+  boardName: string;
+  boardIcon: string;
+  boardRoom?: string;
+  statusName: string;
+  category: StatusCategory;
+  createdBy: string;
+  createdAt: number;
+  sourceMessage?: string;
+  parent?: string;
+  archived: boolean;
+  canEdit: boolean;
+  discussion?: string;
+  comments: number;
+  events: TaskEventView[];
+}
+export interface TaskHit extends TaskCard {
+  space: string;
+  boardName: string;
+  boardIcon: string;
+  statusName: string;
+  category: StatusCategory;
+}
+export interface TaskReference {
+  message: MessageView;
+  room: { _id: string; name: string; kind: RoomKind };
+  created: boolean;
 }

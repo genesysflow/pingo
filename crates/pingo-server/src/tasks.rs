@@ -60,6 +60,8 @@ pub struct Task {
     pub assignees: Vec<Id<User>>,
     pub created_by: Id<User>,
     pub source_message: Option<Id<Message>>,
+    /// Comments: a hidden discussion room, created on the first `tasks.discussion` call.
+    pub discussion: Option<Id<Room>>,
     pub archived: bool,
 }
 
@@ -149,6 +151,11 @@ pub struct TaskDetail {
     pub parent: Option<Id<Task>>,
     pub archived: bool,
     pub can_edit: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub discussion: Option<Id<Room>>,
+    /// Comments in the discussion room.
+    pub comments: u64,
     /// Newest first, at most 20.
     pub events: Vec<TaskEventView>,
 }
@@ -436,6 +443,17 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
         parent: t.parent,
         archived: t.archived,
         can_edit: perms.contains(Perm::EDIT_WORK),
+        discussion: t.discussion,
+        comments: match t.discussion {
+            Some(room) => {
+                ctx.db
+                    .aggregate(Message::messages_per_room)
+                    .get(|q| q.eq(Message::room, room))
+                    .await?
+                    .count
+            }
+            None => 0,
+        },
         events: events
             .iter()
             .map(|e| TaskEventView {
@@ -580,6 +598,7 @@ pub async fn create(
             assignees: assignees.clone(),
             created_by: user,
             source_message,
+            discussion: None,
             archived: false,
         })
         .await?;
@@ -592,6 +611,9 @@ pub async fn create(
                 open: !closed,
             })
             .await?;
+    }
+    if let Some(m) = source_message {
+        crate::refs::created_from(ctx, m, id, b.space).await?;
     }
     log(ctx, id, user, "created", String::new()).await?;
     Ok(Created {
@@ -798,6 +820,37 @@ pub async fn moveToBoard(ctx: &MutationCtx, task: Id<Task>, board: Id<Board>) ->
     Ok(())
 }
 
+/// The task's discussion room, created on first use. Commenting needs `SEND` in the space.
+#[mutation]
+pub async fn discussion(ctx: &MutationCtx, task: Id<Task>) -> Result<Id<Room>> {
+    let user = ctx.auth.require_user()?;
+    let (t, _, _) = require_task(&ctx.db, task, user, Perm::SEND).await?;
+    if let Some(room) = t.discussion
+        && ctx.db.get(room).await?.is_some()
+    {
+        return Ok(room);
+    }
+    let key = format!("{}-{}", prefix(&ctx.db, t.space).await?, t.number);
+    let room = ctx
+        .db
+        .insert(Room {
+            space: None,
+            name: key,
+            topic: String::new(),
+            kind: RoomKind::Discussion,
+            private: false,
+            position: 0,
+            audio_profile: AudioProfile::Voice,
+            participants: Vec::new(),
+            dm_key: None,
+            subject_task: Some(task),
+            subject_space: Some(t.space),
+        })
+        .await?;
+    ctx.db.patch(task, json!({ "discussion": room })).await?;
+    Ok(room)
+}
+
 /// Adds (`on`) or removes an assignee.
 #[mutation]
 pub async fn assign(ctx: &MutationCtx, task: Id<Task>, user: Id<User>, on: bool) -> Result<()> {
@@ -890,6 +943,54 @@ async fn hit(db: &QueryDb, t: &Doc<Task>, b: &Doc<Board>) -> Result<Option<TaskH
         status_name: s.name.clone(),
         category: s.category,
     }))
+}
+
+/// A message that links to a task, or that the task was created from.
+#[object]
+#[derive(Clone, Debug)]
+pub struct Reference {
+    pub message: crate::messages::MessageView,
+    pub room: crate::inbox::InboxRoom,
+    pub created: bool,
+}
+
+/// "Referenced in": messages the reader can see that link to the task, newest first (≤ 20).
+#[query]
+pub async fn references(ctx: &QueryCtx, task: Id<Task>) -> Result<Vec<Reference>> {
+    let user = ctx.auth.require_user()?;
+    require_task(&ctx.db, task, user, Perm::VIEW).await?;
+    let mut out: Vec<Reference> = Vec::new();
+    for r in crate::refs::sources(&ctx.db, task).await? {
+        let Some(id) = r.source.strip_prefix("m:").and_then(|s| s.parse().ok()) else {
+            continue;
+        };
+        if let Some(existing) = out.iter_mut().find(|x| x.message.id == id) {
+            existing.created |= r.kind == "created";
+            continue;
+        }
+        let Ok(m) = get_message(&ctx.db, id, user).await else {
+            continue;
+        };
+        if m.deleted {
+            continue;
+        }
+        let Some(room) = ctx.db.get(m.room).await? else {
+            continue;
+        };
+        out.push(Reference {
+            room: crate::inbox::InboxRoom {
+                id: room.id,
+                name: room.name.clone(),
+                kind: room.kind,
+            },
+            message: crate::messages::view(ctx, user, m).await?,
+            created: r.kind == "created",
+        });
+        if out.len() >= 20 {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// Open tasks assigned to me, across spaces.

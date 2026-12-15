@@ -575,3 +575,199 @@ async fn rehoming_into_a_private_room_hides_the_board_and_its_tasks() {
         1
     );
 }
+
+#[tokio::test]
+async fn task_comments_live_in_a_hidden_discussion_room() {
+    let f = fixture().await;
+    let b = board(&f, f.ann, "Design", None).await;
+    let t = task(&f, f.ann, &b, "Pick colors").await;
+    f.t.as_user(f.ann)
+        .mutation::<tasks::assign>((t.id, f.bob, true))
+        .await
+        .unwrap();
+    let room =
+        f.t.as_user(f.bob)
+            .mutation::<tasks::discussion>((t.id,))
+            .await
+            .unwrap();
+    // Same room on every call, and no sidebar lists it.
+    assert_eq!(
+        f.t.as_user(f.ann)
+            .mutation::<tasks::discussion>((t.id,))
+            .await
+            .unwrap(),
+        room
+    );
+    let rooms =
+        f.t.as_user(f.ann)
+            .query::<rooms::list>((f.space,))
+            .await
+            .unwrap();
+    assert!(rooms.iter().all(|r| r.id != room));
+    let info =
+        f.t.as_user(f.bob)
+            .query::<rooms::get>((room,))
+            .await
+            .unwrap();
+    assert_eq!(
+        (info.room.kind, info.room.name.as_str()),
+        (RoomKind::Discussion, "TEA-1")
+    );
+    f.t.as_user(f.bob)
+        .mutation::<messages::send>((room, "Can we try warmer greys?".into(), None, None))
+        .await
+        .unwrap();
+    let detail =
+        f.t.as_user(f.ann)
+            .query::<tasks::get>((t.id,))
+            .await
+            .unwrap();
+    assert_eq!((detail.discussion, detail.comments), (Some(room), 1));
+    // Ann created the task, so the comment reaches her inbox, with the task attached.
+    let inbox =
+        f.t.as_user(f.ann)
+            .query::<inbox::list>((None, Some(true)))
+            .await
+            .unwrap();
+    assert_eq!(inbox.len(), 1);
+    let item = &inbox[0];
+    assert_eq!(item.task.as_ref().map(|t| t.key.as_str()), Some("TEA-1"));
+    assert_eq!(item.space.as_ref().map(|s| s.id), Some(f.space));
+    // Older apps don't ask for work items and couldn't open the room, so they don't get them.
+    assert!(
+        f.t.as_user(f.ann)
+            .query::<inbox::list>((None, None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // An @mention in a comment works like anywhere else, once per person.
+    f.t.as_user(f.ann)
+        .mutation::<messages::send>((room, "@Bob sure, go ahead".into(), None, None))
+        .await
+        .unwrap();
+    let bob =
+        f.t.as_user(f.bob)
+            .query::<inbox::list>((None, Some(true)))
+            .await
+            .unwrap();
+    assert_eq!(bob.len(), 1);
+    // Outsiders can't read or post.
+    let err =
+        f.t.as_user(f.eve)
+            .query::<messages::list>((room, PaginationOpts::first(10)))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    // When the board moves into a private room, so do its comments.
+    let secret = private_room(&f).await;
+    f.t.as_user(f.ann)
+        .mutation::<boards::setRoom>((b.board.id, Some(secret)))
+        .await
+        .unwrap();
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<messages::send>((room, "still here?".into(), None, None))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    assert!(
+        f.t.as_user(f.bob)
+            .query::<inbox::list>((None, Some(true)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn messages_show_chips_for_linked_and_created_tasks() {
+    let f = fixture().await;
+    let slug =
+        f.t.as_user(f.ann)
+            .query::<spaces::get>((f.space,))
+            .await
+            .unwrap()
+            .space
+            .slug
+            .clone();
+    let b = board(&f, f.ann, "Design", None).await;
+    let t = task(&f, f.ann, &b, "Pick colors").await;
+    let body = format!("Done with [{}](/s/{slug}/t/{})?", t.key, t.key);
+    let m = send(&f, f.bob, &body).await;
+    let page =
+        f.t.as_user(f.ann)
+            .query::<messages::list>((f.room, PaginationOpts::first(10)))
+            .await
+            .unwrap();
+    let links = page.page[0].links.clone().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(
+        (
+            links[0].key.as_deref(),
+            links[0].title.as_deref(),
+            links[0].status_name.as_deref()
+        ),
+        (Some("TEA-1"), Some("Pick colors"), Some("To do"))
+    );
+    assert!(!links[0].created && !links[0].private);
+    // Turning a message into a task links them both ways.
+    let ask = send(&f, f.bob, "Someone should fix the login bug. Soon.").await;
+    let made =
+        f.t.as_user(f.ann)
+            .mutation::<tasks::create>((
+                b.board.id,
+                "Fix the login bug".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(ask),
+            ))
+            .await
+            .unwrap();
+    let refs =
+        f.t.as_user(f.bob)
+            .query::<tasks::references>((made.id,))
+            .await
+            .unwrap();
+    assert_eq!(refs.len(), 1);
+    assert!(refs[0].created);
+    assert_eq!(refs[0].message.id, ask);
+    let refs =
+        f.t.as_user(f.bob)
+            .query::<tasks::references>((t.id,))
+            .await
+            .unwrap();
+    assert_eq!((refs.len(), refs[0].message.id), (1, m));
+    // Editing the link away drops the chip; the "created" link stays.
+    f.t.as_user(f.bob)
+        .mutation::<messages::edit>((m, "never mind".into()))
+        .await
+        .unwrap();
+    assert!(
+        f.t.as_user(f.bob)
+            .query::<tasks::references>((t.id,))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // A task on a board the reader can't see shows as private, without its title.
+    let secret = private_room(&f).await;
+    f.t.as_user(f.ann)
+        .mutation::<boards::setRoom>((b.board.id, Some(secret)))
+        .await
+        .unwrap();
+    let page =
+        f.t.as_user(f.bob)
+            .query::<messages::list>((f.room, PaginationOpts::first(10)))
+            .await
+            .unwrap();
+    let chip = &page.page[0].links.clone().unwrap()[0];
+    assert!(chip.private && chip.created && chip.title.is_none());
+    let err =
+        f.t.as_user(f.bob)
+            .query::<tasks::references>((made.id,))
+            .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+}

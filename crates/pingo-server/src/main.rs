@@ -23,6 +23,7 @@ mod presence;
 mod profiles;
 mod rank;
 mod reactions;
+mod refs;
 mod rooms;
 mod spaces;
 #[cfg(feature = "work-spike")]

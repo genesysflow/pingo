@@ -12,6 +12,8 @@ pub enum RoomKind {
     Lounge,
     Stage,
     Dm,
+    /// Comments on a task: a hidden room with no space (docs/WORK_PLAN.md §3.2).
+    Discussion,
 }
 #[object]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +109,14 @@ pub struct Room {
     /// Explicit access for private rooms and DMs; space owners retain access to space rooms.
     pub participants: Vec<Id<User>>,
     pub dm_key: Option<String>,
+    /// Discussion rooms: the task they discuss, and its space (rooms with a subject have `space: None`,
+    /// which keeps them out of every sidebar and room list).
+    pub subject_task: Option<Id<crate::tasks::Task>>,
+    pub subject_space: Option<Id<Space>>,
+}
+/// The space a room belongs to, including a discussion room's (through its subject).
+pub fn room_space(r: &Room) -> Option<Id<Space>> {
+    r.space.or(r.subject_space)
 }
 #[table(name = "messages")]
 #[index(by_room = [room])]
@@ -291,6 +301,16 @@ pub async fn require_room(
                 return Err(user_error("forbidden", "This room is private"));
             }
             perms
+        }
+        // A task's comments: whoever can read the task, with their space permissions.
+        None if r.kind == RoomKind::Discussion => {
+            let task = r
+                .subject_task
+                .ok_or_else(|| user_error("not_found", "This discussion has no subject"))?;
+            // Boxed: board access may check a home room, which comes back here.
+            Box::pin(crate::tasks::require_task(db, task, user, needed))
+                .await?
+                .2
         }
         None if r.kind == RoomKind::Dm && r.participants.contains(&user) => {
             if !DM_PERMS.contains(needed) {

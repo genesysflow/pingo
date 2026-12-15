@@ -61,6 +61,10 @@ pub struct MessageView {
     #[ts(optional)]
     pub edited_at: Option<f64>,
     pub deleted: bool,
+    /// Task chips: tasks the message links to or was turned into. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub links: Option<Vec<crate::refs::TaskLink>>,
 }
 #[object]
 #[derive(Clone, Debug)]
@@ -159,6 +163,11 @@ pub async fn view(ctx: &QueryCtx, me: Id<User>, m: Doc<Message>) -> Result<Messa
         reactions,
         edited_at: m.edited_at,
         deleted: m.deleted,
+        links: if m.deleted {
+            None
+        } else {
+            Some(crate::refs::links(&ctx.db, me, m.id).await?).filter(|l| !l.is_empty())
+        },
     })
 }
 #[query]
@@ -295,8 +304,9 @@ pub async fn send(
             deleted: false,
         })
         .await?;
+    crate::refs::index_message(ctx, id, &body).await?;
     notify_mentions(ctx, &r, me, id, &body).await?;
-    if let Some(root) = root
+    if let Some(root) = &root
         && root.author != me
     {
         notify(ctx, root.author, id, room, InboxKind::Reply).await?;
@@ -305,6 +315,30 @@ pub async fn send(
         for user in &r.participants {
             if *user != me {
                 notify(ctx, *user, id, room, InboxKind::Dm).await?;
+            }
+        }
+    }
+    // A comment on a task reaches its assignees and creator, like a reply to their message would.
+    if r.kind == RoomKind::Discussion
+        && let Some(task) = r.subject_task
+        && let Some(t) = ctx.db.get(task).await?
+    {
+        let mut people = t.assignees.clone();
+        people.push(t.created_by);
+        people.sort();
+        people.dedup();
+        let already = ctx
+            .db
+            .query::<Mention>()
+            .with_index(Mention::by_message, |q| q.eq(Mention::message, id))
+            .take(1000)
+            .await?;
+        for user in people {
+            if user != me
+                && root.as_ref().is_none_or(|r| r.author != user)
+                && !already.iter().any(|m| m.user == user)
+            {
+                notify(ctx, user, id, room, InboxKind::Reply).await?;
             }
         }
     }
@@ -370,7 +404,7 @@ async fn notify_mentions(
     message: Id<Message>,
     body: &str,
 ) -> Result<()> {
-    let Some(space) = room.space else {
+    let Some(space) = room_space(room) else {
         return Ok(());
     };
     let body = body.to_lowercase();
@@ -430,6 +464,7 @@ pub async fn edit(ctx: &MutationCtx, message: Id<Message>, body: String) -> Resu
     ctx.db
         .patch(message, json!({"body": body, "editedAt": ctx.now()}))
         .await?;
+    crate::refs::index_message(ctx, message, &body).await?;
     // Replace mention notifications, preserving completion for recipients that remain mentioned.
     let old = ctx
         .db

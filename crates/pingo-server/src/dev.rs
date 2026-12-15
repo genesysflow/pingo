@@ -145,6 +145,8 @@ pub async fn seed(ctx: &MutationCtx) -> Result<Id<crate::model::Space>> {
             audio_profile: AudioProfile::Voice,
             participants: vec![],
             dm_key: None,
+            subject_task: None,
+            subject_space: None,
         })
         .await?;
     let mut root = None;

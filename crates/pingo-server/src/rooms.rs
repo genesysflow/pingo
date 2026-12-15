@@ -141,6 +141,9 @@ pub async fn create(
     if kind == RoomKind::Dm {
         return Err(user_error("forbidden", "Use dms.open for direct messages"));
     }
+    if kind == RoomKind::Discussion {
+        return Err(user_error("forbidden", "Discussions belong to a task"));
+    }
     let name = valid_name(&name)?;
     available(&ctx.db, space, &name, None).await?;
     let position = ctx
@@ -162,6 +165,8 @@ pub async fn create(
             audio_profile: AudioProfile::Voice,
             participants: if private { vec![user] } else { vec![] },
             dm_key: None,
+            subject_task: None,
+            subject_space: None,
         })
         .await
 }

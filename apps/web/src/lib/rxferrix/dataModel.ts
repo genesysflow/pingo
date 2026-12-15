@@ -33,6 +33,13 @@ export type DataModel = {
   "rate_limits": { user: Id<"_users">, kind: string, count: number, resetsAt: number, };
   "reactions": { message: Id<"messages">, user: Id<"_users">, emoji: string, };
   "read_states": { room: Id<"rooms">, user: Id<"_users">, lastReadAt: number, };
+  "refs": {
+    space: Id<"spaces"> | null,
+    source: string,
+    target: string,
+    /** `link` (written in the text, replaced on edit) or `created` (a task made from the message). */
+    kind: string,
+  };
   "roles": { space: Id<"spaces">, name: string, color: string, perms: number, position: number, };
   "rooms": {
     space: Id<"spaces"> | null,
@@ -45,6 +52,12 @@ export type DataModel = {
     /** Explicit access for private rooms and DMs; space owners retain access to space rooms. */
     participants: Array<Id<"_users">>,
     dmKey: string | null,
+    /**
+     * Discussion rooms: the task they discuss, and its space (rooms with a subject have `space: None`,
+     * which keeps them out of every sidebar and room list).
+     */
+    subjectTask: Id<"tasks"> | null,
+    subjectSpace: Id<"spaces"> | null,
   };
   "space_members": { space: Id<"spaces">, user: Id<"_users">, roles: Array<Id<"roles">>, nick: string | null, };
   "spaces": { name: string, slug: string, icon: Id<"_storage"> | null, accent: string, owner: Id<"_users">, };
@@ -75,6 +88,8 @@ export type DataModel = {
     assignees: Array<Id<"_users">>,
     createdBy: Id<"_users">,
     sourceMessage: Id<"messages"> | null,
+    /** Comments: a hidden discussion room, created on the first `tasks.discussion` call. */
+    discussion: Id<"rooms"> | null,
     archived: boolean,
   };
   "typing": { room: Id<"rooms">, user: Id<"_users">, expiresAt: number, };
@@ -149,13 +164,16 @@ export type DmSummary = { room: Id<"rooms">, other: Member, unread: number, last
 
 export type IceServer = { urls: Array<string>, username: string, credential: string, };
 
-export type InboxItem = { _id: Id<"mentions">, kind: InboxKind, message: MessageView, room: InboxRoom, space?: InboxSpace, done: boolean, };
+export type InboxItem = { _id: Id<"mentions">, kind: InboxKind, message: MessageView, room: InboxRoom, space?: InboxSpace, task?: InboxTask, done: boolean, };
 
 export type InboxKind = "mention" | "reply" | "dm";
 
 export type InboxRoom = { _id: Id<"rooms">, name: string, kind: RoomKind, };
 
 export type InboxSpace = { _id: Id<"spaces">, name: string, };
+
+/** The task a discussion item comments on. */
+export type InboxTask = { _id: Id<"tasks">, key: string, title: string, };
 
 export type JoinResult = {
   token: string,
@@ -167,7 +185,22 @@ export type JoinResult = {
 
 export type Member = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, status: PresenceStatus, roles: Array<Id<"roles">>, };
 
-export type MessageView = { _id: Id<"messages">, _creationTime: number, room: Id<"rooms">, author: Author, body: string, threadRoot?: Id<"messages">, replyCount: number, lastReplyAt?: number, attachments: Array<Attachment>, reactions: Array<ReactionGroup>, editedAt?: number, deleted: boolean, };
+export type MessageView = {
+  _id: Id<"messages">,
+  _creationTime: number,
+  room: Id<"rooms">,
+  author: Author,
+  body: string,
+  threadRoot?: Id<"messages">,
+  replyCount: number,
+  lastReplyAt?: number,
+  attachments: Array<Attachment>,
+  reactions: Array<ReactionGroup>,
+  editedAt?: number,
+  deleted: boolean,
+  /** Task chips: tasks the message links to or was turned into. Absent when there are none. */
+  links?: Array<TaskLink>,
+};
 
 /** Which page to read. Usually received from the client as a query argument named `paginationOpts`. */
 export type PaginationOpts = {
@@ -199,11 +232,14 @@ export type ProfileView = { user: Id<"_users">, name: string, color: string, ava
 
 export type ReactionGroup = { emoji: string, count: number, mine: boolean, };
 
+/** A message that links to a task, or that the task was created from. */
+export type Reference = { message: MessageView, room: InboxRoom, created: boolean, };
+
 export type Registration = "open" | "invite";
 
 export type RoomInfo = { myPerms: number, } & Doc<"rooms">;
 
-export type RoomKind = "chat" | "lounge" | "stage" | "dm";
+export type RoomKind = "chat" | "lounge" | "stage" | "dm" | "discussion";
 
 export type RoomSummary = { _id: Id<"rooms">, name: string, topic: string, kind: RoomKind, private: boolean, position: number, unread: number, mentions: number, voice: Array<VoiceParticipant>, };
 
@@ -230,6 +266,9 @@ export type TaskDetail = {
   parent?: Id<"tasks">,
   archived: boolean,
   canEdit: boolean,
+  discussion?: Id<"rooms">,
+  /** Comments in the discussion room. */
+  comments: number,
   /** Newest first, at most 20. */
   events: Array<TaskEventView>,
   _id: Id<"tasks">,
@@ -250,6 +289,9 @@ export type TaskEventView = { actor: Id<"_users">, kind: string, detail: string,
 
 /** A task in My work or search results: the card plus where it lives. */
 export type TaskHit = { space: Id<"spaces">, boardName: string, boardIcon: string, statusName: string, category: StatusCategory, _id: Id<"tasks">, key: string, number: number, board: Id<"boards">, status: Id<"task_statuses">, rank: string, title: string, priority: Priority, due?: number, labels: Array<string>, assignees: Array<Id<"_users">>, doneAt?: number, };
+
+/** A task chip under a message. Tasks the reader can't see show as "Private task". */
+export type TaskLink = { task: Id<"tasks">, created: boolean, private: boolean, key?: string, title?: string, statusName?: string, category?: StatusCategory, assignees: Array<Id<"_users">>, };
 
 export type Thread = { root: MessageView, replies: Array<MessageView>, };
 

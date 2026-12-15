@@ -15,9 +15,11 @@ Every function requires a signed-in user unless noted, and that user must be adm
 
 `spaces`, `space_members`, `roles`, `rooms`, `messages`, `reactions`, `read_states`, `typing`, `presence`,
 `voice_states`, `mentions`, `invites`, `profiles`, and for work (docs/WORK_PLAN.md §4): `boards`, `task_statuses`
-(board columns), `task_settings`, `tasks`, `task_assignees`, `task_events`.
+(board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `refs`.
 
-- `RoomKind` = `"chat" | "lounge" | "stage" | "dm"`
+- `RoomKind` = `"chat" | "lounge" | "stage" | "dm" | "discussion"`. A discussion room holds a task's comments: it has
+  `space: null`, `subjectTask` and `subjectSpace`, never shows in `rooms.list`, and anyone who can read the task
+  can use it with their space permissions (send, react, join its call).
 - `AudioProfile` = `"voice" | "studio"`
 - `PresenceStatus` = `"online" | "idle" | "dnd" | "offline"`
 - `StatusCategory` = `"todo" | "doing" | "done" | "canceled"` (done and canceled are *closed*)
@@ -42,9 +44,12 @@ RoomSummary    { _id, name, topic, kind, private, position, unread: number /* ca
 VoiceParticipant { user, name, color, muted, deafened, sharingScreen, video }
 MessageView    { _id, _creationTime, room, author: { user, name, color, avatarUrl? }, body, threadRoot?,
                  replyCount, lastReplyAt?, attachments: { id, url, name, contentType, size, width?, height? }[],
-                 reactions: { emoji, count, mine: boolean }[], editedAt?, deleted }
+                 reactions: { emoji, count, mine: boolean }[], editedAt?, deleted,
+                 links?: TaskLink[] /* tasks it links to (/s/<slug>/t/<KEY>) or was turned into */ }
+TaskLink       { task, created: boolean, private: boolean /* unreadable: no key/title */, key?, title?,
+                 statusName?, category?, assignees: Id<"_users">[] }
 InboxItem      { _id, kind: "mention" | "reply" | "dm", message: MessageView, room: { _id, name, kind },
-                 space?: { _id, name }, done: boolean }
+                 space?: { _id, name }, task?: { _id, key, title } /* comments on a task */, done: boolean }
 TypingUser     { user, name }
 Member         { user, name, color, avatarUrl?, status, roles: Id[] }
 BoardSummary   { _id, space, name, icon, room?, rank }
@@ -54,7 +59,9 @@ TaskCard       { _id, key /* "FW-12" */, number, board, status, rank, title, pri
                  assignees: Id<"_users">[], doneAt? }
 ColumnCards    { status, cards: TaskCard[] /* ≤ 200, rank order */, count /* all open cards in the column */ }
 TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusName, category, createdBy, createdAt,
-                 sourceMessage?, parent?, archived, canEdit, events: { actor, kind, detail, at }[] /* newest 20 */ }
+                 sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">, comments: number,
+                 events: { actor, kind, detail, at }[] /* newest 20 */ }
+TaskReference  { message: MessageView, room: { _id, name, kind }, created: boolean }
 TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category }
 ```
 
@@ -84,7 +91,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | dms | `list` | query | – | `{ room, other: Member, unread, lastMessageAt }[]` |
 | messages | `list` | query, paginated | `room, paginationOpts` | `PaginationResult<MessageView>` newest first, top-level only |
 | messages | `thread` | query | `root` | `{ root: MessageView, replies: MessageView[] }` |
-| messages | `send` | mutation | `room, body, threadRoot?, attachments?: Id<"_storage">[]` | `Id<"messages">` (parses `@name` mentions → `mentions` rows; clears typing and the sender's pending inbox items for the answered conversation; other threads stay pending) |
+| messages | `send` | mutation | `room, body, threadRoot?, attachments?: Id<"_storage">[]` | `Id<"messages">` (parses `@name` mentions → `mentions` rows; task links → `refs` (also on edit); clears typing and the sender's pending inbox items for the answered conversation; other threads stay pending) |
 | messages | `edit` | mutation | `message, body` | – (author only) |
 | messages | `remove` | mutation | `message` | – (author or MANAGE_MESSAGES; soft delete) |
 | messages | `search` | query | `space, text` | `MessageView[]` (max 50, FTS, only readable rooms) |
@@ -94,7 +101,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | typing | `list` | query | `room` | `TypingUser[]` (excludes caller) |
 | presence | `heartbeat` | mutation | – | – (client calls every 60 s; offline after 150 s via scheduler) |
 | presence | `setStatus` | mutation | `status, text?` | – |
-| inbox | `list` | query | `includeDone?` | `InboxItem[]` (max 100, newest first) |
+| inbox | `list` | query | `includeDone?, includeWork?` | `InboxItem[]` (max 100, newest first; task comments only with `includeWork`, which older apps don't send) |
 | inbox | `count` | query | – | `number` (not done) |
 | inbox | `markDone` | mutation | `item` | – |
 | inbox | `markRead` | mutation | `messages: Id<"messages">[]` | – (max 100; completes only the caller's inbox items for these readable messages; skips no-op writes; clients acknowledge visible messages in chat/thread views, not inbox previews or hidden tabs) |
@@ -122,6 +129,8 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | tasks | `moveToBoard` | mutation | `task, board` | – (same space; keeps the key; same-named column, else the intake for to-do work, else the same category) |
 | tasks | `assign` | mutation | `task, user, on` | – (assignees must be space members; ≤ 10) |
 | tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |
+| tasks | `discussion` | mutation | `task` | `Id<"rooms">` (the task's comment room, created on first call; needs SEND. Comments notify the task's creator and assignees as `reply` items) |
+| tasks | `references` | query | `task` | `TaskReference[]` ("Referenced in": readable messages linking the task, newest first, ≤ 20) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
 
