@@ -15,7 +15,7 @@ Every function requires a signed-in user unless noted, and that user must be adm
 
 `spaces`, `space_members`, `roles`, `rooms`, `messages`, `reactions`, `read_states`, `typing`, `presence`,
 `voice_states`, `mentions`, `invites`, `profiles`, and for work (docs/WORK_PLAN.md §4): `boards`, `task_statuses`
-(board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `refs`.
+(board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `task_views`, `refs`.
 
 - `RoomKind` = `"chat" | "lounge" | "stage" | "dm" | "discussion"`. A discussion room holds a task's comments: it has
   `space: null`, `subjectTask` and `subjectSpace`, never shows in `rooms.list`, and anyone who can read the task
@@ -63,6 +63,9 @@ TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusNam
                  sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">,
                  events: { actor, kind, detail, at }[] /* newest 20 */ }
 TaskReference  { message: MessageView, room: { _id, name, kind }, created: boolean }
+ViewInfo       { _id, board, name, shared: boolean, layout: "board" | "list", group: "status" | "assignee" | "priority",
+                 mine: boolean /* assigned to the viewer */, assignee?, priorities: Priority[] /* any of; [] = any */,
+                 label?, canEdit }  /* the client applies the filter to the column feeds it already has */
 TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category }
 ```
 
@@ -133,6 +136,9 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |
 | tasks | `discussion` | mutation | `task` | `Id<"rooms">` (the task's comment room, created on first call; needs SEND. Comments notify the task's creator and assignees as `reply` items) |
 | tasks | `references` | query | `task` | `TaskReference[]` ("Referenced in": readable messages linking the task, newest first, ≤ 20) |
+| views | `list` | query | `board` | `ViewInfo[]` (shared views plus the caller's own, tab order) |
+| views | `save` | mutation | `board, view?, name, shared, layout, group, mine, assignee?, priorities, label?` | `Id<"task_views">` (creates, or replaces `view`; personal: EDIT_WORK; shared, or changing a shared one: the board's creator or MANAGE_WORK; ≤ 50 per board and person) |
+| views | `remove` | mutation | `view` | `null` (same rule as `save`) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
 

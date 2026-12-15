@@ -16,6 +16,7 @@ import type {
   TaskHit,
   TaskLink,
   TaskReference,
+  ViewInfo,
 } from './types';
 
 type Args = Record<string, unknown>;
@@ -80,6 +81,31 @@ export class WorkMock {
   refs: Ref[] = [];
   prefixes: Record<string, string> = { fieldwork: 'FW' };
   counters: Record<string, number> = {};
+  /** Saved views; `shared: false` ones belong to the demo user. */
+  views: ViewInfo[] = [
+    {
+      _id: 'v-mine',
+      board: 'b-design',
+      name: 'My tasks',
+      shared: true,
+      layout: 'board',
+      group: 'status',
+      mine: true,
+      priorities: [],
+      canEdit: true,
+    },
+    {
+      _id: 'v-urgent',
+      board: 'b-design',
+      name: 'Urgent list',
+      shared: false,
+      layout: 'list',
+      group: 'assignee',
+      mine: false,
+      priorities: ['urgent', 'high'],
+      canEdit: true,
+    },
+  ];
 
   constructor(private host: Host) {
     this.seed(Date.now());
@@ -398,6 +424,9 @@ export class WorkMock {
         }
         return out.slice(0, 20);
       }
+      case 'views:list':
+        this.board(a.board as string);
+        return this.views.filter((v) => v.board === a.board);
     }
     return fail(`Unknown mock query: ${path}`);
   }
@@ -670,6 +699,36 @@ export class WorkMock {
         }
         return t.discussion;
       }
+      case 'views:save': {
+        this.board(a.board as string);
+        const name = String(a.name ?? '')
+          .split(/\s+/)
+          .filter(Boolean)
+          .join(' ');
+        if (!name || name.length > 40) fail('View names have 1–40 characters');
+        const label = typeof a.label === 'string' ? a.label.trim().replace(/^#/, '').toLowerCase() : '';
+        const view: ViewInfo = {
+          _id: (a.view as string) ?? `v-${crypto.randomUUID().slice(0, 8)}`,
+          board: a.board as string,
+          name,
+          shared: !!a.shared,
+          layout: a.layout as ViewInfo['layout'],
+          group: a.group as ViewInfo['group'],
+          mine: !!a.mine,
+          assignee: (a.assignee as string) ?? undefined,
+          priorities: [...new Set(a.priorities as Priority[])],
+          label: label || undefined,
+          canEdit: true,
+        };
+        const at = this.views.findIndex((v) => v._id === a.view);
+        if (a.view && at < 0) fail('That view no longer exists');
+        if (at >= 0) this.views[at] = view;
+        else this.views.push(view);
+        return view._id;
+      }
+      case 'views:remove':
+        this.views = this.views.filter((v) => v._id !== a.view);
+        return null;
     }
     return fail(`Unknown mock mutation: ${path}`);
   }

@@ -24,6 +24,9 @@ import type {
   TaskReference,
   StatusCategory,
   Priority,
+  ViewGroup,
+  ViewInfo,
+  ViewLayout,
 } from './types';
 const q = <A, R>(path: string) => makeFunctionReference<'query', A, R>('query', path);
 const m = <A, R = void>(path: string) => makeFunctionReference<'mutation', A, R>('mutation', path);
@@ -172,6 +175,25 @@ export const api = {
     archive: m<{ task: string }, null>('tasks:archive'),
     restore: m<{ task: string }, null>('tasks:restore'),
     discussion: m<{ task: string }, string>('tasks:discussion'),
+  },
+  views: {
+    list: q<{ board: string }, ViewInfo[]>('views:list'),
+    save: m<
+      {
+        board: string;
+        view?: string | null;
+        name: string;
+        shared: boolean;
+        layout: ViewLayout;
+        group: ViewGroup;
+        mine: boolean;
+        assignee?: string | null;
+        priorities: Priority[];
+        label?: string | null;
+      },
+      string
+    >('views:save'),
+    remove: m<{ view: string }, null>('views:remove'),
   },
   voice: {
     join: m<{ room: string }, import('../call/media').Admission>('voice:join'),

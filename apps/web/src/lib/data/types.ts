@@ -198,6 +198,22 @@ export interface TaskHit extends TaskCard {
   statusName: string;
   category: StatusCategory;
 }
+export type ViewLayout = 'board' | 'list';
+export type ViewGroup = 'status' | 'assignee' | 'priority';
+/** A board's saved view: layout, grouping and a filter the client applies to the column feeds. */
+export interface ViewInfo {
+  _id: string;
+  board: string;
+  name: string;
+  shared: boolean;
+  layout: ViewLayout;
+  group: ViewGroup;
+  mine: boolean;
+  assignee?: string;
+  priorities: Priority[];
+  label?: string;
+  canEdit: boolean;
+}
 export interface TaskReference {
   message: MessageView;
   room: { _id: string; name: string; kind: RoomKind };

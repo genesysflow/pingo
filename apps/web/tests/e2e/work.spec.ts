@@ -340,7 +340,9 @@ test('a reload resets the prototype to its seed (hallway testers start fresh)', 
   await expect(page.getByRole('button', { name: /^FW-17 / })).toHaveCount(0);
 });
 
-test('`/task` creates a task from the composer, `#` links one, and link clicks open the peek', async ({ page }) => {
+test('`/task` creates a task from the composer, `#` links one, and link clicks open the peek', async ({
+  page,
+}) => {
   await page.goto('/');
   const input = page.getByRole('textbox', { name: 'Message design-studio' });
   await input.fill('/task Write the changelog');
@@ -402,4 +404,42 @@ test('multi-select: Ctrl-click or `x`, then move, prioritise or archive together
   await page.keyboard.press('Control+z');
   await expect(card('FW-2')).toBeVisible();
   await expect(card('FW-10')).toBeVisible();
+});
+
+test('views: saved tabs, List layout grouped and filtered, save and remove a view', async ({ page }) => {
+  await page.goto('/s/fieldwork/b/b-design');
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+  const tabs = page.getByRole('tablist', { name: 'Views' });
+  await expect(board.getByRole('button', { name: /^FW-1 / })).toBeVisible();
+  // A shared "My tasks" view keeps the board layout and shows only the viewer's cards.
+  await tabs.getByRole('tab', { name: 'My tasks' }).click();
+  await expect(board.getByRole('button', { name: /^FW-10 / })).toBeVisible();
+  await expect(board.getByRole('button', { name: /^FW-1 / })).toHaveCount(0);
+  // A personal list grouped by assignee, high priority and up.
+  await tabs.getByRole('tab', { name: 'Urgent list' }).click();
+  await expect(
+    board.getByRole('region', { name: 'Maya Chen' }).getByRole('button', { name: /^FW-2 / }),
+  ).toBeVisible();
+  await expect(board.getByRole('button', { name: /^FW-1 / })).toHaveCount(0);
+
+  // From "All tasks": List, filter by assignee, change a status inline, save it as a view.
+  await tabs.getByRole('tab', { name: 'All tasks' }).click();
+  await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'List' }).click();
+  await page.getByRole('combobox', { name: 'Filter by assignee' }).selectOption({ label: 'Sofia Reyes' });
+  await expect(board.getByRole('button', { name: /^FW-(1|9) / })).toHaveCount(2);
+  await expect(board.getByRole('button', { name: /^FW-2 / })).toHaveCount(0);
+  await board.getByRole('combobox', { name: 'Status of FW-1' }).selectOption({ label: 'Done' });
+  await expect(page.getByRole('status')).toContainText('Moved FW-1 to Done');
+  await expect(
+    board.getByRole('region', { name: 'Done' }).getByRole('button', { name: /^FW-1 / }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Save as view' }).click();
+  await page.getByRole('textbox', { name: 'View name' }).fill("Sofia's");
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(tabs.getByRole('tab', { name: "Sofia's" })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', { name: 'Save as view' })).toHaveCount(0);
+  await tabs.getByRole('button', { name: "Remove view Sofia's" }).click();
+  await expect(tabs.getByRole('tab', { name: "Sofia's" })).toHaveCount(0);
+  await expect(tabs.getByRole('tab', { name: 'All tasks' })).toHaveAttribute('aria-selected', 'true');
+  await expect(board.getByRole('button', { name: /^FW-2 / })).toBeVisible();
 });

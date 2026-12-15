@@ -72,6 +72,22 @@ export type DataModel = {
   "task_events": { task: Id<"tasks">, actor: Id<"_users">, kind: string, detail: string, };
   "task_settings": { space: Id<"spaces">, prefix: string, };
   "task_statuses": { board: Id<"boards">, name: string, category: StatusCategory, rank: string, };
+  "task_views": {
+    board: Id<"boards">,
+    /** `None`: shared with everyone who can read the board. */
+    owner: Id<"_users"> | null,
+    name: string,
+    layout: ViewLayout,
+    group: ViewGroup,
+    /** Only tasks assigned to whoever is looking ("My tasks" works as a shared view). */
+    mine: boolean,
+    assignee: Id<"_users"> | null,
+    /** Any of these; empty = any priority. */
+    priorities: Array<Priority>,
+    label: string | null,
+    rank: string,
+    createdBy: Id<"_users">,
+  };
   "tasks": {
     space: Id<"spaces">,
     board: Id<"boards">,
@@ -331,5 +347,24 @@ export type TaskLink = { task: Id<"tasks">, created: boolean, private: boolean, 
 export type Thread = { root: MessageView, replies: Array<MessageView>, };
 
 export type TypingUser = { user: Id<"_users">, name: string, };
+
+export type ViewGroup = "status" | "assignee" | "priority";
+
+export type ViewInfo = {
+  _id: Id<"task_views">,
+  board: Id<"boards">,
+  name: string,
+  shared: boolean,
+  layout: ViewLayout,
+  group: ViewGroup,
+  mine: boolean,
+  assignee?: Id<"_users">,
+  priorities: Array<Priority>,
+  label?: string,
+  /** May rename, change or remove it: its owner, or for a shared view, whoever manages the board. */
+  canEdit: boolean,
+};
+
+export type ViewLayout = "board" | "list";
 
 export type VoiceParticipant = { user: Id<"_users">, name: string, color: string, muted: boolean, deafened: boolean, sharingScreen: boolean, video: boolean, };

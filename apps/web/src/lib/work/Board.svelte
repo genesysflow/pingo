@@ -18,6 +18,9 @@
   } from '../data';
   import { between } from '../logic/rank';
   import ColumnFeed from './ColumnFeed.svelte';
+  import TaskList from './TaskList.svelte';
+  import ViewBar from './ViewBar.svelte';
+  import { defaultView, filtering, matches, type ViewState } from './views';
   import { workIcons } from './icons';
   import { workNav, workUi } from './ui.svelte';
 
@@ -51,6 +54,10 @@
   /** Card id → where the user just put it, until the server's columns show the same. */
   const moves = $state<Record<string, { status: string; rank: string }>>({});
   const byRank = (a: TaskCard, b: TaskCard) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
+  const me = useQuery(api.profiles.me);
+  /** The open view: a saved one (`viewId`) or "All tasks", possibly edited in the view bar. */
+  let view = $state<ViewState>(defaultView()),
+    viewId = $state<string | null>(null);
   const columns = $derived.by(() => {
     const all = new Map<string, TaskCard>();
     for (const c of board?.columns ?? [])
@@ -60,7 +67,9 @@
       }
     return (board?.columns ?? []).map((c) => ({
       ...c,
-      cards: [...all.values()].filter((t) => t.status === c._id).sort(byRank),
+      cards: [...all.values()]
+        .filter((t) => t.status === c._id && (embedded || matches(t, view, me.data?.user)))
+        .sort(byRank),
     }));
   });
   $effect(() => {
@@ -376,121 +385,135 @@
           ></label
         >{/if}
     </header>
-    <div class="work-board" class:dragging={drag !== null}>
-      {#each columns as col, c (col._id)}
-        <section class="work-column" aria-label={col.name}>
-          <h2 class="column-head">
-            {#if renaming === col._id}<!-- svelte-ignore a11y_autofocus --><input
-                class="column-name"
-                aria-label="Column name"
-                value={col.name}
-                autofocus
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                  if (e.key === 'Escape') renaming = null;
-                }}
-                onblur={(e) => {
-                  const name = e.currentTarget.value.trim();
-                  if (renaming === col._id && name && name !== col.name)
-                    updateColumn({ status: col._id, name }).catch((err) => say(errorMessage(err)));
-                  renaming = null;
-                }}
-              />{:else}<button
-                class="column-title"
-                title={board.canManage ? 'Rename column' : undefined}
-                ondblclick={() => board?.canManage && (renaming = col._id)}
-                onclick={() => !embedded && board?.canManage && (renaming = col._id)}>{col.name}</button
-              >{/if}<span class="count">{feeds[col._id]?.count ?? col.cards.length}</span>
-            {#if !embedded && board.canManage && !col.cards.length && columns.length > 1}<button
-                class="column-remove"
-                aria-label={`Remove column ${col.name}`}
-                onclick={() => removeColumn({ status: col._id }).catch((err) => say(errorMessage(err)))}
-                ><Icon name="close" size={13} /></button
-              >{/if}
-          </h2>
-          <div class="work-cards" bind:this={bodies[c]}>
-            {#each col.cards.filter((x) => x._id !== drag?.card._id) as card, i (card._id)}
-              {@const who = person(card.assignees[0])}
-              <div
-                data-id={card._id}
-                role="button"
-                class="work-card"
-                class:gap={drag?.target?.column === c && drag.target.index === i}
-                class:peeked={workUi.peek === card._id}
-                class:selected={selected.has(card._id)}
-                tabindex="0"
-                aria-label={`${card.key} ${card.title}${selected.has(card._id) ? ', selected' : ''}`}
-                animate:flip={{ duration: 160 }}
-                onpointerdown={(e) => down(e, card)}
-                onkeydown={(e) => keydown(e, card, c, i)}
-              >
-                <p>{card.title}</p>
-                <footer>
-                  <span class="key">{card.key}</span>
-                  {#if card.priority === 'high' || card.priority === 'urgent' || card.priority === 'medium'}<span
-                      class="prio"
-                      class:high={card.priority !== 'medium'}
-                      >{card.priority[0].toUpperCase() + card.priority.slice(1)}</span
-                    >{/if}
-                  {#each card.labels.slice(0, 2) as label}<span class="tag">#{label}</span>{/each}
-                  <span class="spacer"></span>
-                  {#if card.comments}<span class="comments" title={`${card.comments} comments`}
-                      ><Icon name="thread" size={12} />{card.comments}</span
-                    >{/if}
-                  {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}
-                </footer>
-              </div>
-            {/each}
-            {#if drag?.target?.column === c && drag.target.index >= col.cards.filter((x) => x._id !== drag?.card._id).length}
-              <div class="slot"></div>
-            {/if}
-            {#if board.canEdit}{#if adding === col._id}
-                <!-- svelte-ignore a11y_autofocus -->
-                <input
-                  class="quick-add"
-                  aria-label={`New task in ${col.name}`}
-                  placeholder="What needs doing?"
-                  maxlength="200"
+    {#if !embedded}<ViewBar {board} bind:view bind:viewId members={members.data ?? []} {say} />{/if}
+    {#if !embedded && view.layout === 'list'}<TaskList
+        {columns}
+        group={view.group}
+        members={members.data ?? []}
+        {selected}
+        canEdit={board.canEdit}
+        setStatus={(t, status) => {
+          const col = columns.find((c) => c._id === status);
+          if (!col || t.status === status) return;
+          say(`Moved ${t.key} to ${col.name}`, () => putBack(t, t.status, t.rank));
+          moveTask({ task: t._id, status }).catch((e) => say(errorMessage(e)));
+        }}
+      />{:else}
+      <div class="work-board" class:dragging={drag !== null} class:filtered={!embedded && filtering(view)}>
+        {#each columns as col, c (col._id)}
+          <section class="work-column" aria-label={col.name}>
+            <h2 class="column-head">
+              {#if renaming === col._id}<!-- svelte-ignore a11y_autofocus --><input
+                  class="column-name"
+                  aria-label="Column name"
+                  value={col.name}
                   autofocus
-                  bind:value={draft}
                   onkeydown={(e) => {
-                    if (e.key === 'Enter') add(col._id);
-                    if (e.key === 'Escape') {
-                      adding = null;
-                      draft = '';
-                    }
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    if (e.key === 'Escape') renaming = null;
                   }}
-                  onblur={() => add(col._id)}
-                />
-              {:else}
-                <button
-                  class="add-card"
-                  onclick={() => {
-                    adding = col._id;
-                    draft = '';
-                  }}><Icon name="plus" size={14} />Add task</button
+                  onblur={(e) => {
+                    const name = e.currentTarget.value.trim();
+                    if (renaming === col._id && name && name !== col.name)
+                      updateColumn({ status: col._id, name }).catch((err) => say(errorMessage(err)));
+                    renaming = null;
+                  }}
+                />{:else}<button
+                  class="column-title"
+                  title={board.canManage ? 'Rename column' : undefined}
+                  ondblclick={() => board?.canManage && (renaming = col._id)}
+                  onclick={() => !embedded && board?.canManage && (renaming = col._id)}>{col.name}</button
+                >{/if}<span class="count">{feeds[col._id]?.count ?? col.cards.length}</span>
+              {#if !embedded && board.canManage && !col.cards.length && columns.length > 1}<button
+                  class="column-remove"
+                  aria-label={`Remove column ${col.name}`}
+                  onclick={() => removeColumn({ status: col._id }).catch((err) => say(errorMessage(err)))}
+                  ><Icon name="close" size={13} /></button
+                >{/if}
+            </h2>
+            <div class="work-cards" bind:this={bodies[c]}>
+              {#each col.cards.filter((x) => x._id !== drag?.card._id) as card, i (card._id)}
+                {@const who = person(card.assignees[0])}
+                <div
+                  data-id={card._id}
+                  role="button"
+                  class="work-card"
+                  class:gap={drag?.target?.column === c && drag.target.index === i}
+                  class:peeked={workUi.peek === card._id}
+                  class:selected={selected.has(card._id)}
+                  tabindex="0"
+                  aria-label={`${card.key} ${card.title}${selected.has(card._id) ? ', selected' : ''}`}
+                  animate:flip={{ duration: 160 }}
+                  onpointerdown={(e) => down(e, card)}
+                  onkeydown={(e) => keydown(e, card, c, i)}
                 >
-              {/if}{/if}
-          </div>
-        </section>
-      {/each}
-      {#if !embedded && board.canManage}<div class="new-column">
-          {#if newColumn !== null}<!-- svelte-ignore a11y_autofocus --><input
-              aria-label="New column name"
-              placeholder="Column name"
-              maxlength="32"
-              autofocus
-              bind:value={newColumn}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') columnAdd();
-                if (e.key === 'Escape') newColumn = null;
-              }}
-              onblur={columnAdd}
-            />{:else}<button class="add-card" onclick={() => (newColumn = '')}
-              ><Icon name="plus" size={14} />Add column</button
-            >{/if}
-        </div>{/if}
-    </div>
+                  <p>{card.title}</p>
+                  <footer>
+                    <span class="key">{card.key}</span>
+                    {#if card.priority === 'high' || card.priority === 'urgent' || card.priority === 'medium'}<span
+                        class="prio"
+                        class:high={card.priority !== 'medium'}
+                        >{card.priority[0].toUpperCase() + card.priority.slice(1)}</span
+                      >{/if}
+                    {#each card.labels.slice(0, 2) as label}<span class="tag">#{label}</span>{/each}
+                    <span class="spacer"></span>
+                    {#if card.comments}<span class="comments" title={`${card.comments} comments`}
+                        ><Icon name="thread" size={12} />{card.comments}</span
+                      >{/if}
+                    {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}
+                  </footer>
+                </div>
+              {/each}
+              {#if drag?.target?.column === c && drag.target.index >= col.cards.filter((x) => x._id !== drag?.card._id).length}
+                <div class="slot"></div>
+              {/if}
+              {#if board.canEdit}{#if adding === col._id}
+                  <!-- svelte-ignore a11y_autofocus -->
+                  <input
+                    class="quick-add"
+                    aria-label={`New task in ${col.name}`}
+                    placeholder="What needs doing?"
+                    maxlength="200"
+                    autofocus
+                    bind:value={draft}
+                    onkeydown={(e) => {
+                      if (e.key === 'Enter') add(col._id);
+                      if (e.key === 'Escape') {
+                        adding = null;
+                        draft = '';
+                      }
+                    }}
+                    onblur={() => add(col._id)}
+                  />
+                {:else}
+                  <button
+                    class="add-card"
+                    onclick={() => {
+                      adding = col._id;
+                      draft = '';
+                    }}><Icon name="plus" size={14} />Add task</button
+                  >
+                {/if}{/if}
+            </div>
+          </section>
+        {/each}
+        {#if !embedded && board.canManage}<div class="new-column">
+            {#if newColumn !== null}<!-- svelte-ignore a11y_autofocus --><input
+                aria-label="New column name"
+                placeholder="Column name"
+                maxlength="32"
+                autofocus
+                bind:value={newColumn}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') columnAdd();
+                  if (e.key === 'Escape') newColumn = null;
+                }}
+                onblur={columnAdd}
+              />{:else}<button class="add-card" onclick={() => (newColumn = '')}
+                ><Icon name="plus" size={14} />Add column</button
+              >{/if}
+          </div>{/if}
+      </div>{/if}
   </div>{:else if info.error}<div class="empty-state">
     <h2>This board isn't available</h2>
     <p>{errorMessage(info.error)}</p>

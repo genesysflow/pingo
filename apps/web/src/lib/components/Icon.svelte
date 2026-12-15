@@ -76,6 +76,7 @@
     FileText,
     SquareCheckBig,
     NotebookPen,
+    List,
   } from '@lucide/svelte';
   const icons = {
     hash: Hash,
@@ -155,6 +156,7 @@
     page: FileText,
     task: SquareCheckBig,
     notes: NotebookPen,
+    list: List,
   };
   let {
     name,

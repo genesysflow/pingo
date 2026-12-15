@@ -34,6 +34,7 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 mod typing;
+mod views;
 mod voice;
 
 use rxferrix::RxFerrix;

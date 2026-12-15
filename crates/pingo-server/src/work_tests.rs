@@ -3,6 +3,7 @@ use super::*;
 use crate::boards::{self, BoardInfo, StatusCategory};
 use crate::migrations;
 use crate::tasks::{self, Priority};
+use crate::views::{self, ViewGroup, ViewLayout};
 use rxferrix::migrations::RunOptions;
 
 async fn board(f: &Fixture, who: Id<User>, name: &str, room: Option<Id<Room>>) -> BoardInfo {
@@ -880,5 +881,95 @@ async fn bulk_edits_keep_order_and_stay_on_one_board() {
         f.t.as_user(f.bob)
             .mutation::<tasks::moveMany>((vec![ids[2]], Some(todo), None, None, None))
             .await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+}
+
+async fn save_view(
+    f: &Fixture,
+    b: &BoardInfo,
+    who: Id<User>,
+    view: Option<Id<views::TaskView>>,
+    name: &str,
+    shared: bool,
+) -> rxferrix::Result<Id<views::TaskView>> {
+    f.t.as_user(who)
+        .mutation::<views::save>((
+            b.board.id,
+            view,
+            name.into(),
+            shared,
+            ViewLayout::List,
+            ViewGroup::Assignee,
+            true,
+            None,
+            vec![Priority::High, Priority::High, Priority::Urgent],
+            Some("#Bug".into()),
+        ))
+        .await
+}
+async fn view_names(f: &Fixture, b: &BoardInfo, who: Id<User>) -> Vec<(String, bool, bool)> {
+    f.t.as_user(who)
+        .query::<views::list>((b.board.id,))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|v| (v.name, v.shared, v.can_edit))
+        .collect()
+}
+
+#[tokio::test]
+async fn views_are_personal_or_shared_by_board_managers() {
+    let f = fixture().await;
+    let b = board(&f, f.ann, "Design", None).await;
+    let mine = save_view(&f, &b, f.ann, None, "  Ann's   bugs ", false)
+        .await
+        .unwrap();
+    let team = save_view(&f, &b, f.ann, None, "Team", true).await.unwrap();
+    let bobs = save_view(&f, &b, f.bob, None, "Bob's", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        view_names(&f, &b, f.ann).await,
+        [
+            ("Ann's bugs".into(), false, true),
+            ("Team".into(), true, true)
+        ]
+    );
+    assert_eq!(
+        view_names(&f, &b, f.bob).await,
+        [("Team".into(), true, false), ("Bob's".into(), false, true)]
+    );
+    let v =
+        f.t.as_user(f.ann)
+            .query::<views::list>((b.board.id,))
+            .await
+            .unwrap();
+    assert_eq!(
+        (v[0].priorities.clone(), v[0].label.as_deref(), v[0].mine),
+        (vec![Priority::High, Priority::Urgent], Some("bug"), true)
+    );
+    // Bob has EDIT_WORK but doesn't manage Ann's board: no shared views, and Ann's own are out of reach.
+    let err = save_view(&f, &b, f.bob, None, "Ours", true).await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    let err = save_view(&f, &b, f.bob, Some(team), "Ours", false).await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    let err = save_view(&f, &b, f.bob, Some(mine), "Mine now", false).await;
+    assert_eq!(code(err.unwrap_err()), "not_found");
+    let err = f.t.as_user(f.bob).mutation::<views::remove>((team,)).await;
+    assert_eq!(code(err.unwrap_err()), "forbidden");
+    // Owners and managers change theirs.
+    save_view(&f, &b, f.ann, Some(team), "Everyone", true)
+        .await
+        .unwrap();
+    f.t.as_user(f.bob)
+        .mutation::<views::remove>((bobs,))
+        .await
+        .unwrap();
+    assert_eq!(
+        view_names(&f, &b, f.bob).await,
+        [("Everyone".into(), true, false)]
+    );
+    // Eve isn't in the space at all.
+    let err = f.t.as_user(f.eve).query::<views::list>((b.board.id,)).await;
     assert_eq!(code(err.unwrap_err()), "forbidden");
 }

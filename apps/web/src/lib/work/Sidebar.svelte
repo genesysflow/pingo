@@ -77,6 +77,7 @@
   });
 </script>
 
+<div class="section-label"><span>Work</span></div>
 <nav class="room-list" aria-label="Work">
   <button
     class="room-link"
