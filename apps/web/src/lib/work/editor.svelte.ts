@@ -84,7 +84,7 @@ const taskRef = (work: Work) =>
       const t = work.task(id);
       if (!t) return void dom.replaceChildren(el('span', 'task-chip-title', 'Deleted task'));
       const col = work.status(t);
-      const done = col.category === 'done';
+      const done = col.category === 'done' || col.category === 'canceled';
       dom.replaceChildren(
         el('span', `task-chip-box${done ? ' done' : ''}`, done ? '✓' : ''),
         el('span', 'task-chip-key', work.key(t)),
@@ -110,7 +110,7 @@ const pageRef = (work: Work) =>
   });
 
 /** A live board inside a page: the real Board component, so drag, peek and quick-add all work here. */
-const boardEmbed = (work: Work) =>
+const boardEmbed = () =>
   Node.create({
     name: 'boardEmbed',
     group: 'block',
@@ -142,7 +142,7 @@ const boardEmbed = (work: Work) =>
         dom.contentEditable = 'false';
         const app = mount(Board, {
           target: dom,
-          props: { work, id: node.attrs.id as string, embedded: true },
+          props: { id: node.attrs.id as string, embedded: true },
         });
         return {
           dom,
@@ -302,7 +302,7 @@ export function startPageEditor(o: PageEditorOptions) {
       Collaboration.configure({ document: doc }),
       taskRef(o.work),
       pageRef(o.work),
-      boardEmbed(o.work),
+      boardEmbed(),
     ],
     editorProps: { attributes: { 'aria-label': 'Page content', class: 'page-prose' } },
     onCreate: ({ editor }) => {

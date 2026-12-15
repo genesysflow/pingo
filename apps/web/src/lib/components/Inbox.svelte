@@ -4,8 +4,16 @@
   import Avatar from './Avatar.svelte';
   import Markdown from './Markdown.svelte';
   import Icon from './Icon.svelte';
-  let { open }: { open: (room: string, thread?: string) => void } = $props();
-  const items = useQuery(api.inbox.list),
+  let {
+    open,
+    openTask,
+  }: {
+    open: (room: string, thread?: string) => void;
+    /** Task comments open the task's peek: its discussion room has no place of its own in the app. */
+    openTask: (task: string) => void;
+  } = $props();
+  // The count always included task comments, so the list does too.
+  const items = useQuery(api.inbox.list, () => ({ includeWork: true })),
     count = useQuery(api.inbox.count),
     done = useMutation(api.inbox.markDone),
     allDone = useMutation(api.inbox.markAllDone);
@@ -24,7 +32,8 @@
     ),
   );
   function jump(i: InboxItem) {
-    open(i.message.room, i.message.threadRoot);
+    if (i.task) openTask(i.task._id);
+    else open(i.message.room, i.message.threadRoot);
   }
   function keydown(e: KeyboardEvent) {
     if (
@@ -71,17 +80,27 @@
         <div class="inbox-card-top">
           <span class="inbox-kind {item.kind}"
             ><Icon
-              name={item.kind === 'mention' ? 'bell' : item.kind === 'reply' ? 'thread' : 'mail'}
+              name={item.task
+                ? 'task'
+                : item.kind === 'mention'
+                  ? 'bell'
+                  : item.kind === 'reply'
+                    ? 'thread'
+                    : 'mail'}
               size={13}
-            />{item.kind === 'mention'
-              ? 'Mention'
-              : item.kind === 'reply'
-                ? 'Thread reply'
-                : 'Direct message'}</span
+            />{item.task
+              ? 'Task comment'
+              : item.kind === 'mention'
+                ? 'Mention'
+                : item.kind === 'reply'
+                  ? 'Thread reply'
+                  : 'Direct message'}</span
           ><span
-            >{item.room.kind === 'dm'
-              ? item.message.author.name
-              : `${item.space?.name ?? ''} · #${item.room.name}`}<time
+            >{item.task
+              ? `${item.space?.name ?? ''} · ${item.task.key} ${item.task.title}`
+              : item.room.kind === 'dm'
+                ? item.message.author.name
+                : `${item.space?.name ?? ''} · #${item.room.name}`}<time
               >{formatTime(item.message._creationTime)}</time
             ></span
           >
@@ -107,7 +126,10 @@
             id={`inbox-${i}`}
             onfocus={() => (selected = i)}
             onclick={() => jump(item)}
-            >{item.kind === 'reply' ? 'Open thread' : 'Open'}<Icon name="arrowRight" size={14} /></button
+            >{item.task ? 'Open task' : item.kind === 'reply' ? 'Open thread' : 'Open'}<Icon
+              name="arrowRight"
+              size={14}
+            /></button
           ><button
             class="button small"
             onclick={() => done({ item: item._id }).catch((e) => (error = errorMessage(e)))}
@@ -119,7 +141,7 @@
         <h2>{filter === 'All' ? 'You’re all caught up' : 'Nothing here'}</h2>
         <p>
           {filter === 'All'
-            ? 'Mentions, thread replies and direct messages land here.'
+            ? 'Mentions, thread replies, direct messages and comments on your tasks land here.'
             : `No ${filter.toLowerCase()} to review.`}
         </p>
         <button class="button" onclick={() => open(isDemo ? 'design' : '')}>Back to rooms</button>

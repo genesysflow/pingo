@@ -622,7 +622,9 @@ async fn task_comments_live_in_a_hidden_discussion_room() {
             .query::<tasks::get>((t.id,))
             .await
             .unwrap();
-    assert_eq!((detail.discussion, detail.comments), (Some(room), 1));
+    assert_eq!((detail.discussion, detail.card.comments), (Some(room), 1));
+    // The board card shows the count too.
+    assert_eq!(column(&f, f.bob, &b, 0).await.cards[0].comments, 1);
     // Ann created the task, so the comment reaches her inbox, with the task attached.
     let inbox =
         f.t.as_user(f.ann)
@@ -691,7 +693,7 @@ async fn messages_show_chips_for_linked_and_created_tasks() {
             .clone();
     let b = board(&f, f.ann, "Design", None).await;
     let t = task(&f, f.ann, &b, "Pick colors").await;
-    let body = format!("Done with [{}](/s/{slug}/t/{})?", t.key, t.key);
+    let body = format!("Done with [{}](/s/{}/t/{})?", t.key, f.space, t.key);
     let m = send(&f, f.bob, &body).await;
     let page =
         f.t.as_user(f.ann)
@@ -710,6 +712,8 @@ async fn messages_show_chips_for_linked_and_created_tasks() {
     );
     assert!(!links[0].created && !links[0].private);
     // Turning a message into a task links them both ways.
+    // Links typed by hand with the slug work too.
+    let by_slug = send(&f, f.ann, &format!("/s/{slug}/t/{}", t.key)).await;
     let ask = send(&f, f.bob, "Someone should fix the login bug. Soon.").await;
     let made =
         f.t.as_user(f.ann)
@@ -739,18 +743,21 @@ async fn messages_show_chips_for_linked_and_created_tasks() {
             .query::<tasks::references>((t.id,))
             .await
             .unwrap();
-    assert_eq!((refs.len(), refs[0].message.id), (1, m));
+    let ids: Vec<_> = refs.iter().map(|r| r.message.id).collect();
+    assert_eq!(ids, [by_slug, m]);
     // Editing the link away drops the chip; the "created" link stays.
     f.t.as_user(f.bob)
         .mutation::<messages::edit>((m, "never mind".into()))
         .await
         .unwrap();
-    assert!(
+    let refs =
         f.t.as_user(f.bob)
             .query::<tasks::references>((t.id,))
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap();
+    assert_eq!(
+        refs.iter().map(|r| r.message.id).collect::<Vec<_>>(),
+        [by_slug]
     );
     // A task on a board the reader can't see shows as private, without its title.
     let secret = private_room(&f).await;

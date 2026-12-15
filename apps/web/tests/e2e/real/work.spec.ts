@@ -1,0 +1,91 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { signup, createSpace, invite, accept, send } from './helpers';
+
+async function dragTo(page: Page, card: Locator, column: Locator) {
+  const from = (await card.boundingBox())!;
+  const to = (await column.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 3 });
+  await page.mouse.move(to.x + to.width / 2, to.y + 60, { steps: 12 });
+  await page.mouse.up();
+}
+
+test('boards and tasks on the real server: create, drag, task from a message, chip, comment, My work', async ({
+  browser,
+}) => {
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  const [alice, bob] = await Promise.all(contexts.map((context) => context.newPage()));
+  const errors: string[] = [];
+  for (const page of [alice, bob]) page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await signup(alice, 'WorkAlice');
+    await signup(bob, 'WorkBob');
+    await createSpace(alice);
+    await accept(bob, await invite(alice));
+
+    // A board homed in #general: three default columns, quick add, drag with undo.
+    await alice.getByRole('tab', { name: 'Board' }).click();
+    await alice.getByRole('button', { name: 'Create a board' }).click();
+    const board = alice.getByRole('region', { name: 'Board', exact: true });
+    await expect(alice.getByRole('textbox', { name: 'Board name' })).toHaveValue('general');
+    const todo = board.getByRole('region', { name: 'To do' }),
+      doing = board.getByRole('region', { name: 'In progress' });
+    await todo.getByRole('button', { name: 'Add task' }).click();
+    await alice.keyboard.type('Draft the launch post');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.press('Escape');
+    const card = board.getByRole('button', { name: /^[A-Z0-9]+-1 Draft the launch post/ });
+    await expect(todo.getByRole('button', { name: /-1 Draft/ })).toBeVisible();
+    await dragTo(alice, card, doing);
+    await expect(doing.getByRole('button', { name: /-1 Draft/ })).toBeVisible();
+    await alice.reload();
+    await expect(doing.getByRole('button', { name: /-1 Draft/ })).toBeVisible();
+
+    // Bob sees the same board live, through the room's Board tab.
+    await bob.getByRole('tab', { name: 'Board' }).click();
+    await expect(
+      bob.getByRole('region', { name: 'In progress' }).getByRole('button', { name: /-1 Draft/ }),
+    ).toBeVisible();
+
+    // Create a task from Bob's message: it lands on #general's board and the message shows a chip.
+    await bob.getByRole('tab', { name: 'Chat' }).click();
+    await send(bob, 'We should add screenshots. The old ones are stale.');
+    const message = alice.getByRole('article').filter({ hasText: 'We should add screenshots' });
+    await alice.getByRole('tab', { name: 'Chat' }).click();
+    await message.hover();
+    await message.getByRole('button', { name: 'Create task', exact: true }).click();
+    const panel = alice.getByRole('complementary', { name: /^Task [A-Z0-9]+-2$/ });
+    await expect(panel.getByRole('textbox', { name: 'Task title' })).toHaveValue(
+      'We should add screenshots.',
+    );
+    await expect(message.locator('.work-chip')).toContainText('-2');
+    await expect(
+      bob.getByRole('article').filter({ hasText: 'We should add screenshots' }).locator('.work-chip'),
+    ).toContainText('We should add screenshots.');
+
+    // Assign Bob and comment: the comment reaches Bob's inbox, and the task shows in his My work.
+    await panel.getByRole('combobox', { name: 'Assignee' }).selectOption({ label: 'WorkBob' });
+    await panel.getByRole('button', { name: 'Write a comment…' }).click();
+    const comment = panel.getByRole('textbox', { name: /discussion$/ });
+    await expect(comment).toBeFocused();
+    await comment.fill('Can you take this one?');
+    await comment.press('Enter');
+    await expect(panel.getByRole('article').filter({ hasText: 'Can you take this one?' })).toBeVisible();
+    await bob.getByRole('button', { name: 'My work' }).click();
+    await expect(bob.getByRole('button', { name: /-2 We should add screenshots/ })).toBeVisible();
+    await bob.getByRole('button', { name: 'Inbox', exact: true }).first().click();
+    await expect(bob.locator('.inbox-card').filter({ hasText: 'Can you take this one?' })).toBeVisible();
+    await bob
+      .locator('.inbox-card')
+      .filter({ hasText: 'Can you take this one?' })
+      .getByRole('button', { name: 'Open task' })
+      .click();
+    await expect(
+      bob.getByRole('complementary', { name: /^Task [A-Z0-9]+-2$/ }).getByRole('article'),
+    ).toContainText('Can you take this one?');
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});

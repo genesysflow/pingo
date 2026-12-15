@@ -92,15 +92,18 @@
             ><Icon name="download" /></a
           >{/if}
       {/each}
-      {#if isDemo && workUi.store?.chips[m._id]}{@const chip = workUi.store.chips[m._id]}{@const t =
-          chip.kind === 'task' ? workUi.store.task(chip.id) : undefined}{@const p =
-          chip.kind === 'page' ? workUi.store.page(chip.id) : undefined}{#if t}<button
-            class="work-chip"
-            onclick={() => (workUi.peek = t.id)}
-            ><Icon name="task" size={14} /><span class="work-chip-key">{workUi.store.key(t)}</span><span
-              class="work-chip-title">{t.title}</span
-            ><span class="work-chip-status">{workUi.store.status(t).name}</span></button
-          >{:else if p}<button class="work-chip" onclick={() => workNav.go({ kind: 'page', id: p.id })}
+      {#each m.links ?? [] as l (l.task)}<button
+          class="work-chip"
+          class:closed={l.category === 'done' || l.category === 'canceled'}
+          disabled={l.private}
+          onclick={() => (workUi.peek = l.task)}
+          ><Icon name="task" size={14} />{#if l.private}<span class="work-chip-title muted">Private task</span
+            >{:else}<span class="work-chip-key">{l.key}</span><span class="work-chip-title">{l.title}</span
+            ><span class="work-chip-status">{l.statusName}</span>{/if}</button
+        >{/each}
+      {#if isDemo && workUi.store?.chips[m._id]?.kind === 'page'}{@const p = workUi.store.page(
+          workUi.store.chips[m._id].id,
+        )}{#if p}<button class="work-chip" onclick={() => workNav.go({ kind: 'page', id: p.id })}
             ><Icon name="page" size={14} /><span class="work-chip-title">{p.title || 'Untitled'}</span
             ></button
           >{/if}{/if}
@@ -162,10 +165,10 @@
   {#if !m.deleted && !editing}<div class="message-tools">
       <button aria-label="React to message" onclick={() => (picker = !picker)}
         ><Icon name="smile" size={16} /></button
-      >{#if isDemo && workUi.store}<button
+      >{#if !m.links?.some((l) => l.created)}<button
           aria-label="Create task"
           title="Create task"
-          onclick={() => (workUi.peek = workUi.store!.createFromMessage(m).id)}
+          onclick={() => workNav.createFromMessage(m).catch((e) => (error = errorMessage(e)))}
           ><Icon name="task" size={16} /></button
         >{/if}{#if onThread}<button aria-label="Reply in thread" onclick={() => onThread?.(m._id)}
           ><Icon name="thread" size={16} /></button

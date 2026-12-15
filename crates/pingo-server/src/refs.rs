@@ -52,7 +52,7 @@ pub fn task_key(t: Id<Task>) -> String {
     format!("t:{t}")
 }
 
-/// `(space slug, task number)` for every `/s/<slug>/t/<PREFIX>-<n>` in the text, in order, deduplicated.
+/// `(space id or slug, task number)` for every `/s/<slug>/t/<PREFIX>-<n>` in the text, in order, deduplicated.
 pub fn task_links(body: &str) -> Vec<(String, u32)> {
     let mut out: Vec<(String, u32)> = Vec::new();
     let mut rest = body;
@@ -86,13 +86,22 @@ pub fn task_links(body: &str) -> Vec<(String, u32)> {
     out
 }
 
-async fn resolve(db: &QueryDb, slug: &str, number: u32) -> Result<Option<Doc<Task>>> {
-    let Some(space) = db
-        .query::<Space>()
-        .with_index(Space::by_slug, |q| q.eq(Space::slug, slug.to_owned()))
-        .first()
-        .await?
-    else {
+/// The app's routes carry the space id; links typed by hand may use the slug. Either works.
+async fn resolve(db: &QueryDb, segment: &str, number: u32) -> Result<Option<Doc<Task>>> {
+    let by_id = match segment.parse::<Id<Space>>() {
+        Ok(id) => db.get(id).await.ok().flatten(),
+        Err(_) => None,
+    };
+    let space = match by_id {
+        Some(s) => Some(s),
+        None => {
+            db.query::<Space>()
+                .with_index(Space::by_slug, |q| q.eq(Space::slug, segment.to_owned()))
+                .first()
+                .await?
+        }
+    };
+    let Some(space) = space else {
         return Ok(None);
     };
     db.query::<Task>()

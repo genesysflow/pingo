@@ -1,0 +1,648 @@
+// Demo-mode boards and tasks, with the same paths and shapes as pingo-server (docs/API.md). Rules follow the
+// server where the UI can notice: keys per space, intake columns, moving between boards, private placeholders.
+import { between } from '../logic/rank';
+import type {
+  BoardInfo,
+  BoardSummary,
+  ColumnCards,
+  ColumnInfo,
+  MessageView,
+  Priority,
+  Room,
+  StatusCategory,
+  TaskCard,
+  TaskDetail,
+  TaskEventView,
+  TaskHit,
+  TaskLink,
+  TaskReference,
+} from './types';
+
+type Args = Record<string, unknown>;
+interface Board {
+  _id: string;
+  space: string;
+  name: string;
+  icon: string;
+  room?: string;
+  intake?: string;
+  rank: string;
+  archived: boolean;
+}
+interface Column extends ColumnInfo {
+  board: string;
+}
+interface Task {
+  _id: string;
+  space: string;
+  board: string;
+  number: number;
+  title: string;
+  status: string;
+  rank: string;
+  doneAt?: number;
+  priority: Priority;
+  due?: number;
+  labels: string[];
+  assignees: string[];
+  createdBy: string;
+  createdAt: number;
+  sourceMessage?: string;
+  discussion?: string;
+  archived: boolean;
+  events: TaskEventView[];
+}
+interface Ref {
+  source: string;
+  target: string;
+  kind: 'link' | 'created';
+}
+/** What the work mock needs from the rest of the mock backend. */
+export interface Host {
+  me: string;
+  rooms: Room[];
+  messages: MessageView[];
+  spaceSlug(space: string): string | undefined;
+  spaceBySlug(slug: string): string | undefined;
+}
+
+const DAY = 86_400_000;
+const closed = (c: StatusCategory) => c === 'done' || c === 'canceled';
+const byRank = <T extends { rank: string }>(a: T, b: T) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
+const fail = (message: string): never => {
+  throw new Error(message);
+};
+
+export class WorkMock {
+  boards: Board[] = [];
+  columns: Column[] = [];
+  tasks: Task[] = [];
+  refs: Ref[] = [];
+  prefixes: Record<string, string> = { fieldwork: 'FW' };
+  counters: Record<string, number> = {};
+
+  constructor(private host: Host) {
+    this.seed(Date.now());
+  }
+
+  private seed(now: number) {
+    const board = (
+      id: string,
+      name: string,
+      icon: string,
+      room: string | undefined,
+      cols: [string, string, StatusCategory][],
+      intake?: string,
+    ) => {
+      this.boards.push({
+        _id: id,
+        space: 'fieldwork',
+        name,
+        icon,
+        room,
+        rank: between(this.boards.at(-1)?.rank, undefined)!,
+        archived: false,
+        intake: `${id}-${intake ?? cols[0][0]}`,
+      });
+      let rank: string | undefined;
+      for (const [cid, cname, category] of cols) {
+        rank = between(rank, undefined)!;
+        this.columns.push({ _id: `${id}-${cid}`, board: id, name: cname, category, rank });
+      }
+    };
+    board(
+      'b-design',
+      'Design',
+      '🎨',
+      'design',
+      [
+        ['backlog', 'Backlog', 'todo'],
+        ['todo', 'To do', 'todo'],
+        ['doing', 'Doing', 'doing'],
+        ['review', 'Review', 'doing'],
+        ['done', 'Done', 'done'],
+      ],
+      'todo',
+    );
+    board('b-release', 'Releases', '🚀', 'build', [
+      ['todo', 'To do', 'todo'],
+      ['progress', 'In progress', 'doing'],
+      ['testing', 'Testing', 'doing'],
+      ['shipped', 'Shipped', 'done'],
+    ]);
+    board(
+      'b-roadmap',
+      'Roadmap',
+      '🗺️',
+      undefined,
+      [
+        ['later', 'Later', 'todo'],
+        ['next', 'Next', 'todo'],
+        ['now', 'Now', 'doing'],
+        ['shipped', 'Shipped', 'done'],
+      ],
+      'next',
+    );
+    const rows: [string, string, string, string | undefined, Priority][] = [
+      ['Softer palette for empty states', 'b-design', 'doing', 'sofia', 'medium'],
+      ['Make joining a call feel like pulling up a chair', 'b-design', 'todo', 'maya', 'high'],
+      ['Connection indicator copy: Great, OK, Poor', 'b-release', 'testing', 'leo', 'low'],
+      ['Release notes for 0.1.8', 'b-release', 'todo', 'jules', 'low'],
+      ['Onboarding checklist for new spaces', 'b-roadmap', 'next', 'noah', 'none'],
+      ['Lounge: soften the spatial falloff', 'b-design', 'doing', 'leo', 'medium'],
+      ['Dark mode contrast pass', 'b-design', 'done', 'ava', 'low'],
+      ['Fix the flaky upload test on CI', 'b-release', 'progress', 'jules', 'high'],
+      ['Pick a typeface for headings', 'b-design', 'review', 'sofia', 'none'],
+      ['Friday demo: the new direction', 'b-design', 'todo', 'you', 'medium'],
+      ['Collect references for illustrations', 'b-design', 'backlog', 'maya', 'none'],
+      ['Ship desktop auto-update', 'b-release', 'shipped', 'leo', 'medium'],
+      ['Empty state for a brand new room', 'b-design', 'backlog', undefined, 'none'],
+      ['Tasks and docs in Pingo', 'b-roadmap', 'now', 'you', 'high'],
+      ['One-click self-hosting', 'b-roadmap', 'next', 'jules', 'low'],
+      ['Mobile app', 'b-roadmap', 'later', undefined, 'none'],
+    ];
+    rows.forEach(([title, board, column, assignee, priority], i) => {
+      const status = `${board}-${column}`;
+      const cat = this.column(status).category;
+      this.tasks.push({
+        _id: `t${i + 1}`,
+        space: 'fieldwork',
+        board,
+        number: i + 1,
+        title,
+        status,
+        rank: between(this.cards(board, status).at(-1)?.rank, undefined)!,
+        doneAt: closed(cat) ? now - DAY : undefined,
+        priority,
+        labels: [],
+        assignees: assignee ? [assignee] : [],
+        createdBy: 'maya',
+        createdAt: now - (20 - i) * DAY,
+        archived: false,
+        events: [],
+      });
+    });
+    this.counters.fieldwork = rows.length + 1;
+  }
+
+  // Lookups
+
+  private board(id: string) {
+    return this.boards.find((b) => b._id === id && !b.archived) ?? fail('Board no longer exists');
+  }
+  private column(id: string) {
+    return this.columns.find((c) => c._id === id) ?? fail('Column no longer exists');
+  }
+  private task(id: string) {
+    return this.tasks.find((t) => t._id === id) ?? fail('Task no longer exists');
+  }
+  private columnsOf(board: string) {
+    return this.columns.filter((c) => c.board === board).sort(byRank);
+  }
+  private cards(board: string, status: string) {
+    return this.tasks.filter((t) => t.board === board && t.status === status && !t.archived).sort(byRank);
+  }
+  /** A board whose home room is gone is hidden, as on the server. */
+  private readable(b: Board) {
+    if (!b.room) return true;
+    const room = this.host.rooms.find((r) => r._id === b.room);
+    return !!room;
+  }
+  key(t: Task) {
+    return `${this.prefixes[t.space] ?? 'T'}-${t.number}`;
+  }
+  private card(t: Task): TaskCard {
+    return {
+      _id: t._id,
+      key: this.key(t),
+      number: t.number,
+      board: t.board,
+      status: t.status,
+      rank: t.rank,
+      title: t.title,
+      priority: t.priority,
+      due: t.due,
+      labels: [...t.labels],
+      assignees: [...t.assignees],
+      doneAt: t.doneAt,
+      comments: t.discussion ? this.host.messages.filter((m) => m.room === t.discussion).length : 0,
+    };
+  }
+  private summary(b: Board): BoardSummary {
+    return { _id: b._id, space: b.space, name: b.name, icon: b.icon, room: b.room, rank: b.rank };
+  }
+  private hit(t: Task): TaskHit {
+    const b = this.board(t.board),
+      s = this.column(t.status);
+    return {
+      ...this.card(t),
+      space: t.space,
+      boardName: b.name,
+      boardIcon: b.icon,
+      statusName: s.name,
+      category: s.category,
+    };
+  }
+  private log(t: Task, kind: string, detail = '') {
+    t.events.unshift({ actor: this.host.me, kind, detail, at: Date.now() });
+    t.events.length = Math.min(t.events.length, 20);
+  }
+  private edge(board: string, status: Column) {
+    const cards = this.cards(board, status._id);
+    return closed(status.category)
+      ? between(undefined, cards[0]?.rank)!
+      : between(cards.at(-1)?.rank, undefined)!;
+  }
+  private place(t: Task, to: Column, rank: string) {
+    const from = this.column(t.status);
+    if (to._id !== t.status) {
+      if (closed(to.category) !== closed(from.category))
+        t.doneAt = closed(to.category) ? Date.now() : undefined;
+      this.log(t, 'status', to.name);
+    }
+    t.status = to._id;
+    t.rank = rank;
+  }
+
+  // Links (refs)
+
+  /** Replaces a message's `link` refs with the tasks its text links to now. */
+  indexMessage(message: string, body: string) {
+    this.refs = this.refs.filter((r) => !(r.source === message && r.kind === 'link'));
+    for (const [, slug, n] of body.matchAll(/\/s\/([\w-]{1,64})\/t\/[A-Za-z0-9]+-(\d+)/g)) {
+      const space = this.host.spaceBySlug(slug);
+      const t = this.tasks.find((t) => t.space === space && t.number === Number(n));
+      if (t && !this.refs.some((r) => r.source === message && r.target === t._id))
+        this.refs.push({ source: message, target: t._id, kind: 'link' });
+    }
+  }
+  links(message: string): TaskLink[] | undefined {
+    const out: TaskLink[] = [];
+    for (const r of this.refs.filter((r) => r.source === message)) {
+      const existing = out.find((l) => l.task === r.target);
+      if (existing) {
+        existing.created ||= r.kind === 'created';
+        continue;
+      }
+      const t = this.tasks.find((t) => t._id === r.target);
+      if (!t) continue;
+      const b = this.boards.find((b) => b._id === t.board && !b.archived);
+      const s = this.columns.find((c) => c._id === t.status);
+      out.push(
+        b && s && !t.archived && this.readable(b)
+          ? {
+              task: t._id,
+              created: r.kind === 'created',
+              private: false,
+              key: this.key(t),
+              title: t.title,
+              statusName: s.name,
+              category: s.category,
+              assignees: [...t.assignees],
+            }
+          : { task: t._id, created: r.kind === 'created', private: true, assignees: [] },
+      );
+    }
+    return out.length ? out : undefined;
+  }
+
+  // Dispatch
+
+  handles(path: string) {
+    return path.startsWith('boards:') || path.startsWith('tasks:');
+  }
+
+  query(path: string, a: Args): unknown {
+    switch (path) {
+      case 'boards:list':
+        return this.boards
+          .filter((b) => b.space === a.space && !b.archived && this.readable(b))
+          .sort(byRank)
+          .map((b) => this.summary(b));
+      case 'boards:get': {
+        const b = this.board(a.board as string);
+        return {
+          ...this.summary(b),
+          intake: b.intake,
+          columns: this.columnsOf(b._id).map(({ board: _, ...c }) => c),
+          canManage: true,
+          canEdit: true,
+        } satisfies BoardInfo;
+      }
+      case 'tasks:column': {
+        const all = this.cards(a.board as string, a.status as string);
+        return {
+          status: a.status as string,
+          cards: all.slice(0, 200).map((t) => this.card(t)),
+          count: all.length,
+        } satisfies ColumnCards;
+      }
+      case 'tasks:get': {
+        const t = this.task(a.task as string);
+        const b = this.boards.find((x) => x._id === t.board) ?? fail('Board no longer exists');
+        const s = this.column(t.status);
+        return {
+          ...this.card(t),
+          space: t.space,
+          boardName: b.name,
+          boardIcon: b.icon,
+          boardRoom: b.room,
+          statusName: s.name,
+          category: s.category,
+          createdBy: t.createdBy,
+          createdAt: t.createdAt,
+          sourceMessage: t.sourceMessage,
+          archived: t.archived,
+          canEdit: true,
+          discussion: t.discussion,
+          events: [...t.events],
+        } satisfies TaskDetail;
+      }
+      case 'tasks:find':
+        return this.tasks.find((t) => t.space === a.space && t.number === a.number)?._id ?? null;
+      case 'tasks:mine':
+        return this.tasks
+          .filter(
+            (t) =>
+              !t.archived && t.assignees.includes(this.host.me) && !closed(this.column(t.status).category),
+          )
+          .filter((t) => this.boards.some((b) => b._id === t.board && !b.archived))
+          .map((t) => this.hit(t));
+      case 'tasks:search': {
+        const q = String(a.text ?? '')
+          .trim()
+          .toLowerCase();
+        if (!q) return [];
+        const n = Number(q.split('-').at(-1));
+        return this.tasks
+          .filter(
+            (t) =>
+              t.space === a.space && !t.archived && (t.number === n || t.title.toLowerCase().includes(q)),
+          )
+          .filter((t) => this.boards.some((b) => b._id === t.board && !b.archived))
+          .sort((x, y) => Number(y.number === n) - Number(x.number === n))
+          .slice(0, 20)
+          .map((t) => this.hit(t));
+      }
+      case 'tasks:references': {
+        const t = this.task(a.task as string);
+        const out: TaskReference[] = [];
+        for (const r of this.refs.filter((r) => r.target === t._id).reverse()) {
+          const m = this.host.messages.find((m) => m._id === r.source && !m.deleted);
+          const room = m && this.host.rooms.find((x) => x._id === m.room);
+          if (!m || !room) continue;
+          const existing = out.find((x) => x.message._id === m._id);
+          if (existing) existing.created ||= r.kind === 'created';
+          else
+            out.push({
+              message: { ...m, links: this.links(m._id) },
+              room: { _id: room._id, name: room.name, kind: room.kind },
+              created: r.kind === 'created',
+            });
+        }
+        return out.slice(0, 20);
+      }
+    }
+    return fail(`Unknown mock query: ${path}`);
+  }
+
+  mutate(path: string, a: Args): unknown {
+    switch (path) {
+      case 'boards:create': {
+        const id = `b-${crypto.randomUUID().slice(0, 8)}`;
+        const name =
+          String(a.name ?? '')
+            .trim()
+            .slice(0, 60) || 'Untitled board';
+        this.boards.push({
+          _id: id,
+          space: a.space as string,
+          name,
+          icon: (a.icon as string) || '📋',
+          room: (a.room as string) || undefined,
+          rank: between(
+            this.boards
+              .filter((b) => b.space === a.space)
+              .sort(byRank)
+              .at(-1)?.rank,
+            undefined,
+          )!,
+          archived: false,
+          intake: `${id}-todo`,
+        });
+        let rank: string | undefined;
+        for (const [cid, cname, category] of [
+          ['todo', 'To do', 'todo'],
+          ['doing', 'In progress', 'doing'],
+          ['done', 'Done', 'done'],
+        ] as const) {
+          rank = between(rank, undefined)!;
+          this.columns.push({ _id: `${id}-${cid}`, board: id, name: cname, category, rank });
+        }
+        return id;
+      }
+      case 'boards:update': {
+        const b = this.board(a.board as string);
+        if (typeof a.name === 'string') b.name = a.name.trim().slice(0, 60) || 'Untitled board';
+        if (typeof a.icon === 'string' && a.icon.trim()) b.icon = a.icon.trim();
+        if (typeof a.intake === 'string') b.intake = a.intake;
+        return null;
+      }
+      case 'boards:setRoom':
+        this.board(a.board as string).room = (a.room as string) || undefined;
+        return null;
+      case 'boards:reorder': {
+        const rank =
+          between(a.before as string | undefined, a.after as string | undefined) ??
+          fail('The list changed; try again');
+        this.board(a.board as string).rank = rank;
+        return rank;
+      }
+      case 'boards:remove':
+        this.board(a.board as string).archived = true;
+        return null;
+      case 'boards:addColumn': {
+        const b = this.board(a.board as string);
+        const cols = this.columnsOf(b._id);
+        if (cols.length >= 20) fail('A board has at most 20 columns');
+        const name = String(a.name ?? '').trim();
+        if (!name || name.length > 32) fail('Column names have 1–32 characters');
+        const at = cols.findIndex((c) => closed(c.category));
+        const i = at < 0 ? cols.length : at;
+        const id = `${b._id}-${crypto.randomUUID().slice(0, 6)}`;
+        this.columns.push({
+          _id: id,
+          board: b._id,
+          name,
+          category: (a.category as StatusCategory) ?? 'doing',
+          rank: between(cols[i - 1]?.rank, cols[i]?.rank)!,
+        });
+        return id;
+      }
+      case 'boards:updateColumn': {
+        const c = this.column(a.status as string);
+        if (typeof a.name === 'string') {
+          const name = a.name.trim();
+          if (!name || name.length > 32) fail('Column names have 1–32 characters');
+          c.name = name;
+        }
+        if (a.category) c.category = a.category as StatusCategory;
+        if (a.before || a.after)
+          c.rank = between(a.before as string, a.after as string) ?? fail('The board changed; try again');
+        return null;
+      }
+      case 'boards:removeColumn': {
+        const c = this.column(a.status as string);
+        if (this.cards(c.board, c._id).length) fail('Move the tasks out of this column first');
+        const rest = this.columnsOf(c.board).filter((x) => x._id !== c._id);
+        if (!rest.length) fail('A board needs at least one column');
+        const b = this.board(c.board);
+        if (b.intake === c._id) b.intake = (rest.find((x) => x.category === 'todo') ?? rest[0])._id;
+        this.columns = this.columns.filter((x) => x._id !== c._id);
+        return null;
+      }
+      case 'tasks:create': {
+        const b = this.board(a.board as string);
+        const title = String(a.title ?? '')
+          .split(/\s+/)
+          .filter(Boolean)
+          .join(' ');
+        if (!title || title.length > 200) fail('Task titles have 1–200 characters');
+        const status = this.column((a.status as string) ?? b.intake ?? this.columnsOf(b._id)[0]._id);
+        if (status.board !== b._id) fail("That column isn't on this board");
+        const number = (this.counters[b.space] ??= 1);
+        this.counters[b.space] = number + 1;
+        const t: Task = {
+          _id: crypto.randomUUID(),
+          space: b.space,
+          board: b._id,
+          number,
+          title,
+          status: status._id,
+          rank: this.edge(b._id, status),
+          doneAt: closed(status.category) ? Date.now() : undefined,
+          priority: (a.priority as Priority) ?? 'none',
+          due: a.due as number | undefined,
+          labels: (a.labels as string[]) ?? [],
+          assignees: (a.assignees as string[]) ?? [],
+          createdBy: this.host.me,
+          createdAt: Date.now(),
+          sourceMessage: a.sourceMessage as string | undefined,
+          archived: false,
+          events: [],
+        };
+        this.tasks.push(t);
+        this.log(t, 'created');
+        if (t.sourceMessage) this.refs.push({ source: t.sourceMessage, target: t._id, kind: 'created' });
+        return { id: t._id, key: this.key(t) };
+      }
+      case 'tasks:update': {
+        const t = this.task(a.task as string);
+        if (typeof a.title === 'string') {
+          const title = a.title.split(/\s+/).filter(Boolean).join(' ');
+          if (!title || title.length > 200) fail('Task titles have 1–200 characters');
+          if (title !== t.title) this.log(t, 'title', title);
+          t.title = title;
+        }
+        if (a.priority && a.priority !== t.priority) {
+          t.priority = a.priority as Priority;
+          this.log(t, 'priority', t.priority);
+        }
+        if (a.clearDue) t.due = undefined;
+        else if (typeof a.due === 'number') t.due = a.due;
+        if (Array.isArray(a.labels))
+          t.labels = [
+            ...new Set(
+              (a.labels as string[]).map((l) => l.trim().replace(/^#/, '').toLowerCase()).filter(Boolean),
+            ),
+          ];
+        return null;
+      }
+      case 'tasks:moveTask': {
+        const t = this.task(a.task as string);
+        const to = this.column(a.status as string);
+        if (to.board !== t.board) fail("That column isn't on this board");
+        if (!a.before && !a.after) {
+          if (t.status === to._id) return t.rank;
+          const edge = this.edge(t.board, to);
+          this.place(t, to, edge);
+          return edge;
+        }
+        let rank =
+          between(a.before as string | undefined, a.after as string | undefined) ??
+          fail('The board changed; try again');
+        // Same gap as someone else: bisect towards the next card, as the server does.
+        const taken = () => this.cards(t.board, to._id).some((x) => x._id !== t._id && x.rank === rank);
+        for (let i = 0; i < 8 && taken(); i++) {
+          const next = this.cards(t.board, to._id).find((x) => x.rank > rank);
+          rank = between(rank, next?.rank)!;
+        }
+        this.place(t, to, rank);
+        return rank;
+      }
+      case 'tasks:moveToBoard': {
+        const t = this.task(a.task as string);
+        const b = this.board(a.board as string);
+        if (t.board === b._id) return null;
+        const from = this.column(t.status);
+        const cols = this.columnsOf(b._id);
+        const to =
+          cols.find((c) => c.name.toLowerCase() === from.name.toLowerCase()) ??
+          (from.category === 'todo' ? cols.find((c) => c._id === b.intake) : undefined) ??
+          cols.find((c) => c.category === from.category) ??
+          cols[0];
+        if (closed(to.category) !== closed(from.category))
+          t.doneAt = closed(to.category) ? Date.now() : undefined;
+        t.board = b._id;
+        t.status = to._id;
+        t.rank = this.edge(b._id, to);
+        this.log(t, 'board', b.name);
+        return null;
+      }
+      case 'tasks:assign': {
+        const t = this.task(a.task as string);
+        const user = a.user as string;
+        if (a.on && !t.assignees.includes(user)) {
+          t.assignees.push(user);
+          this.log(t, 'assigned', user);
+        } else if (!a.on && t.assignees.includes(user)) {
+          t.assignees = t.assignees.filter((u) => u !== user);
+          this.log(t, 'unassigned', user);
+        }
+        return null;
+      }
+      case 'tasks:archive':
+      case 'tasks:restore': {
+        const t = this.task(a.task as string);
+        const archived = path === 'tasks:archive';
+        if (t.archived === archived) return null;
+        if (!archived) t.rank = this.edge(t.board, this.column(t.status));
+        t.archived = archived;
+        this.log(t, archived ? 'archived' : 'restored');
+        return null;
+      }
+      case 'tasks:discussion': {
+        const t = this.task(a.task as string);
+        if (!t.discussion || !this.host.rooms.some((r) => r._id === t.discussion)) {
+          t.discussion = `disc-${t._id}`;
+          this.host.rooms.push({
+            _id: t.discussion,
+            space: null,
+            name: this.key(t),
+            topic: '',
+            kind: 'discussion',
+            position: 0,
+            voice: [],
+            private: false,
+            audioProfile: 'voice',
+            unread: 0,
+            mentions: 0,
+            myPerms: 4095,
+          });
+        }
+        return t.discussion;
+      }
+    }
+    return fail(`Unknown mock mutation: ${path}`);
+  }
+}

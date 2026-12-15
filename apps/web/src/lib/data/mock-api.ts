@@ -16,6 +16,14 @@ import type {
   AudioProfile,
   PresenceStatus,
   AccessStatus,
+  BoardSummary,
+  BoardInfo,
+  ColumnCards,
+  TaskDetail,
+  TaskHit,
+  TaskReference,
+  StatusCategory,
+  Priority,
 } from './types';
 const q = <A, R>(path: string) => makeFunctionReference<'query', A, R>('query', path);
 const m = <A, R = void>(path: string) => makeFunctionReference<'mutation', A, R>('mutation', path);
@@ -81,11 +89,79 @@ export const api = {
     setStatus: m<{ status: PresenceStatus; text?: string }>('presence:setStatus'),
   },
   inbox: {
-    list: q<{ includeDone?: boolean }, InboxItem[]>('inbox:list'),
+    list: q<{ includeDone?: boolean; includeWork?: boolean }, InboxItem[]>('inbox:list'),
     count: q<Empty, number>('inbox:count'),
     markDone: m<{ item: string }>('inbox:markDone'),
     markRead: m<{ messages: string[] }>('inbox:markRead'),
     markAllDone: m<Empty>('inbox:markAllDone'),
+  },
+  boards: {
+    list: q<{ space: string }, BoardSummary[]>('boards:list'),
+    get: q<{ board: string }, BoardInfo>('boards:get'),
+    create: m<{ space: string; name: string; icon?: string | null; room?: string | null }, string>(
+      'boards:create',
+    ),
+    update: m<{ board: string; name?: string | null; icon?: string | null; intake?: string | null }, null>(
+      'boards:update',
+    ),
+    setRoom: m<{ board: string; room?: string | null }, null>('boards:setRoom'),
+    reorder: m<{ board: string; before?: string | null; after?: string | null }, string>('boards:reorder'),
+    remove: m<{ board: string }, null>('boards:remove'),
+    addColumn: m<{ board: string; name: string; category?: StatusCategory | null }, string>(
+      'boards:addColumn',
+    ),
+    updateColumn: m<
+      {
+        status: string;
+        name?: string | null;
+        category?: StatusCategory | null;
+        before?: string | null;
+        after?: string | null;
+      },
+      null
+    >('boards:updateColumn'),
+    removeColumn: m<{ status: string }, null>('boards:removeColumn'),
+  },
+  tasks: {
+    column: q<{ board: string; status: string }, ColumnCards>('tasks:column'),
+    get: q<{ task: string }, TaskDetail>('tasks:get'),
+    find: q<{ space: string; number: number }, string | null>('tasks:find'),
+    mine: q<Empty, TaskHit[]>('tasks:mine'),
+    search: q<{ space: string; text: string }, TaskHit[]>('tasks:search'),
+    references: q<{ task: string }, TaskReference[]>('tasks:references'),
+    create: m<
+      {
+        board: string;
+        title: string;
+        status?: string | null;
+        assignees?: string[] | null;
+        priority?: Priority | null;
+        due?: number | null;
+        labels?: string[] | null;
+        parent?: string | null;
+        sourceMessage?: string | null;
+      },
+      { id: string; key: string }
+    >('tasks:create'),
+    update: m<
+      {
+        task: string;
+        title?: string | null;
+        priority?: Priority | null;
+        due?: number | null;
+        clearDue?: boolean | null;
+        labels?: string[] | null;
+      },
+      null
+    >('tasks:update'),
+    moveTask: m<{ task: string; status: string; before?: string | null; after?: string | null }, string>(
+      'tasks:moveTask',
+    ),
+    moveToBoard: m<{ task: string; board: string }, null>('tasks:moveToBoard'),
+    assign: m<{ task: string; user: string; on: boolean }, null>('tasks:assign'),
+    archive: m<{ task: string }, null>('tasks:archive'),
+    restore: m<{ task: string }, null>('tasks:restore'),
+    discussion: m<{ task: string }, string>('tasks:discussion'),
   },
   voice: {
     join: m<{ room: string }, import('../call/media').Admission>('voice:join'),

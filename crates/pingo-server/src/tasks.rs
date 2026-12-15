@@ -108,6 +108,8 @@ pub struct TaskCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub done_at: Option<f64>,
+    /// Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere).
+    pub comments: u64,
 }
 
 #[object]
@@ -154,8 +156,6 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub discussion: Option<Id<Room>>,
-    /// Comments in the discussion room.
-    pub comments: u64,
     /// Newest first, at most 20.
     pub events: Vec<TaskEventView>,
 }
@@ -240,7 +240,21 @@ fn card(t: &Doc<Task>, prefix: &str) -> TaskCard {
         labels: t.labels.clone(),
         assignees: t.assignees.clone(),
         done_at: t.done_at,
+        comments: 0,
     }
+}
+
+/// One O(1) aggregate read per card that has a discussion, so a comment only reruns its card's column.
+async fn comment_count(db: &QueryDb, discussion: Option<Id<Room>>) -> Result<u64> {
+    Ok(match discussion {
+        Some(room) => {
+            db.aggregate(Message::messages_per_room)
+                .get(|q| q.eq(Message::room, room))
+                .await?
+                .count
+        }
+        None => 0,
+    })
 }
 
 fn valid_title(title: &str) -> Result<String> {
@@ -409,10 +423,16 @@ pub async fn column(
         })
         .take(COLUMN_TAKE)
         .await?;
+    let mut cards = Vec::with_capacity(rows.len());
+    for t in &rows {
+        let mut c = card(t, &prefix);
+        c.comments = comment_count(&ctx.db, t.discussion).await?;
+        cards.push(c);
+    }
     Ok(ColumnCards {
         status,
         count: count(&ctx.db, board, status, false).await?,
-        cards: rows.iter().map(|t| card(t, &prefix)).collect(),
+        cards,
     })
 }
 
@@ -430,7 +450,10 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
         .take(20)
         .await?;
     Ok(TaskDetail {
-        card: card(&t, &prefix),
+        card: TaskCard {
+            comments: comment_count(&ctx.db, t.discussion).await?,
+            ..card(&t, &prefix)
+        },
         space: t.space,
         board_name: b.name.clone(),
         board_icon: b.icon.clone(),
@@ -444,16 +467,6 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
         archived: t.archived,
         can_edit: perms.contains(Perm::EDIT_WORK),
         discussion: t.discussion,
-        comments: match t.discussion {
-            Some(room) => {
-                ctx.db
-                    .aggregate(Message::messages_per_room)
-                    .get(|q| q.eq(Message::room, room))
-                    .await?
-                    .count
-            }
-            None => 0,
-        },
         events: events
             .iter()
             .map(|e| TaskEventView {
@@ -699,7 +712,7 @@ pub async fn update(
 }
 
 /// Moves a task into `status`, between its new neighbours' ranks as the mover's view shows them
-/// (`None` = that end of the column). Returns the new rank.
+/// (one `None` = that end of the column; both = the column's edge). Returns the new rank.
 #[mutation]
 #[allow(non_snake_case)]
 pub async fn moveTask(
@@ -714,6 +727,16 @@ pub async fn moveTask(
     let to = boards::column(&ctx.db, status).await?;
     if to.board != t.board {
         return Err(user_error("not_found", "That column isn't on this board"));
+    }
+    // No neighbours: the column's edge (the end of an open column, the top of a closed one), as when the
+    // status is picked from a menu rather than dropped between cards.
+    if before.is_none() && after.is_none() {
+        if t.status == status {
+            return Ok(t.rank.clone());
+        }
+        let rank = edge_rank(&ctx.db, t.board, &to).await?;
+        place(ctx, &t, user, &to, rank.clone()).await?;
+        return Ok(rank);
     }
     let mut rank = between(before.as_deref(), after.as_deref())
         .ok_or_else(|| user_error("stale_rank", "The board changed; try again"))?;

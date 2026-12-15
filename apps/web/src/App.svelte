@@ -33,17 +33,26 @@
   import { shortcuts } from './lib/logic/shortcuts';
   import Notifier from './lib/components/Notifier.svelte';
   import UpdateBanner from './lib/desktop/UpdateBanner.svelte';
-  import { workUi, workNav, workPath, parseWorkPath, loadWork, type WorkView } from './lib/work/ui.svelte';
+  import {
+    workUi,
+    workNav,
+    workPath,
+    parseWorkPath,
+    parseTaskLink,
+    loadWork,
+    type WorkView,
+  } from './lib/work/ui.svelte';
   import { DEFAULT_ACCENT, inkFor as onAccent, storedTheme } from './lib/theme';
   initializeData();
-  // W0 work prototype: demo mode only, loaded lazily so the chat bundle stays the same.
-  const workMain = isDemo ? import('./lib/work/WorkMain.svelte') : null,
-    taskPanel = isDemo ? import('./lib/work/TaskPanel.svelte') : null,
-    workSidebar = isDemo ? import('./lib/work/Sidebar.svelte') : null;
-  if (isDemo) {
-    loadWork();
-    workUi.view = parseWorkPath(location.pathname);
-  }
+  // Work (boards, tasks, My work) loads lazily so the chat bundle stays the same. Docs are still the W0
+  // prototype store: demo mode only.
+  const workMain = import('./lib/work/WorkMain.svelte'),
+    taskPanel = import('./lib/work/TaskPanel.svelte'),
+    workSidebar = import('./lib/work/Sidebar.svelte');
+  if (isDemo) loadWork();
+  workUi.view = parseWorkPath(location.pathname);
+  workUi.peek = parseTaskLink(location.pathname)?.key ?? null;
+  const docs = $derived(isDemo ? workUi.store : null);
   const auth = useAuth(),
     call = createCall();
   let path = $state(location.pathname),
@@ -74,7 +83,7 @@
     roomKind = $state<'chat' | 'lounge' | 'stage'>('chat'),
     customStatus = $state(''),
     presenceStatus = $state<PresenceStatus>('online');
-  let pendingCall: RoomSummary | null = null,
+  let pendingCall: Pick<RoomSummary, '_id' | 'name' | 'kind'> | null = null,
     toastTimer: ReturnType<typeof setTimeout>;
   // The server's registration policy can keep a signed-in account out until it is invited or verified.
   const access = useQuery(api.access.status);
@@ -119,10 +128,8 @@
   function route(url: string) {
     history.pushState({}, '', url);
     path = url;
-    if (isDemo) {
-      workUi.view = null;
-      workUi.peek = null;
-    }
+    workUi.view = null;
+    workUi.peek = null;
   }
   function goWork(v: WorkView | null) {
     if (!v) return navigate(roomId);
@@ -131,35 +138,49 @@
     thread = null;
     members = false;
     mobileSidebar = false;
-    const home = v.kind === 'page' ? workUi.store?.page(v.id)?.room : v.room;
+    const home = v.kind === 'page' ? docs?.page(v.id)?.room : v.kind === 'mywork' ? undefined : v.room;
     if (home) roomId = home;
     route(workPath(space, v));
     workUi.view = v;
   }
-  if (isDemo) {
-    workNav.go = goWork;
-    workNav.join = (r) => void join(r);
-    workNav.room = (id) => navigate(id);
+  workNav.go = goWork;
+  workNav.join = (r) => void join(r);
+  workNav.room = (id) => navigate(id);
+  /** Task links in messages (`/s/<space>/t/KEY`) open the peek instead of reloading the page. */
+  function openTaskLink(e: MouseEvent) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const a = (e.target as Element | null)?.closest?.('a[href]');
+    const link =
+      a && new URL(a.getAttribute('href')!, location.href).origin === location.origin
+        ? parseTaskLink(new URL(a.getAttribute('href')!, location.href).pathname)
+        : null;
+    if (!link) return;
+    e.preventDefault();
+    const target = spaces.data?.find((x) => x._id === link.space || x.slug === link.space)?._id ?? link.space;
+    if (target !== space) navigate('', target);
+    if (view !== 'chat') view = 'chat';
+    workUi.peek = link.key;
   }
   $effect(() => {
-    if (isDemo && workUi.peek)
+    if (workUi.peek)
       untrack(() => {
         thread = null;
         members = false;
       });
   });
   const workTitle = $derived(
-    !isDemo || !workUi.view
+    !workUi.view
       ? null
-      : workUi.view.kind === 'board' && !workUi.view.room
-        ? 'Boards'
-        : workUi.view.kind === 'page' && !workUi.store?.page(workUi.view.id)?.room
-          ? 'Docs'
-          : null,
+      : workUi.view.kind === 'mywork'
+        ? 'My work'
+        : workUi.view.kind === 'board' && !workUi.view.room
+          ? 'Boards'
+          : workUi.view.kind === 'page' && !docs?.page(workUi.view.id)?.room
+            ? 'Docs'
+            : null,
   );
   const roomTabs = $derived(
-    isDemo &&
-      view === 'chat' &&
+    view === 'chat' &&
       !stage &&
       !workTitle &&
       (currentRoom.data?.kind === 'chat' || currentRoom.data?.kind === 'stage'),
@@ -234,7 +255,7 @@
     density = value;
     localStorage.setItem('pingo-density', value);
   }
-  async function join(room: RoomSummary) {
+  async function join(room: Pick<RoomSummary, '_id' | 'name' | 'kind'>) {
     if (call.room === room._id) {
       stage = true;
       view = 'chat';
@@ -304,7 +325,7 @@
       shortcutSheet = !shortcutSheet;
     }
     if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) {
-      if (isDemo) workUi.peek = null;
+      workUi.peek = null;
       thread = null;
       members = false;
       workspaceMenu = false;
@@ -380,6 +401,7 @@
 {#if nativeDesktop}<DesktopEvents {call} />{/if}
 {#if admitted}<Notifier />{/if}
 
+<svelte:document onclick={openTaskLink} />
 <svelte:window
   onkeydown={keyboard}
   onpopstate={() => {
@@ -391,7 +413,8 @@
       view = 'chat';
     } else view = path === '/catch-up' ? 'inbox' : path === '/settings' ? 'settings' : 'chat';
     stage = false;
-    if (isDemo) workUi.view = parseWorkPath(path);
+    workUi.view = parseWorkPath(path);
+    workUi.peek = parseTaskLink(path)?.key ?? null;
   }}
 />
 <svelte:head
@@ -610,11 +633,12 @@
                   >{/if}</button
               >{/each}
           </nav>{/if}
-        {#if isDemo && workUi.store && workSidebar}{#await workSidebar then S}<S.default
-              work={workUi.store}
+        {#if space}{#await workSidebar then S}<S.default
+              {docs}
               {space}
               view={view === 'chat' ? workUi.view : null}
               go={goWork}
+              {notice}
             />{/await}{/if}
         <div class="section-label">
           <span>Direct messages</span><button
@@ -678,10 +702,12 @@
         <div class="room-heading">
           <span class="header-room-icon"
             ><Icon
-              name={isDemo && workTitle && view === 'chat' && !stage
+              name={workTitle && view === 'chat' && !stage
                 ? workTitle === 'Boards'
                   ? 'board'
-                  : 'page'
+                  : workTitle === 'My work'
+                    ? 'task'
+                    : 'page'
                 : view === 'inbox'
                   ? 'inbox'
                   : view === 'settings'
@@ -709,7 +735,7 @@
                     ? call.roomName
                     : (currentRoom.data?.name ?? 'Pingo')}
           </h1>
-          {#if view === 'chat' && !stage && currentRoom.data?.topic && !(isDemo && workUi.view)}<p>
+          {#if view === 'chat' && !stage && currentRoom.data?.topic && !workUi.view}<p>
               {currentRoom.data.topic}
             </p>{/if}
         </div>
@@ -721,12 +747,12 @@
               aria-selected={activeTab === 'board'}
               onclick={() => goWork({ kind: 'board', room: roomId })}
               ><Icon name="board" size={14} />Board</button
-            ><button
-              role="tab"
-              aria-selected={activeTab === 'docs'}
-              onclick={() => goWork({ kind: 'docs', room: roomId })}
-              ><Icon name="page" size={14} />Docs</button
-            >
+            >{#if docs}<button
+                role="tab"
+                aria-selected={activeTab === 'docs'}
+                onclick={() => goWork({ kind: 'docs', room: roomId })}
+                ><Icon name="page" size={14} />Docs</button
+              >{/if}
           </div>{/if}
         <div class="header-actions">
           {#if view === 'chat'}{#if currentRoom.data && currentRoom.data.myPerms & 8 && currentRoom.data.kind !== 'dm'}<button
@@ -748,7 +774,7 @@
               onclick={() => {
                 members = !members;
                 thread = null;
-                if (isDemo) workUi.peek = null;
+                workUi.peek = null;
               }}><Icon name="users" size={17} /></button
             >{#if !stage && (call.room || currentRoom.data?.kind !== 'lounge')}<button
                 class="header-call-button"
@@ -784,6 +810,10 @@
               navigate(id);
               if (root) thread = root;
             }}
+            openTask={(id) => {
+              navigate(roomId);
+              workUi.peek = id;
+            }}
           />{:else if view === 'settings'}{#key settingsPage}<Settings
               page={settingsPage}
               {theme}
@@ -799,8 +829,8 @@
             {call}
             room={callRoom.data}
             collapse={() => (stage = false)}
-          />{:else if isDemo && workUi.view && workUi.store && workMain}{#await workMain then W}<W.default
-              work={workUi.store}
+          />{:else if workUi.view}{#await workMain then W}<W.default
+              {docs}
               {space}
               view={workUi.view}
               rooms={(rooms.data ?? []).filter((r) => r.kind === 'chat' || r.kind === 'stage')}
@@ -815,7 +845,7 @@
               onThread={(id) => {
                 thread = id;
                 members = false;
-                if (isDemo) workUi.peek = null;
+                workUi.peek = null;
               }}
               {join}
               command={action}
@@ -823,10 +853,9 @@
             <h2>No room selected</h2>
             <p>Pick a room from the sidebar.</p>
           </div>{/if}
-        {#if isDemo && view === 'chat' && workUi.peek && workUi.store && taskPanel}{#await taskPanel then P}{#key workUi.peek}<P.default
-                work={workUi.store}
+        {#if view === 'chat' && workUi.peek}{#await taskPanel then P}{#key workUi.peek}<P.default
                 {space}
-                id={workUi.peek}
+                peek={workUi.peek}
               />{/key}{/await}{:else if view === 'chat' && thread}<Thread
             root={thread}
             {space}

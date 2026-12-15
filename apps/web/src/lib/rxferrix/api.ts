@@ -101,7 +101,7 @@ export const api = {
     mine: makeFunctionReference<"query", Record<string, never>, Array<TaskHit>>("query", "tasks:mine"),
     /**
      * Moves a task into `status`, between its new neighbours' ranks as the mover's view shows them
-     * (`None` = that end of the column). Returns the new rank.
+     * (one `None` = that end of the column; both = the column's edge). Returns the new rank.
      */
     moveTask: makeFunctionReference<"mutation", { task: Id<"tasks">, status: Id<"task_statuses">, before?: string | null, after?: string | null, }, string>("mutation", "tasks:moveTask"),
     /**

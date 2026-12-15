@@ -1,5 +1,5 @@
-// W0 clickable prototype: the journeys from docs/WORK_PLAN.md §8 plus multiple boards and Notion-style docs,
-// end to end on the mock backend.
+// Work journeys from docs/WORK_PLAN.md §8, multiple boards and Notion-style docs, end to end on the mock
+// backend. Boards and tasks go through the same API calls as the real server; docs are the W0 prototype.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
@@ -73,7 +73,9 @@ test('five work journeys: message → task, drag, peek + comment, page embed, me
   await card.click();
   await expect(panel).toBeVisible();
   await expect(board).toBeVisible();
+  await panel.getByRole('button', { name: 'Write a comment…' }).click();
   const comment = panel.getByRole('textbox', { name: 'Message FW-17 discussion' });
+  await expect(comment).toBeFocused();
   await comment.fill('Sofia, can you pair on this Friday?');
   await comment.press('Enter');
   await expect(panel.getByRole('article').filter({ hasText: 'can you pair on this Friday' })).toBeVisible();
@@ -147,7 +149,7 @@ test('multiple boards: create, rename columns, home a board in a room, move task
   await name.fill('Launch plan');
   await name.press('Enter');
   await expect(page.getByRole('navigation', { name: 'Boards' })).toContainText('Launch plan');
-  await board.getByRole('button', { name: 'Doing', exact: true }).click();
+  await board.getByRole('button', { name: 'In progress', exact: true }).click();
   await page.getByRole('textbox', { name: 'Column name' }).fill('Building');
   await page.keyboard.press('Enter');
   await expect(board.getByRole('region', { name: 'Building' })).toBeVisible();

@@ -1,20 +1,22 @@
 <script lang="ts">
-  // W0 prototype board: pointer drag lifted from the spike (rects measured once per drag, FLIP on every
-  // card that shifts), click to peek, keyboard moves, quick-add per column and an undo toast.
-  import { tick, untrack } from 'svelte';
+  // A board: one live query per column (ColumnFeed), pointer drag with rects measured once per drag and
+  // FLIP on every card that shifts, click to peek, keyboard moves, quick-add per column and undo.
+  // Moves show at once: a local override holds the card's new place until its column's result agrees.
+  import { tick } from 'svelte';
   import { flip } from 'svelte/animate';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
-  import { pageIcons, priorities, type Task, type Work } from './store.svelte';
+  import { api, errorMessage, useMutation, useQuery, type ColumnCards, type TaskCard } from '../data';
+  import { between } from '../logic/rank';
+  import ColumnFeed from './ColumnFeed.svelte';
+  import { workIcons } from './icons';
   import { workNav, workUi } from './ui.svelte';
 
   let {
-    work,
     id,
     embedded = false,
     rooms = [],
   }: {
-    work: Work;
     id: string;
     /** Rendered inside a page: compact, with a link to the full board. */
     embedded?: boolean;
@@ -22,17 +24,53 @@
     rooms?: { _id: string; name: string }[];
   } = $props();
 
-  const board = $derived(work.board(id));
-  const columns = $derived((board?.columns ?? []).map((c) => ({ ...c, cards: work.column(id, c.id) })));
+  const info = useQuery(api.boards.get, () => ({ board: id }));
+  const board = $derived(info.data);
+  const members = useQuery(api.spaces.members, () => (board ? { space: board.space } : 'skip'));
+  const moveTask = useMutation(api.tasks.moveTask),
+    createTask = useMutation(api.tasks.create),
+    updateBoard = useMutation(api.boards.update),
+    setRoom = useMutation(api.boards.setRoom),
+    addColumn = useMutation(api.boards.addColumn),
+    updateColumn = useMutation(api.boards.updateColumn),
+    removeColumn = useMutation(api.boards.removeColumn);
+
+  const feeds = $state<Record<string, ColumnCards | undefined>>({});
+  /** Card id → where the user just put it, until the server's columns show the same. */
+  const moves = $state<Record<string, { status: string; rank: string }>>({});
+  const byRank = (a: TaskCard, b: TaskCard) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
+  const columns = $derived.by(() => {
+    const all = new Map<string, TaskCard>();
+    for (const c of board?.columns ?? [])
+      for (const card of feeds[c._id]?.cards ?? []) {
+        const o = moves[card._id];
+        all.set(card._id, o ? { ...card, ...o } : card);
+      }
+    return (board?.columns ?? []).map((c) => ({
+      ...c,
+      cards: [...all.values()].filter((t) => t.status === c._id).sort(byRank),
+    }));
+  });
+  $effect(() => {
+    for (const [card, o] of Object.entries(moves)) {
+      const settled = Object.values(feeds).some((f) =>
+        f?.cards.some((c) => c._id === card && c.status === o.status && c.rank === o.rank),
+      );
+      if (settled) delete moves[card];
+    }
+  });
+
   let root: HTMLElement | undefined = $state();
   let renaming = $state<string | null>(null),
     newColumn = $state<string | null>(null),
     iconMenu = $state(false);
-  // svelte-ignore state_referenced_locally
-  if (!embedded) work.lastBoard = id;
+  $effect(() => {
+    if (!embedded) workUi.lastBoard = id;
+  });
+  const person = (user?: string) => (user ? members.data?.find((m) => m.user === user) : undefined);
 
   type Drag = {
-    card: Task;
+    card: TaskCard;
     x: number;
     y: number;
     dx: number;
@@ -41,45 +79,56 @@
     target: { column: number; index: number } | null;
   };
   let drag = $state<Drag | null>(null);
-  let pressed: { card: Task; x: number; y: number; el: HTMLElement } | null = null;
+  let pressed: { card: TaskCard; x: number; y: number; el: HTMLElement } | null = null;
   let bodies: HTMLElement[] = $state([]);
   let mids: number[][] = [];
   let rects: DOMRect[] = [];
   let adding = $state<string | null>(null),
     draft = $state('');
-  let undo = $state<{ text: string; run: () => void } | null>(null),
-    undoTimer: ReturnType<typeof setTimeout>;
+  let toast = $state<{ text: string; run?: () => void } | null>(null),
+    toastTimer: ReturnType<typeof setTimeout>;
 
-  function remember(t: Task, text: string) {
-    const was = { status: t.status, rank: t.rank };
-    clearTimeout(undoTimer);
-    undo = {
-      text,
-      run: () => {
-        const cur = work.task(t.id);
-        if (cur) Object.assign(cur, was);
-        undo = null;
-      },
-    };
-    undoTimer = setTimeout(() => (undo = null), 6000);
+  function say(text: string, run?: () => void) {
+    clearTimeout(toastTimer);
+    toast = { text, run };
+    toastTimer = setTimeout(() => (toast = null), 6000);
+  }
+  /** Sends a move; the card shows in its new place right away and snaps back if the server refuses. */
+  function send(t: TaskCard, status: string, before?: string, after?: string) {
+    const rank = between(before, after);
+    if (!rank) return;
+    moves[t._id] = { status, rank };
+    moveTask({ task: t._id, status, before, after })
+      .then((r) => {
+        if (moves[t._id] && r !== rank) moves[t._id] = { status, rank: r };
+      })
+      .catch((e) => {
+        delete moves[t._id];
+        say(errorMessage(e));
+      });
+  }
+  /** Back to where it was: between whatever now surrounds its old rank. */
+  function putBack(t: TaskCard, status: string, rank: string) {
+    const rest = columns.find((c) => c._id === status)?.cards.filter((x) => x._id !== t._id) ?? [];
+    send(t, status, rest.filter((x) => x.rank < rank).at(-1)?.rank, rest.find((x) => x.rank > rank)?.rank);
+    toast = null;
   }
 
   /** Moves `t` into column `c` at `index` (index among the column's other cards). */
-  function place(t: Task, c: number, index: number) {
-    const dest = columns[c].cards.filter((x) => x.id !== t.id);
+  function place(t: TaskCard, c: number, index: number) {
+    const dest = columns[c].cards.filter((x) => x._id !== t._id);
     const before = dest[index - 1]?.rank;
     const after = dest[index]?.rank;
-    if (t.status === columns[c].id && t.rank > (before ?? '') && (after === undefined || t.rank < after))
+    if (t.status === columns[c]._id && t.rank > (before ?? '') && (after === undefined || t.rank < after))
       return;
-    const from = t.status;
-    remember(
-      t,
-      from === columns[c].id ? `Moved ${work.key(t)}` : `Moved ${work.key(t)} to ${columns[c].name}`,
+    const was = { status: t.status, rank: t.rank };
+    say(t.status === columns[c]._id ? `Moved ${t.key}` : `Moved ${t.key} to ${columns[c].name}`, () =>
+      putBack(t, was.status, was.rank),
     );
-    work.move(t.id, columns[c].id, before, after);
+    send(t, columns[c]._id, before, after);
   }
 
-  function down(e: PointerEvent, card: Task) {
+  function down(e: PointerEvent, card: TaskCard) {
     if (e.button !== 0) return;
     pressed = { card, x: e.clientX, y: e.clientY, el: e.currentTarget as HTMLElement };
     window.addEventListener('pointermove', onMove);
@@ -91,7 +140,7 @@
     rects = bodies.map((b) => b.getBoundingClientRect());
     mids = bodies.map((b) =>
       [...b.querySelectorAll<HTMLElement>('[data-id]')]
-        .filter((c) => c.dataset.id !== card.id)
+        .filter((c) => c.dataset.id !== card._id)
         .map((c) => {
           const cr = c.getBoundingClientRect();
           return cr.top + cr.height / 2;
@@ -127,81 +176,92 @@
     drag = null;
     pressed = null;
     if (!d) {
-      if (p) workUi.peek = p.card.id;
+      if (p) workUi.peek = p.card._id;
       return;
     }
     if (d.target) place(d.card, d.target.column, d.target.index);
   }
 
-  function keydown(e: KeyboardEvent, card: Task, c: number, i: number) {
+  function keydown(e: KeyboardEvent, card: TaskCard, c: number, i: number) {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      workUi.peek = card.id;
+      workUi.peek = card._id;
     } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       const next = c + (e.key === 'ArrowLeft' ? -1 : 1);
       if (next < 0 || next >= columns.length) return;
       place(card, next, Math.min(i, columns[next].cards.length));
-      refocus(card.id);
+      refocus(card._id);
     } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       const next = i + (e.key === 'ArrowUp' ? -1 : 1);
       if (next < 0 || next >= columns[c].cards.length) return;
       place(card, c, next);
-      refocus(card.id);
+      refocus(card._id);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k') {
       e.preventDefault();
       const next = columns[c].cards[i + (e.key === 'ArrowUp' || e.key === 'k' ? -1 : 1)];
-      if (next) refocus(next.id);
+      if (next) refocus(next._id);
     }
   }
-  function refocus(id: string) {
+  function refocus(card: string) {
     // The card is a new element in its new column; focus it as soon as the DOM is updated.
-    void tick().then(() => root?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus());
+    void tick().then(() => root?.querySelector<HTMLElement>(`[data-id="${card}"]`)?.focus());
   }
 
   function add(status: string) {
-    if (!draft.trim()) {
+    const title = draft.trim();
+    draft = '';
+    if (!title) {
       adding = null;
       return;
     }
-    work.createTask({ board: id, title: draft, status });
-    draft = '';
+    createTask({ board: id, title, status }).catch((e) => say(errorMessage(e)));
+  }
+  function columnAdd() {
+    const name = newColumn?.trim();
+    newColumn = null;
+    if (name) addColumn({ board: id, name }).catch((e) => say(errorMessage(e)));
   }
   function windowKey(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undo) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && toast?.run) {
       const t = e.target;
       // Inside a page the editor owns Ctrl+Z.
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
       if (t instanceof HTMLElement && t.closest('[contenteditable="true"]')) return;
       e.preventDefault();
-      undo.run();
+      toast.run();
     }
   }
 </script>
 
 <svelte:window onkeydown={windowKey} />
+{#each board?.columns ?? [] as col (col._id)}<ColumnFeed
+    board={id}
+    status={col._id}
+    bind:data={feeds[col._id]}
+  />{/each}
 {#if board}<div
     class="board-shell"
     class:embedded
     bind:this={root}
     role="region"
-    aria-label={embedded ? `Board ${board.name || 'Untitled board'}` : 'Board'}
+    aria-label={embedded ? `Board ${board.name}` : 'Board'}
   >
     <header class="board-head">
       {#if embedded}<button class="board-title-link" onclick={() => workNav.go({ kind: 'board', id })}
-          ><span>{board.icon}</span><strong>{board.name || 'Untitled board'}</strong><Icon
-            name="upRight"
-            size={13}
-          /></button
+          ><span>{board.icon}</span><strong>{board.name}</strong><Icon name="upRight" size={13} /></button
         ><span class="muted">{columns.reduce((n, c) => n + c.cards.length, 0)} tasks</span>
       {:else}<div class="icon-wrap">
-          <button class="board-icon" aria-label="Change board icon" onclick={() => (iconMenu = !iconMenu)}
-            >{board.icon}</button
+          <button
+            class="board-icon"
+            aria-label="Change board icon"
+            disabled={!board.canManage}
+            onclick={() => (iconMenu = !iconMenu)}>{board.icon}</button
           >{#if iconMenu}<div class="icon-menu" role="group" aria-label="Board icons">
-              {#each pageIcons as icon}<button
+              {#each workIcons as icon}<button
                   onclick={() => {
-                    work.updateBoard(id, { icon });
+                    void updateBoard({ board: id, icon });
                     iconMenu = false;
                   }}>{icon}</button
                 >{/each}
@@ -213,12 +273,17 @@
           placeholder="Untitled board"
           maxlength="60"
           value={board.name}
+          readonly={!board.canManage}
           {@attach (el) => {
-            // A new board starts with its name. Not `autofocus`: Svelte skips that while the
-            // button that made the board still holds focus.
-            if (!untrack(() => work.board(id)?.name)) el.focus();
+            // A board made a moment ago starts with its name selected. Not `autofocus`: Svelte skips
+            // that while the button that made the board still holds focus.
+            if (workUi.freshBoard === id) {
+              workUi.freshBoard = null;
+              el.select();
+            }
           }}
-          oninput={(e) => work.updateBoard(id, { name: e.currentTarget.value })}
+          onchange={(e) =>
+            updateBoard({ board: id, name: e.currentTarget.value }).catch((err) => say(errorMessage(err)))}
           onkeydown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
           }}
@@ -227,17 +292,21 @@
           >Shows in <select
             aria-label="Home room"
             value={board.room ?? ''}
-            onchange={(e) => work.updateBoard(id, { room: e.currentTarget.value || undefined })}
+            disabled={!board.canManage}
+            onchange={(e) =>
+              setRoom({ board: id, room: e.currentTarget.value || null }).catch((err) =>
+                say(errorMessage(err)),
+              )}
             ><option value="">No room</option>{#each rooms as r}<option value={r._id}>#{r.name}</option
               >{/each}</select
           ></label
         >{/if}
     </header>
     <div class="work-board" class:dragging={drag !== null}>
-      {#each columns as col, c (col.id)}
+      {#each columns as col, c (col._id)}
         <section class="work-column" aria-label={col.name}>
           <h2 class="column-head">
-            {#if renaming === col.id}<!-- svelte-ignore a11y_autofocus --><input
+            {#if renaming === col._id}<!-- svelte-ignore a11y_autofocus --><input
                 class="column-name"
                 aria-label="Column name"
                 value={col.name}
@@ -247,110 +316,109 @@
                   if (e.key === 'Escape') renaming = null;
                 }}
                 onblur={(e) => {
-                  if (renaming === col.id) work.renameColumn(id, col.id, e.currentTarget.value);
+                  const name = e.currentTarget.value.trim();
+                  if (renaming === col._id && name && name !== col.name)
+                    updateColumn({ status: col._id, name }).catch((err) => say(errorMessage(err)));
                   renaming = null;
                 }}
               />{:else}<button
                 class="column-title"
-                title="Rename column"
-                ondblclick={() => (renaming = col.id)}
-                onclick={() => !embedded && (renaming = col.id)}>{col.name}</button
-              >{/if}<span class="count">{col.cards.length}</span>
-            {#if !embedded && !col.cards.length && columns.length > 1}<button
+                title={board.canManage ? 'Rename column' : undefined}
+                ondblclick={() => board?.canManage && (renaming = col._id)}
+                onclick={() => !embedded && board?.canManage && (renaming = col._id)}>{col.name}</button
+              >{/if}<span class="count">{feeds[col._id]?.count ?? col.cards.length}</span>
+            {#if !embedded && board.canManage && !col.cards.length && columns.length > 1}<button
                 class="column-remove"
                 aria-label={`Remove column ${col.name}`}
-                onclick={() => work.removeColumn(id, col.id)}><Icon name="close" size={13} /></button
+                onclick={() => removeColumn({ status: col._id }).catch((err) => say(errorMessage(err)))}
+                ><Icon name="close" size={13} /></button
               >{/if}
           </h2>
           <div class="work-cards" bind:this={bodies[c]}>
-            {#each col.cards.filter((x) => x.id !== drag?.card.id) as card, i (card.id)}
-              {@const who = work.person(card.assignee)}
-              {@const comments = work.comments(card.id)}
+            {#each col.cards.filter((x) => x._id !== drag?.card._id) as card, i (card._id)}
+              {@const who = person(card.assignees[0])}
               <div
-                data-id={card.id}
+                data-id={card._id}
                 role="button"
                 class="work-card"
                 class:gap={drag?.target?.column === c && drag.target.index === i}
-                class:peeked={workUi.peek === card.id}
+                class:peeked={workUi.peek === card._id}
                 tabindex="0"
-                aria-label={`${work.key(card)} ${card.title}`}
+                aria-label={`${card.key} ${card.title}`}
                 animate:flip={{ duration: 160 }}
                 onpointerdown={(e) => down(e, card)}
                 onkeydown={(e) => keydown(e, card, c, i)}
               >
                 <p>{card.title}</p>
                 <footer>
-                  <span class="key">{work.key(card)}</span>
-                  {#if card.priority >= 2}<span class="prio" class:high={card.priority === 3}
-                      >{priorities[card.priority]}</span
+                  <span class="key">{card.key}</span>
+                  {#if card.priority === 'high' || card.priority === 'urgent' || card.priority === 'medium'}<span
+                      class="prio"
+                      class:high={card.priority !== 'medium'}
+                      >{card.priority[0].toUpperCase() + card.priority.slice(1)}</span
                     >{/if}
-                  {#if card.source}<span class="tag" title="Created from a message"
-                      ><Icon name="link" size={12} /></span
-                    >{/if}
-                  {#if comments}<span class="tag" title={`${comments} comments`}
-                      ><Icon name="thread" size={12} />{comments}</span
-                    >{/if}
+                  {#each card.labels.slice(0, 2) as label}<span class="tag">#{label}</span>{/each}
                   <span class="spacer"></span>
+                  {#if card.comments}<span class="comments" title={`${card.comments} comments`}
+                      ><Icon name="thread" size={12} />{card.comments}</span
+                    >{/if}
                   {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}
                 </footer>
               </div>
             {/each}
-            {#if drag?.target?.column === c && drag.target.index >= col.cards.filter((x) => x.id !== drag?.card.id).length}
+            {#if drag?.target?.column === c && drag.target.index >= col.cards.filter((x) => x._id !== drag?.card._id).length}
               <div class="slot"></div>
             {/if}
-            {#if adding === col.id}
-              <!-- svelte-ignore a11y_autofocus -->
-              <input
-                class="quick-add"
-                aria-label={`New task in ${col.name}`}
-                placeholder="What needs doing?"
-                maxlength="200"
-                autofocus
-                bind:value={draft}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') add(col.id);
-                  if (e.key === 'Escape') {
-                    adding = null;
+            {#if board.canEdit}{#if adding === col._id}
+                <!-- svelte-ignore a11y_autofocus -->
+                <input
+                  class="quick-add"
+                  aria-label={`New task in ${col.name}`}
+                  placeholder="What needs doing?"
+                  maxlength="200"
+                  autofocus
+                  bind:value={draft}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') add(col._id);
+                    if (e.key === 'Escape') {
+                      adding = null;
+                      draft = '';
+                    }
+                  }}
+                  onblur={() => add(col._id)}
+                />
+              {:else}
+                <button
+                  class="add-card"
+                  onclick={() => {
+                    adding = col._id;
                     draft = '';
-                  }
-                }}
-                onblur={() => add(col.id)}
-              />
-            {:else}
-              <button
-                class="add-card"
-                onclick={() => {
-                  adding = col.id;
-                  draft = '';
-                }}><Icon name="plus" size={14} />Add task</button
-              >
-            {/if}
+                  }}><Icon name="plus" size={14} />Add task</button
+                >
+              {/if}{/if}
           </div>
         </section>
       {/each}
-      {#if !embedded}<div class="new-column">
+      {#if !embedded && board.canManage}<div class="new-column">
           {#if newColumn !== null}<!-- svelte-ignore a11y_autofocus --><input
               aria-label="New column name"
               placeholder="Column name"
-              maxlength="40"
+              maxlength="32"
               autofocus
               bind:value={newColumn}
               onkeydown={(e) => {
-                if (e.key === 'Enter') {
-                  work.addColumn(id, newColumn ?? '');
-                  newColumn = null;
-                }
+                if (e.key === 'Enter') columnAdd();
                 if (e.key === 'Escape') newColumn = null;
               }}
-              onblur={() => {
-                work.addColumn(id, newColumn ?? '');
-                newColumn = null;
-              }}
+              onblur={columnAdd}
             />{:else}<button class="add-card" onclick={() => (newColumn = '')}
               ><Icon name="plus" size={14} />Add column</button
             >{/if}
         </div>{/if}
     </div>
+  </div>{:else if info.error}<div class="empty-state">
+    <h2>This board isn't available</h2>
+    <p>{errorMessage(info.error)}</p>
   </div>{/if}
 {#if drag}
   <article
@@ -361,8 +429,8 @@
     <p>{drag.card.title}</p>
   </article>
 {/if}
-{#if undo}<div class="toast work-undo" role="status">
-    {undo.text}<button class="button small" onclick={() => undo?.run()}>Undo</button>
+{#if toast}<div class="toast work-undo" role="status">
+    {toast.text}{#if toast.run}<button class="button small" onclick={() => toast?.run?.()}>Undo</button>{/if}
   </div>{/if}
 
 <style>
@@ -597,6 +665,13 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+  }
+  .comments {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11.5px;
+    color: var(--faint);
   }
   .spacer {
     flex: 1;

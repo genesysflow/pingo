@@ -2,6 +2,7 @@ import type { PaginationOpts, PaginationResult } from '@rxferrix/client';
 import { createSeed, participant } from './seed';
 import type { Attachment, MessageView, Profile, Room } from './types';
 import { expandEmoji, parseMentions } from '../logic/chat';
+import { WorkMock } from './mock-work';
 
 /** Opaque boundary cursors stay stable when live messages are inserted before the next page. */
 export function paginateMessages(
@@ -29,6 +30,13 @@ const name = (value: string) => {
 export class MockBackend {
   state = createSeed();
   authenticated = true;
+  work = new WorkMock({
+    me: 'you',
+    rooms: this.state.rooms,
+    messages: this.state.messages,
+    spaceSlug: (space) => this.state.spaces.find((s) => s._id === space)?.slug,
+    spaceBySlug: (seg) => this.state.spaces.find((s) => s._id === seg || s.slug === seg)?._id,
+  });
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
@@ -54,8 +62,26 @@ export class MockBackend {
   }
   query(path: string, a: Args = {}): unknown {
     const key = `${path}:${JSON.stringify(a)}`;
-    if (!this.cache.has(key)) this.cache.set(key, structuredClone(this.queryRaw(path, a)));
+    if (!this.cache.has(key))
+      this.cache.set(key, structuredClone(this.withLinks(path, this.queryRaw(path, a))));
     return this.cache.get(key);
+  }
+  /** Task chips under messages, computed on read like the server's `MessageView.links`. */
+  private withLinks(path: string, result: unknown): unknown {
+    const link = (m: MessageView): MessageView => {
+      const links = this.work.links(m._id);
+      return links ? { ...m, links } : m;
+    };
+    if (path === 'messages:list') {
+      const r = result as PaginationResult<MessageView>;
+      return { ...r, page: r.page.map(link) };
+    }
+    if (path === 'messages:thread') {
+      const r = result as { root: MessageView; replies: MessageView[] };
+      return { root: link(r.root), replies: r.replies.map(link) };
+    }
+    if (path === 'messages:search') return (result as MessageView[]).map(link);
+    return result;
   }
   private queryRaw(path: string, a: Args = {}): unknown {
     const s = this.state;
@@ -72,6 +98,7 @@ export class MockBackend {
         ? { spaceName: s.spaces[0].name, accent: s.spaces[0].accent, memberCount: 8 }
         : null;
     if (!this.authenticated) throw new Error('Please sign in to continue.');
+    if (this.work.handles(path)) return this.work.query(path, a);
     switch (path) {
       case 'spaces:list':
         return s.spaces;
@@ -120,7 +147,10 @@ export class MockBackend {
       case 'typing:list':
         return this.typing.filter((t) => t.room === a.room && t.user !== 'you');
       case 'inbox:list':
-        return s.inbox.filter((i) => a.includeDone || !i.done).slice(0, 100);
+        return s.inbox
+          .filter((i) => a.includeDone || !i.done)
+          .filter((i) => a.includeWork || i.room.kind !== 'discussion')
+          .slice(0, 100);
       case 'inbox:count':
         return s.inbox.filter((i) => !i.done).length;
       case 'voice:participants':
@@ -133,6 +163,11 @@ export class MockBackend {
     if (!this.authenticated) throw new Error('Please sign in to continue.');
     const s = this.state;
     let result: unknown;
+    if (this.work.handles(path)) {
+      result = this.work.mutate(path, a);
+      this.notify();
+      return result;
+    }
     switch (path) {
       case 'profiles:update': {
         const me = s.people[0];
@@ -283,6 +318,7 @@ export class MockBackend {
           root.lastReplyAt = msg._creationTime;
         }
         parseMentions(body);
+        this.work.indexMessage(msg._id, body);
         this.typing = this.typing.filter((t) => t.user !== 'you');
         result = msg._id;
         break;
@@ -294,6 +330,7 @@ export class MockBackend {
           throw new Error('Write between 1 and 4,000 characters.');
         m.body = str(a, 'body');
         m.editedAt = Date.now();
+        this.work.indexMessage(m._id, m.body);
         break;
       }
       case 'messages:remove': {

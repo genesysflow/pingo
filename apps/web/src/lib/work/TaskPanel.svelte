@@ -1,27 +1,57 @@
 <script lang="ts">
-  // W0 prototype task peek: inline fields, "Referenced in", and comments as an ordinary Pingo room
-  // (the hidden discussion room from WORK_PLAN §3.2), so the composer, mentions and calls come for free.
-  import { api, usePaginatedQuery, type Room } from '../data';
-  import { backend } from '../data/hooks.svelte';
+  // Task peek: inline fields, "Referenced in", activity, and comments in the task's discussion room
+  // (docs/WORK_PLAN.md §3.2), so the composer, mentions, reactions and calls come for free.
+  import { api, errorMessage, useMutation, usePaginatedQuery, useQuery, type Priority } from '../data';
   import Avatar from '../components/Avatar.svelte';
   import Composer from '../components/Composer.svelte';
   import Icon from '../components/Icon.svelte';
   import Message from '../components/Message.svelte';
-  import { priorities, type Work } from './store.svelte';
-  import { workNav, workUi } from './ui.svelte';
+  import { taskNumber, workNav, workUi } from './ui.svelte';
 
-  let { work, space, id }: { work: Work; space: string; id: string } = $props();
-  const task = $derived(work.task(id));
-  // svelte-ignore state_referenced_locally
-  const room = work.discussion(id);
-  const comments = usePaginatedQuery(api.messages.list, () => ({ room }), { initialNumItems: 50 });
+  /** `peek` is a task id, or a key (`FW-12`) from a link, resolved in this space. */
+  let { space, peek }: { space: string; peek: string } = $props();
+  const number = $derived(taskNumber(peek));
+  const found = useQuery(api.tasks.find, () => (Number.isNaN(number) ? 'skip' : { space, number }));
+  const id = $derived(Number.isNaN(number) ? peek : (found.data ?? ''));
+  const query = useQuery(api.tasks.get, () => (id ? { task: id } : 'skip'));
+  const task = $derived(query.data);
+  const refs = useQuery(api.tasks.references, () => (id ? { task: id } : 'skip'));
+  const info = useQuery(api.boards.get, () => (task ? { board: task.board } : 'skip'));
+  const boards = useQuery(api.boards.list, () => (task ? { space: task.space } : 'skip'));
+  const members = useQuery(api.spaces.members, () => (task ? { space: task.space } : 'skip'));
+  const update = useMutation(api.tasks.update),
+    moveTask = useMutation(api.tasks.moveTask),
+    moveToBoard = useMutation(api.tasks.moveToBoard),
+    assign = useMutation(api.tasks.assign),
+    archive = useMutation(api.tasks.archive),
+    restore = useMutation(api.tasks.restore),
+    openDiscussion = useMutation(api.tasks.discussion);
+  // The discussion room is made on the first comment (or call), not on every peek.
+  let made = $state<string | null>(null);
+  const room = $derived(task?.discussion ?? made);
+  const comments = usePaginatedQuery(api.messages.list, () => (room ? { room } : 'skip'), {
+    initialNumItems: 50,
+  });
   const thread = $derived([...comments.results].reverse());
-  const source = $derived(
-    task?.source ? backend.state.messages.find((m) => m._id === task.source) : undefined,
-  );
-  const embeddedIn = $derived(work.pagesEmbedding('tasks', id));
-  const board = $derived(task ? work.board(task.board) : undefined);
-  const who = $derived(work.person(task?.assignee));
+  const pages = $derived(workUi.store?.pagesEmbedding('tasks', id) ?? []);
+  const priorities: Priority[] = ['none', 'low', 'medium', 'high', 'urgent'];
+  const label = (p: string) => p[0].toUpperCase() + p.slice(1);
+  const person = (user?: string) => (user ? members.data?.find((m) => m.user === user) : undefined);
+  const who = $derived(person(task?.assignees[0]));
+  let error = $state(''),
+    panel: HTMLElement | undefined = $state(),
+    focusComposer = $state(false);
+  // "Write a comment…" makes the room first; its composer mounts a moment later and takes the focus.
+  $effect(() => {
+    if (!room || !focusComposer || !panel) return;
+    const input = panel.querySelector<HTMLTextAreaElement>(
+      '.composer textarea, textarea[aria-label^="Message"]',
+    );
+    if (input) {
+      focusComposer = false;
+      input.focus();
+    }
+  });
   let titleInput: HTMLTextAreaElement | undefined = $state();
   // Grow the title box with its text, so long titles never scroll inside it.
   $effect(() => {
@@ -32,65 +62,129 @@
   });
   $effect(() => {
     // Fresh tasks (from a message or quick-add) open with the title ready to edit.
-    if (task && Date.now() - task.createdAt < 1500 && titleInput) {
+    if (task && workUi.freshTask === id && titleInput) {
+      workUi.freshTask = null;
       titleInput.focus();
       titleInput.select();
     }
   });
+  function run(p: Promise<unknown>) {
+    error = '';
+    p.catch((e) => (error = errorMessage(e)));
+  }
+  async function ensureRoom() {
+    if (room) return room;
+    made = await openDiscussion({ task: id });
+    return made;
+  }
+  async function hopIn() {
+    try {
+      const r = await ensureRoom();
+      workNav.join({ _id: r, name: task ? `${task.key} · ${task.title}` : 'Task', kind: 'discussion' });
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+  function setAssignee(user: string) {
+    if (!task) return;
+    const old = task.assignees[0];
+    if (old === user) return;
+    run(
+      (async () => {
+        if (old) await assign({ task: id, user: old, on: false });
+        if (user) await assign({ task: id, user, on: true });
+      })(),
+    );
+  }
+  const day = (ms?: number) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+  const ago = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  function describe(kind: string, detail: string) {
+    const name = (u: string) => person(u)?.name.split(' ')[0] ?? 'someone';
+    switch (kind) {
+      case 'created':
+        return 'created this task';
+      case 'status':
+        return `moved it to ${detail}`;
+      case 'board':
+        return `moved it to the ${detail} board`;
+      case 'assigned':
+        return `assigned ${name(detail)}`;
+      case 'unassigned':
+        return `unassigned ${name(detail)}`;
+      case 'title':
+        return 'renamed it';
+      case 'priority':
+        return `set priority to ${detail}`;
+      default:
+        return kind;
+    }
+  }
   function close() {
     workUi.peek = null;
   }
 </script>
 
-{#if task}<aside class="right-panel thread-panel task-panel" aria-label={`Task ${work.key(task)}`}>
+{#if task}<aside
+    class="right-panel thread-panel task-panel"
+    aria-label={`Task ${task.key}`}
+    bind:this={panel}
+  >
     <div class="panel-heading">
       <div>
         <Icon name="task" />
-        <h2>{work.key(task)}</h2>
+        <h2>{task.key}</h2>
       </div>
       <div class="heading-actions">
         <button
           class="button small soft"
           aria-label="Hop in: start a call about this task"
           title="Start a call about this task"
-          onclick={() => workNav.join(backend.state.rooms.find((r) => r._id === room) as Room)}
-          ><Icon name="headphones" size={14} />Hop in</button
+          onclick={hopIn}><Icon name="headphones" size={14} />Hop in</button
         ><button class="icon-button" onclick={close} aria-label="Close task"><Icon name="close" /></button>
       </div>
     </div>
     <div class="task-scroll">
+      {#if task.archived}<p class="task-archived">
+          This task is archived. <button class="text-link" onclick={() => run(restore({ task: id }))}
+            >Restore</button
+          >
+        </p>{/if}
       <textarea
         class="task-title"
         aria-label="Task title"
         rows="1"
         maxlength="200"
+        readonly={!task.canEdit}
         bind:this={titleInput}
         value={task.title}
-        oninput={(e) => work.update(id, { title: e.currentTarget.value.replace(/\n/g, ' ') })}
+        onchange={(e) => run(update({ task: id, title: e.currentTarget.value.replace(/\n/g, ' ') }))}
         onkeydown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
             e.currentTarget.blur();
           }
         }}></textarea>
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
       <dl class="task-fields">
         <dt>Status</dt>
         <dd>
           <select
             aria-label="Status"
             value={task.status}
-            onchange={(e) => work.update(id, { status: e.currentTarget.value })}
-            >{#each board?.columns ?? [] as s}<option value={s.id}>{s.name}</option>{/each}</select
+            disabled={!task.canEdit}
+            onchange={(e) => run(moveTask({ task: id, status: e.currentTarget.value }))}
+            >{#each info.data?.columns ?? [] as s}<option value={s._id}>{s.name}</option>{/each}</select
           >
         </dd>
         <dt>Assignee</dt>
         <dd class="with-avatar">
           {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}<select
             aria-label="Assignee"
-            value={task.assignee ?? ''}
-            onchange={(e) => work.update(id, { assignee: e.currentTarget.value || undefined })}
-            ><option value="">Nobody yet</option>{#each work.people as p}<option value={p.user}
-                >{p.user === 'you' ? `${p.name} (you)` : p.name}</option
+            value={task.assignees[0] ?? ''}
+            disabled={!task.canEdit}
+            onchange={(e) => setAssignee(e.currentTarget.value)}
+            ><option value="">Nobody yet</option>{#each members.data ?? [] as p}<option value={p.user}
+                >{p.name}</option
               >{/each}</select
           >
         </dd>
@@ -98,36 +192,68 @@
         <dd>
           <select
             aria-label="Priority"
-            value={String(task.priority)}
-            onchange={(e) => work.update(id, { priority: Number(e.currentTarget.value) as 0 | 1 | 2 | 3 })}
-            >{#each priorities as p, i}<option value={String(i)}>{p}</option>{/each}</select
+            value={task.priority}
+            disabled={!task.canEdit}
+            onchange={(e) => run(update({ task: id, priority: e.currentTarget.value as Priority }))}
+            >{#each priorities as p}<option value={p}>{label(p)}</option>{/each}</select
           >
+        </dd>
+        <dt>Due</dt>
+        <dd>
+          <input
+            type="date"
+            aria-label="Due date"
+            value={day(task.due)}
+            disabled={!task.canEdit}
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              run(
+                v
+                  ? update({ task: id, due: Date.parse(`${v}T12:00:00`) })
+                  : update({ task: id, clearDue: true }),
+              );
+            }}
+          />
+        </dd>
+        <dt>Labels</dt>
+        <dd>
+          <input
+            aria-label="Labels"
+            placeholder="bug, design"
+            value={task.labels.join(', ')}
+            disabled={!task.canEdit}
+            onchange={(e) => run(update({ task: id, labels: e.currentTarget.value.split(',') }))}
+          />
         </dd>
         <dt>Board</dt>
         <dd>
           <select
             aria-label="Board"
             value={task.board}
-            onchange={(e) => work.moveToBoard(id, e.currentTarget.value)}
-            >{#each work.boardsIn(task.space) as b}<option value={b.id}
-                >{b.icon} {b.name || 'Untitled board'}</option
-              >{/each}</select
-          >{#if board?.room}<button class="text-link" onclick={() => workNav.room(board.room!)}
-              >#{work.roomName(board.room)}</button
+            disabled={!task.canEdit}
+            onchange={(e) => run(moveToBoard({ task: id, board: e.currentTarget.value }))}
+            >{#each boards.data ?? [] as b}<option value={b._id}>{b.icon} {b.name}</option>{/each}</select
+          >{#if task.boardRoom}{@const home = task.boardRoom}<button
+              class="text-link"
+              onclick={() => workNav.room(home)}>Open room</button
             >{/if}
         </dd>
       </dl>
-      {#if source || embeddedIn.length}<section class="task-refs" aria-label="Referenced in">
+      {#if refs.data?.length || pages.length}<section class="task-refs" aria-label="Referenced in">
           <h3>Referenced in</h3>
-          {#if source}<button class="ref" onclick={() => workNav.room(source.room)}
-              ><Icon name="thread" size={14} /><span
-                ><strong>{source.author.name.split(' ')[0]} in #{work.roomName(source.room)}</strong>
-                <span class="muted">{source.body.slice(0, 90)}</span></span
-              ></button
-            >{/if}
-          {#each embeddedIn as p (p.id)}<button
+          {#each refs.data ?? [] as r (r.message._id)}<button
               class="ref"
-              onclick={() => workNav.go({ kind: 'page', id: p.id })}
+              onclick={() => workNav.room(r.room._id)}
+              ><Icon name="thread" size={14} /><span
+                ><strong
+                  >{r.message.author.name.split(' ')[0]} in {r.room.kind === 'discussion'
+                    ? r.room.name
+                    : `#${r.room.name}`}</strong
+                >
+                <span class="muted">{r.message.body.slice(0, 90)}</span></span
+              ></button
+            >{/each}
+          {#each pages as p (p.id)}<button class="ref" onclick={() => workNav.go({ kind: 'page', id: p.id })}
               ><Icon name="page" size={14} /><span><strong>{p.title || 'Untitled'}</strong></span></button
             >{/each}
         </section>{/if}
@@ -137,11 +263,85 @@
             No comments yet. Mention someone with @ to pull them in.
           </p>{/each}
       </section>
+      {#if task.events.length}<section class="task-activity" aria-label="Activity">
+          <h3>Activity</h3>
+          <ul>
+            {#each task.events.slice(0, 8) as e}<li>
+                <strong>{person(e.actor)?.name.split(' ')[0] ?? 'Someone'}</strong>
+                {describe(e.kind, e.detail)} <span class="muted">{ago(e.at)}</span>
+              </li>{/each}
+          </ul>
+        </section>{/if}
+      {#if task.canEdit && !task.archived}<button
+          class="text-link archive"
+          onclick={() => {
+            run(archive({ task: id }));
+            close();
+          }}>Archive task</button
+        >{/if}
     </div>
-    <Composer {room} name={`${work.key(task)} discussion`} dm {space} />
+    {#if room}<Composer {room} name={`${task.key} discussion`} dm {space} />{:else}<button
+        class="start-comment"
+        onclick={() => {
+          focusComposer = true;
+          run(ensureRoom());
+        }}>Write a comment…</button
+      >{/if}
+  </aside>{:else if query.error || found.error || found.data === null}<aside
+    class="right-panel thread-panel task-panel"
+    aria-label="Task"
+  >
+    <div class="panel-heading">
+      <div>
+        <Icon name="task" />
+        <h2>Task</h2>
+      </div>
+      <button class="icon-button" onclick={close} aria-label="Close task"><Icon name="close" /></button>
+    </div>
+    <p class="muted empty">
+      {query.error || found.error
+        ? errorMessage(query.error ?? found.error)
+        : `There's no task ${peek} you can see.`}
+    </p>
   </aside>{/if}
 
 <style>
+  .task-archived {
+    margin: 0 18px 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--hover);
+    font-size: 13px;
+  }
+  .task-activity {
+    padding: 4px 18px 10px;
+  }
+  .task-activity ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    display: grid;
+    gap: 4px;
+  }
+  .archive {
+    margin: 6px 18px 12px;
+    font-size: 13px;
+    color: var(--faint);
+  }
+  .start-comment {
+    margin: 10px 12px 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    text-align: left;
+    color: var(--faint);
+  }
+  .error {
+    margin: 4px 18px;
+    color: var(--danger, #c0392b);
+    font-size: 13px;
+  }
   .task-panel {
     width: 380px;
   }

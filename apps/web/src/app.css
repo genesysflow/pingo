@@ -2667,7 +2667,8 @@ kbd {
   gap: 2px;
   font-size: 13px;
 }
-.presenter-detail span, .share-notice {
+.presenter-detail span,
+.share-notice {
   font-size: 12px;
   color: var(--muted);
 }
@@ -2676,7 +2677,8 @@ kbd {
   background: var(--danger-tint);
   border-color: color-mix(in oklab, var(--danger) 45%, transparent);
 }
-.share-title, .presenter-select {
+.share-title,
+.presenter-select {
   min-width: 0;
   max-width: 100%;
   margin-right: auto;
@@ -4081,7 +4083,7 @@ button.dock-chip:hover {
   margin-top: 10px;
 }
 
-/* W0 work prototype (demo mode only): chips on messages and the Stage "Meeting notes" button. */
+/* Work: task chips on messages, and the Stage "Meeting notes" button (docs prototype, demo only). */
 .work-chip {
   display: inline-flex;
   align-items: center;
@@ -4095,8 +4097,15 @@ button.dock-chip:hover {
   font-size: 13px;
   color: var(--text);
 }
-.work-chip:hover {
+.work-chip + .work-chip {
+  margin-left: 6px;
+}
+.work-chip:hover:not(:disabled) {
   border-color: var(--accent);
+}
+.work-chip.closed .work-chip-title {
+  text-decoration: line-through;
+  color: var(--muted);
 }
 .work-chip > svg {
   color: var(--accent-text);

@@ -161,6 +161,8 @@ export interface TaskCard {
   labels: string[];
   assignees: string[];
   doneAt?: number;
+  /** Messages in the task's discussion (board columns and `tasks.get`; 0 elsewhere). */
+  comments: number;
 }
 export interface ColumnCards {
   status: string;
@@ -187,7 +189,6 @@ export interface TaskDetail extends TaskCard {
   archived: boolean;
   canEdit: boolean;
   discussion?: string;
-  comments: number;
   events: TaskEventView[];
 }
 export interface TaskHit extends TaskCard {

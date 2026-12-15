@@ -1,58 +1,113 @@
 <script lang="ts">
-  // W0 prototype sidebar sections: the space's boards, and the Docs page tree (nested, Notion style).
+  // Work sidebar sections: My work, the space's boards (API), and the Docs page tree (W0 prototype, demo only).
+  // It also answers "Create task" on messages, since it already holds the space's boards.
   import { SvelteSet } from 'svelte/reactivity';
   import Icon from '../components/Icon.svelte';
+  import { api, errorMessage, useMutation, useQuery, type MessageView } from '../data';
   import type { Work } from './store.svelte';
-  import type { WorkView } from './ui.svelte';
+  import { workNav, workUi, type WorkView } from './ui.svelte';
 
   let {
-    work,
+    docs,
     space,
     view,
     go,
-  }: { work: Work; space: string; view: WorkView | null; go: (v: WorkView) => void } = $props();
+    notice,
+  }: {
+    /** The docs prototype store (demo mode); null hides Docs. */
+    docs: Work | null;
+    space: string;
+    view: WorkView | null;
+    go: (v: WorkView) => void;
+    notice: (text: string) => void;
+  } = $props();
+  const boards = useQuery(api.boards.list, () => (space ? { space } : 'skip'));
+  const createBoard = useMutation(api.boards.create),
+    createTask = useMutation(api.tasks.create);
   const open = new SvelteSet<string>();
   // Keep the open page visible: expand its ancestors.
   $effect(() => {
-    if (view?.kind !== 'page') return;
-    for (const p of work.trail(view.id).slice(0, -1)) open.add(p.id);
+    if (view?.kind !== 'page' || !docs) return;
+    for (const p of docs.trail(view.id).slice(0, -1)) open.add(p.id);
   });
   const currentBoard = $derived(view?.kind === 'board' && !view.room ? view.id : undefined);
   const currentPage = $derived(view?.kind === 'page' ? view.id : undefined);
+
+  async function newBoard() {
+    try {
+      const id = await createBoard({ space, name: 'Untitled board' });
+      workUi.freshBoard = id;
+      go({ kind: 'board', id });
+    } catch (e) {
+      notice(errorMessage(e));
+    }
+  }
+  /** The message's room board, else the board last open, else the first; a space with none gets one. */
+  async function createFromMessage(m: MessageView) {
+    const list = boards.data ?? [];
+    const board =
+      list.find((b) => b.room === m.room)?._id ??
+      list.find((b) => b._id === workUi.lastBoard)?._id ??
+      list[0]?._id ??
+      (await createBoard({ space, name: 'Tasks', icon: '✅' }));
+    const line = m.body.split('\n').find((l) => l.trim()) ?? '';
+    // The first sentence makes a better title than the whole message; it stays editable in the peek.
+    const title =
+      line
+        .replace(/[*_`>#]/g, '')
+        .trim()
+        .split(/(?<=[.!?])\s/)[0]
+        .slice(0, 200) || 'Follow up';
+    const made = await createTask({ board, title, sourceMessage: m._id });
+    workUi.freshTask = made.id;
+    workUi.peek = made.id;
+  }
+  $effect(() => {
+    workNav.createFromMessage = createFromMessage;
+  });
 </script>
 
+<nav class="room-list" aria-label="Work">
+  <button
+    class="room-link"
+    class:active={view?.kind === 'mywork'}
+    aria-current={view?.kind === 'mywork' ? 'page' : undefined}
+    onclick={() => go({ kind: 'mywork' })}
+    ><span class="tree-icon"><Icon name="task" size={15} /></span><span class="conversation-name"
+      >My work</span
+    ></button
+  >
+</nav>
 <div class="section-label">
-  <span>Boards</span><button
-    aria-label="New board"
-    title="New board"
-    onclick={() => go({ kind: 'board', id: work.createBoard({ space }).id })}
+  <span>Boards</span><button aria-label="New board" title="New board" onclick={newBoard}
     ><Icon name="plus" size={14} /></button
   >
 </div>
 <nav class="room-list" aria-label="Boards">
-  {#each work.boardsIn(space) as b (b.id)}<button
+  {#each boards.data ?? [] as b (b._id)}<button
       class="room-link"
-      class:active={currentBoard === b.id}
-      aria-current={currentBoard === b.id ? 'page' : undefined}
-      onclick={() => go({ kind: 'board', id: b.id })}
+      class:active={currentBoard === b._id}
+      aria-current={currentBoard === b._id ? 'page' : undefined}
+      onclick={() => go({ kind: 'board', id: b._id })}
       ><span class="tree-icon">{b.icon}</span><span class="conversation-name"
         >{b.name || 'Untitled board'}</span
       ></button
     >{/each}
 </nav>
-<div class="section-label">
-  <span>Docs</span><button
-    aria-label="New page"
-    title="New page"
-    onclick={() => go({ kind: 'page', id: work.createPage({ space }).id })}
-    ><Icon name="plus" size={14} /></button
-  >
-</div>
-<nav class="room-list doc-tree" aria-label="Docs">
-  {@render tree(undefined, 0)}
-</nav>
+{#if docs}{@const work = docs}
+  <div class="section-label">
+    <span>Docs</span><button
+      aria-label="New page"
+      title="New page"
+      onclick={() => go({ kind: 'page', id: work.createPage({ space }).id })}
+      ><Icon name="plus" size={14} /></button
+    >
+  </div>
+  <nav class="room-list doc-tree" aria-label="Docs">
+    {@render tree(work, undefined, 0)}
+  </nav>{/if}
 
-{#snippet tree(parent: string | undefined, depth: number)}
+{#snippet tree(work: Work, parent: string | undefined, depth: number)}
   {#each work.children(space, parent) as p (p.id)}
     {@const kids = work.children(space, p.id).length}
     {@const title = p.title || 'Untitled'}
@@ -80,7 +135,7 @@
         }}><Icon name="plus" size={13} /></button
       >
     </div>
-    {#if kids && open.has(p.id)}{@render tree(p.id, depth + 1)}{/if}
+    {#if kids && open.has(p.id)}{@render tree(work, p.id, depth + 1)}{/if}
   {/each}
 {/snippet}
 

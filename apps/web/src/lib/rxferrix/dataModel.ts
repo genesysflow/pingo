@@ -251,7 +251,22 @@ export type SpaceSummary = { _id: Id<"spaces">, name: string, slug: string, acce
 export type StatusCategory = "todo" | "doing" | "done" | "canceled";
 
 /** Flat, so an optimistic update can move it between columns locally. */
-export type TaskCard = { _id: Id<"tasks">, key: string, number: number, board: Id<"boards">, status: Id<"task_statuses">, rank: string, title: string, priority: Priority, due?: number, labels: Array<string>, assignees: Array<Id<"_users">>, doneAt?: number, };
+export type TaskCard = {
+  _id: Id<"tasks">,
+  key: string,
+  number: number,
+  board: Id<"boards">,
+  status: Id<"task_statuses">,
+  rank: string,
+  title: string,
+  priority: Priority,
+  due?: number,
+  labels: Array<string>,
+  assignees: Array<Id<"_users">>,
+  doneAt?: number,
+  /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
+  comments: number,
+};
 
 export type TaskDetail = {
   space: Id<"spaces">,
@@ -267,8 +282,6 @@ export type TaskDetail = {
   archived: boolean,
   canEdit: boolean,
   discussion?: Id<"rooms">,
-  /** Comments in the discussion room. */
-  comments: number,
   /** Newest first, at most 20. */
   events: Array<TaskEventView>,
   _id: Id<"tasks">,
@@ -283,12 +296,34 @@ export type TaskDetail = {
   labels: Array<string>,
   assignees: Array<Id<"_users">>,
   doneAt?: number,
+  /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
+  comments: number,
 };
 
 export type TaskEventView = { actor: Id<"_users">, kind: string, detail: string, at: number, };
 
 /** A task in My work or search results: the card plus where it lives. */
-export type TaskHit = { space: Id<"spaces">, boardName: string, boardIcon: string, statusName: string, category: StatusCategory, _id: Id<"tasks">, key: string, number: number, board: Id<"boards">, status: Id<"task_statuses">, rank: string, title: string, priority: Priority, due?: number, labels: Array<string>, assignees: Array<Id<"_users">>, doneAt?: number, };
+export type TaskHit = {
+  space: Id<"spaces">,
+  boardName: string,
+  boardIcon: string,
+  statusName: string,
+  category: StatusCategory,
+  _id: Id<"tasks">,
+  key: string,
+  number: number,
+  board: Id<"boards">,
+  status: Id<"task_statuses">,
+  rank: string,
+  title: string,
+  priority: Priority,
+  due?: number,
+  labels: Array<string>,
+  assignees: Array<Id<"_users">>,
+  doneAt?: number,
+  /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
+  comments: number,
+};
 
 /** A task chip under a message. Tasks the reader can't see show as "Private task". */
 export type TaskLink = { task: Id<"tasks">, created: boolean, private: boolean, key?: string, title?: string, statusName?: string, category?: StatusCategory, assignees: Array<Id<"_users">>, };

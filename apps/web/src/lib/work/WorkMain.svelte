@@ -1,37 +1,51 @@
 <script lang="ts">
-  // W0 prototype: the main area for a board (on its own or in a room's Board tab), a room's Docs tab,
-  // and a page.
+  // The main area for work: a board (on its own or in a room's Board tab), My work, and (demo only, W0
+  // prototype) a room's Docs tab and a page.
   import Icon from '../components/Icon.svelte';
+  import { api, errorMessage, useMutation, useQuery } from '../data';
   import Board from './Board.svelte';
+  import MyWork from './MyWork.svelte';
   import PageView from './PageView.svelte';
   import type { Work } from './store.svelte';
-  import { workNav, type WorkView } from './ui.svelte';
+  import { workNav, workUi, type WorkView } from './ui.svelte';
 
   let {
-    work,
+    docs,
     space,
     view,
     rooms,
-  }: { work: Work; space: string; view: WorkView; rooms: { _id: string; name: string }[] } = $props();
-
-  const roomBoards = $derived(view.kind === 'board' && view.room ? work.boardsForRoom(view.room) : []);
-  const boardId = $derived(view.kind === 'board' ? (view.id ?? roomBoards[0]?.id) : undefined);
+  }: { docs: Work | null; space: string; view: WorkView; rooms: { _id: string; name: string }[] } = $props();
+  const boards = useQuery(api.boards.list, () => (space ? { space } : 'skip'));
+  const createBoard = useMutation(api.boards.create);
+  const roomBoards = $derived(
+    view.kind === 'board' && view.room ? (boards.data ?? []).filter((b) => b.room === view.room) : [],
+  );
+  const boardId = $derived(view.kind === 'board' ? (view.id ?? roomBoards[0]?._id) : undefined);
+  const roomName = (id?: string) => rooms.find((r) => r._id === id)?.name ?? 'room';
+  let error = $state('');
   const roomPages = $derived(
-    view.kind === 'docs'
-      ? work.pages
+    view.kind === 'docs' && docs
+      ? docs.pages
           .filter(
-            (p) => p.space === space && p.room === view.room && work.page(p.parent ?? '')?.room !== view.room,
+            (p) => p.space === space && p.room === view.room && docs.page(p.parent ?? '')?.room !== view.room,
           )
           .sort((a, b) => b.createdAt - a.createdAt)
       : [],
   );
   function newPage(room?: string) {
-    const p = work.createPage({ space, room });
+    if (!docs) return;
+    const p = docs.createPage({ space, room });
     workNav.go({ kind: 'page', id: p.id });
   }
-  function newBoard(room?: string) {
-    const b = work.createBoard({ space, room });
-    workNav.go(room ? { kind: 'board', room, id: b.id } : { kind: 'board', id: b.id });
+  async function newBoard(room?: string) {
+    error = '';
+    try {
+      const id = await createBoard({ space, name: room ? roomName(room) : 'Untitled board', room });
+      workUi.freshBoard = id;
+      workNav.go(room ? { kind: 'board', room, id } : { kind: 'board', id });
+    } catch (e) {
+      error = errorMessage(e);
+    }
   }
 </script>
 
@@ -41,25 +55,32 @@
         role="tablist"
         aria-label="Boards in this room"
       >
-        {#each roomBoards as b (b.id)}<button
+        {#each roomBoards as b (b._id)}<button
             role="tab"
-            aria-selected={b.id === boardId}
-            onclick={() => workNav.go({ kind: 'board', room: view.room, id: b.id })}
+            aria-selected={b._id === boardId}
+            onclick={() => workNav.go({ kind: 'board', room: view.room, id: b._id })}
             >{b.icon} {b.name || 'Untitled board'}</button
           >{/each}<button
           class="new"
-          aria-label={`New board in #${work.roomName(view.room)}`}
+          aria-label={`New board in #${roomName(view.room)}`}
           onclick={() => newBoard(view.room)}><Icon name="plus" size={13} />New board</button
         >
       </div>{/if}
-    {#if boardId && work.board(boardId)}{#key boardId}<Board {work} id={boardId} {rooms} />{/key}
-    {:else}<div class="empty-state">
+    {#if boardId}{#key boardId}<Board id={boardId} {rooms} />{/key}
+    {:else if boards.data}<div class="empty-state">
         <h2>No board here yet</h2>
         <p>Boards keep this room's work in one place, next to the conversation.</p>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
         <button class="button primary" onclick={() => newBoard(view.room)}>Create a board</button>
       </div>{/if}
   </div>
-{:else if view.kind === 'docs'}<div class="docs-list">
+{:else if view.kind === 'mywork'}<MyWork {space} />
+{:else if !docs}<div class="empty-state">
+    <h2>Docs are coming</h2>
+    <p>Pages aren't available on this server yet.</p>
+  </div>
+{:else if view.kind === 'docs'}{@const work = docs}
+  <div class="docs-list">
     <div class="docs-head">
       <h2>Pages in #{work.roomName(view.room)}</h2>
       <button class="button primary small" onclick={() => newPage(view.room)}
@@ -80,9 +101,12 @@
         No pages here yet. Meeting notes and specs for this room will live here.
       </p>{/each}
   </div>
-{:else}{#key view.id}<PageView {work} {space} id={view.id} />{/key}{/if}
+{:else}{#key view.id}<PageView work={docs} {space} id={view.id} />{/key}{/if}
 
 <style>
+  .error {
+    color: var(--danger, #c0392b);
+  }
   .board-view {
     flex: 1;
     min-width: 0;
