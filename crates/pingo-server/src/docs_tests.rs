@@ -434,7 +434,12 @@ async fn live_pages_persist_compact_index_and_survive_a_restart() {
             .await
             .unwrap();
     assert_eq!(hits.len(), 1);
-    assert!(hits[0].snippet.starts_with("line 0-0 zebrafish"));
+    // Concurrent blocks from the second editor may sort first, so only containment is stable.
+    assert!(
+        hits[0].snippet.contains("line 0-0 zebrafish"),
+        "{:?}",
+        hits[0].snippet
+    );
     let hits =
         f.t.as_user(f.bob)
             .query::<docs::search>((f.space, "launch sp".into()))
@@ -454,12 +459,15 @@ async fn live_pages_persist_compact_index_and_survive_a_restart() {
     assert_eq!(hits.len(), 1);
 
     // Refs: the task and the other page, and the bogus chip ignored. The other page lists a backlink.
-    let refs =
+    let mut refs =
         f.t.app()
             .query::<refs_from>((format!("p:{spec}"),))
             .await
             .unwrap();
-    assert_eq!(refs, [format!("t:{}", task.id), format!("p:{other}")]);
+    refs.sort();
+    let mut want = [format!("t:{}", task.id), format!("p:{other}")];
+    want.sort();
+    assert_eq!(refs, want);
     let back: Vec<PageSummary> =
         f.t.as_user(f.bob)
             .query::<docs::backlinks>((other,))
@@ -741,4 +749,54 @@ async fn task_chips_hydrate_in_one_query_without_leaking_private_tasks() {
             .await
             .unwrap();
     assert_eq!(mine[0].title.as_deref(), Some("Hush"));
+}
+
+#[tokio::test]
+async fn a_task_lists_the_pages_that_mention_it_as_the_reader_may_see_them() {
+    let f = fixture().await;
+    let secret = private_room(&f).await;
+    let board =
+        f.t.as_user(f.ann)
+            .mutation::<crate::boards::create>((f.space, "Open".into(), None, None))
+            .await
+            .unwrap();
+    let task = new_task(&f, board, "Ship it").await;
+    let plan = page(&f, f.bob, None, None, "Plan").await;
+    let hidden = page(&f, f.ann, None, Some(secret), "Secret plan").await;
+    for p in [plan, hidden] {
+        // Twice, as two flushes would: the page shows once.
+        for _ in 0..2 {
+            f.t.app()
+                .mutation::<docs::append>((
+                    p.to_string(),
+                    Some(Bytes::from(vec![0u8, 0])),
+                    None,
+                    "ship it".to_string(),
+                    vec![format!("t:{}", task.id)],
+                    vec![],
+                ))
+                .await
+                .unwrap();
+        }
+    }
+    let mut anns = task_page_titles(&f, f.ann, task.id).await;
+    anns.sort();
+    assert_eq!(anns, ["Plan", "Secret plan"]);
+    assert_eq!(task_page_titles(&f, f.bob, task.id).await, ["Plan"]);
+    let err =
+        f.t.as_user(f.eve)
+            .query::<docs::taskPages>((task.id,))
+            .await
+            .unwrap_err();
+    assert_eq!(code(err), "forbidden");
+}
+
+async fn task_page_titles(f: &Fixture, who: Id<User>, task: Id<crate::tasks::Task>) -> Vec<String> {
+    f.t.as_user(who)
+        .query::<docs::taskPages>((task,))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p.title)
+        .collect()
 }

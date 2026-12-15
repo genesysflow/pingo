@@ -39,6 +39,11 @@ export const api = {
     connect: makeFunctionReference<"mutation", { page: Id<"pages">, }, LiveTicket>("mutation", "docs:connect"),
     /** Pages whose title or text match (every word, the last as a prefix), as the caller may read them. */
     search: makeFunctionReference<"query", { space: Id<"spaces">, text: string, }, Array<PageHit>>("query", "docs:search"),
+    /**
+     * Pages that mention a task (chips or links), as the caller may read them: the page side of the task's
+     * "Referenced in".
+     */
+    taskPages: makeFunctionReference<"query", { task: Id<"tasks">, }, Array<PageSummary>>("query", "docs:taskPages"),
   },
   files: {
     generateUploadUrl: makeFunctionReference<"mutation", Record<string, never>, string>("mutation", "files:generateUploadUrl"),

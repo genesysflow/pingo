@@ -161,6 +161,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | docs | `connect` | mutation | `page` | `LiveTicket` (VIEW; `canWrite` with EDIT_WORK. Ask again before every reconnect) |
 | docs | `search` | query | `space, text` | `PageHit[]` (title and text, every word, the last as a prefix; readable pages only; ≤ 20) |
 | docs | `backlinks` | query | `page` | `PageSummary[]` (readable pages whose content links to this one) |
+| docs | `taskPages` | query | `task` | `PageSummary[]` (the task's "Referenced in" pages: readable pages with a chip or link to it; needs VIEW on the task) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
 

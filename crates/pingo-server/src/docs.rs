@@ -550,6 +550,29 @@ pub async fn backlinks(ctx: &QueryCtx, page: Id<Page>) -> Result<Vec<PageSummary
     Ok(out)
 }
 
+/// Pages that mention a task (chips or links), as the caller may read them: the page side of the task's
+/// "Referenced in".
+#[query]
+#[allow(non_snake_case)]
+pub async fn taskPages(ctx: &QueryCtx, task: Id<Task>) -> Result<Vec<PageSummary>> {
+    let user = ctx.auth.require_user()?;
+    crate::tasks::require_task(&ctx.db, task, user, Perm::VIEW).await?;
+    let mut readable = pages::Readable::default();
+    let mut out: Vec<PageSummary> = Vec::new();
+    for r in refs::sources(&ctx.db, task).await? {
+        let Some(source) = r.source.strip_prefix("p:").and_then(|s| s.parse().ok()) else {
+            continue;
+        };
+        if out.iter().any(|p| p.id == source) {
+            continue;
+        }
+        if let Some(p) = readable.page(&ctx.db, source, user).await? {
+            out.push(pages::summary(&p));
+        }
+    }
+    Ok(out)
+}
+
 /// Bridges the hub to RxFerrix. The app only exists once `serve` opens it, hence the cell.
 #[derive(Clone, Default)]
 pub struct LiveBackend(Arc<OnceLock<App>>);
