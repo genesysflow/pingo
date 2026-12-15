@@ -141,6 +141,13 @@ async fn editing_needs_edit_work_and_removal_needs_the_creator() {
     let p = page(&f, f.ann, None, None, "  Spec\u{7}v1 ").await;
     let i = info(&f, f.bob, p).await;
     assert_eq!(i.page.title, "Spec v1");
+    // Findable by its title before anyone has typed in it.
+    let hits =
+        f.t.as_user(f.bob)
+            .query::<docs::search>((f.space, "spec".into()))
+            .await
+            .unwrap();
+    assert_eq!(hits.iter().map(|h| h.page.id).collect::<Vec<_>>(), [p]);
     assert!(i.can_edit && !i.can_manage);
     f.t.as_user(f.bob)
         .mutation::<pages::update>((
@@ -662,4 +669,76 @@ async fn compaction_keeps_updates_that_landed_after_its_read() {
         pingo_live::text_of(&parts, 1000).unwrap(),
         "one\ntwo\nthree"
     );
+}
+
+#[tokio::test]
+async fn moving_a_page_where_other_people_see_it_needs_its_creator() {
+    let f = fixture().await;
+    let annes = page(&f, f.ann, None, None, "Anne's notes").await;
+    let homed = page(&f, f.bob, None, Some(f.room), "Room page").await;
+    let loose = page(&f, f.bob, None, None, "Loose").await;
+    // Into a room page changes who can read Anne's page: Bob may not.
+    let err = move_to(&f, f.bob, annes, Some(homed)).await.unwrap_err();
+    assert_eq!(code(err), "forbidden");
+    // His own page, yes.
+    let bobs = page(&f, f.bob, None, None, "Bob's notes").await;
+    move_to(&f, f.bob, bobs, Some(homed)).await.unwrap();
+    assert_eq!(info(&f, f.bob, bobs).await.page.room, Some(f.room));
+    // Nesting or reordering where access stays the same only needs EDIT_WORK.
+    move_to(&f, f.bob, annes, Some(loose)).await.unwrap();
+    assert_eq!(info(&f, f.bob, annes).await.page.parent, Some(loose));
+}
+
+async fn new_task(
+    f: &Fixture,
+    board: Id<crate::boards::Board>,
+    title: &str,
+) -> crate::tasks::Created {
+    f.t.as_user(f.ann)
+        .mutation::<crate::tasks::create>((
+            board,
+            title.to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn task_chips_hydrate_in_one_query_without_leaking_private_tasks() {
+    let f = fixture().await;
+    let secret = private_room(&f).await;
+    let open =
+        f.t.as_user(f.ann)
+            .mutation::<crate::boards::create>((f.space, "Open".into(), None, None))
+            .await
+            .unwrap();
+    let closed =
+        f.t.as_user(f.ann)
+            .mutation::<crate::boards::create>((f.space, "Closed".into(), None, Some(secret)))
+            .await
+            .unwrap();
+    let a = new_task(&f, open, "Visible").await;
+    let b = new_task(&f, closed, "Hush").await;
+    let chips =
+        f.t.as_user(f.bob)
+            .query::<crate::tasks::chips>((vec![a.id, b.id, a.id],))
+            .await
+            .unwrap();
+    assert_eq!(chips.len(), 2);
+    assert_eq!(chips[0].title.as_deref(), Some("Visible"));
+    assert_eq!(chips[0].key.as_deref(), Some(a.key.as_str()));
+    assert!(chips[1].private && chips[1].title.is_none() && chips[1].key.is_none());
+    let mine =
+        f.t.as_user(f.ann)
+            .query::<crate::tasks::chips>((vec![b.id],))
+            .await
+            .unwrap();
+    assert_eq!(mine[0].title.as_deref(), Some("Hush"));
 }

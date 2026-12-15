@@ -480,6 +480,24 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
 }
 
 /// Resolves a key's number (`FW-12` → 12) in a space, for links and routes.
+/// Chips for the tasks a page shows, in one subscription: unreadable ones come back as "Private task", and
+/// ids that don't exist are left out. At most 200.
+#[query]
+pub async fn chips(ctx: &QueryCtx, tasks: Vec<Id<Task>>) -> Result<Vec<crate::refs::TaskLink>> {
+    let user = ctx.auth.require_user()?;
+    let mut readable = crate::boards::Readable::default();
+    let mut out: Vec<crate::refs::TaskLink> = Vec::new();
+    for id in tasks.into_iter().take(200) {
+        if out.iter().any(|l| l.task == id) {
+            continue;
+        }
+        if let Some(t) = ctx.db.get(id).await? {
+            out.push(crate::refs::task_link(&ctx.db, user, &mut readable, &t, false).await?);
+        }
+    }
+    Ok(out)
+}
+
 #[query]
 pub async fn find(ctx: &QueryCtx, space: Id<Space>, number: u32) -> Result<Option<Id<Task>>> {
     let user = ctx.auth.require_user()?;

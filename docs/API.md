@@ -135,6 +135,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | boards | `removeColumn` | mutation | `status` | – (creator or MANAGE_WORK; `not_empty` unless empty, keeps ≥ 1 column; archived tasks move to the intake) |
 | tasks | `column` | query | `board, status` | `ColumnCards` (subscribe once per column) |
 | tasks | `get` | query | `task` | `TaskDetail` |
+| tasks | `chips` | query | `tasks: Id<"tasks">[]` | `TaskLink[]` (one subscription for every task chip on a page; unreadable tasks come back `private`; missing ids are left out; ≤ 200) |
 | tasks | `find` | query | `space, number` | `Id<"tasks"> \| null` (resolves `FW-12` links; null if unreadable) |
 | tasks | `mine` | query | – | `TaskHit[]` (open tasks assigned to me, all spaces, ≤ 200) |
 | tasks | `search` | query | `space, text` | `TaskHit[]` (exact key or number first, then title FTS; ≤ 20) |
@@ -154,7 +155,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | pages | `get` | query | `page` | `PageInfo` |
 | pages | `create` | mutation | `space, parent?, room?, title, icon?` | `Id<"pages">` (EDIT_WORK; appended to its siblings; a subpage takes its parent's room and `room` is ignored; ≤ 32 levels; rate-limited) |
 | pages | `update` | mutation | `page, title?, icon?, cover?` | `null` (EDIT_WORK; `""` clears icon or cover; skips no-op writes) |
-| pages | `moveTo` | mutation | `page, parent?, before?, after?` | new rank (EDIT_WORK; `parent` empty = top level; under a new parent the subtree takes its room; `invalid_move` into itself or a subpage; `stale_rank`) |
+| pages | `moveTo` | mutation | `page, parent?, before?, after?` | new rank (EDIT_WORK; `parent` empty = top level; under a new parent the subtree takes its room, and when that changes the room only the creator or MANAGE_WORK may move it; `invalid_move` into itself or a subpage; `stale_rank`) |
 | pages | `setRoom` | mutation | `page, room?` | `null` (top-level pages only, else `invalid_move`; creator or MANAGE_WORK; the subtree follows) |
 | pages | `remove` / `restore` | mutation | `page` | `null` (creator or MANAGE_WORK; with the subtree; a restored page whose parent is archived returns at the top level) |
 | docs | `connect` | mutation | `page` | `LiveTicket` (VIEW; `canWrite` with EDIT_WORK. Ask again before every reconnect) |
@@ -173,6 +174,8 @@ Error codes: `not_found`, `forbidden`, `invalid_name`, `name_taken`, `invalid_in
 A WebSocket speaking the y-websocket protocol (Yjs sync and awareness), so the stock `y-websocket` provider works.
 The editor binds the Yjs XML fragment `default` (TipTap's Collaboration default). Chips are inline nodes whose
 `id` attribute the server indexes into `refs`: `taskRef` (task id), `pageRef` (page id), `boardEmbed` (board id).
+Their `label` goes into the page's search text, so it holds only what every reader of the page may see: a task's
+key, never its title, and nothing for a page link.
 
 - Edits live in the server's memory and are written at most once per page every 10 s, plus once when the last
   editor leaves and on shutdown. Clients keep their own copy and resync on reconnect, so a crash loses nothing

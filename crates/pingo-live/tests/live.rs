@@ -468,6 +468,17 @@ async fn lost_access_closes_the_socket_so_the_client_fetches_a_new_token() {
     assert_eq!(vic.closed_with().await, Some(4403));
     reader.pump(Duration::from_millis(250)).await;
     assert_eq!(reader.text(), "hi");
+    // Promoted again, Vic reconnects with a writable ticket at once: the room's last check (read-only) is
+    // older than the ticket, so it doesn't close the new socket.
+    store
+        .access
+        .lock()
+        .unwrap()
+        .remove(&("p6".into(), "vic".into()));
+    let mut vic = Client::connect(addr, "p6", "vic", true).await;
+    vic.type_text("+").await;
+    ann.pump(Duration::from_millis(250)).await;
+    assert_eq!(ann.text(), "hi+");
 
     // Without any edit, an explicit recheck (e.g. after a permission change) closes Rae once Rae loses access.
     store
@@ -479,7 +490,9 @@ async fn lost_access_closes_the_socket_so_the_client_fetches_a_new_token() {
     assert_eq!(reader.closed_with().await, Some(4403));
     ann.type_text("!").await;
     ann.pump(Duration::from_millis(250)).await;
-    assert_eq!(ann.text(), "hi!", "Ann keeps editing");
+    assert_eq!(ann.text(), "hi+!", "Ann keeps editing");
+    vic.pump(Duration::from_millis(100)).await;
+    assert_eq!(vic.text(), "hi+!");
 }
 
 #[tokio::test]

@@ -111,9 +111,10 @@ async fn serve(hub: Hub, claims: LiveClaims, socket: WebSocket) {
     let mut closing = hub.closing();
     let (mut sink, mut stream) = socket.split();
     let start = session.start().await;
-    let allowed = session.still_allowed(&verdicts.borrow_and_update());
-    if !allowed {
-        let _ = sink.send(close(CLOSE_ACCESS, "access changed")).await;
+    // At connect the ticket is fresher than the room's last access check, so only a removed page counts.
+    let gone = verdicts.borrow_and_update().gone;
+    if gone {
+        let _ = sink.send(close(CLOSE_GONE, "gone")).await;
     } else if sink.send(WsMessage::Binary(start.into())).await.is_ok() {
         loop {
             tokio::select! {

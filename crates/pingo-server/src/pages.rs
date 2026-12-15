@@ -326,20 +326,27 @@ pub async fn create(
     };
     rate_limit(ctx, user, "page", 60).await?;
     let last = last_sibling(&ctx.db, space, parent).await?;
-    ctx.db
+    let title = valid_title(&title)?;
+    let id = ctx
+        .db
         .insert(Page {
             space,
             parent,
             rank: between(last.as_ref().map(|p| p.rank.as_str()), None)
                 .ok_or_else(|| user_error("stale_rank", "Try again"))?,
             room,
-            title: valid_title(&title)?,
+            title: title.clone(),
             icon: valid_icon(icon.as_deref().unwrap_or(""))?,
             cover: None,
             created_by: user,
             archived: false,
         })
-        .await
+        .await?;
+    // Searchable by its title before anyone types in it.
+    if !title.is_empty() {
+        crate::docs::retitle(ctx, id, space, &title).await?;
+    }
+    Ok(id)
 }
 
 /// Title, icon and cover. An empty icon or cover removes it. Unchanged fields aren't written.
@@ -391,7 +398,8 @@ async fn rehome(ctx: &MutationCtx, p: &Doc<Page>, room: Option<Id<Room>>) -> Res
 }
 
 /// Moves a page under `parent` (`None`: the top level), between its new neighbours' ranks. Under a new
-/// parent the page and its subpages take that parent's room.
+/// parent the page and its subpages take that parent's room; when that changes who can read them, only the
+/// creator or `MANAGE_WORK` may do it.
 #[mutation]
 #[allow(non_snake_case)]
 pub async fn moveTo(
@@ -402,7 +410,7 @@ pub async fn moveTo(
     after: Option<String>,
 ) -> Result<String> {
     let user = ctx.auth.require_user()?;
-    let (p, _) = require_page(&ctx.db, page, user, Perm::EDIT_WORK).await?;
+    let (p, perms) = require_page(&ctx.db, page, user, Perm::EDIT_WORK).await?;
     let room = match parent {
         Some(parent) => {
             let (pp, _) = require_page(&ctx.db, parent, user, Perm::EDIT_WORK).await?;
@@ -427,6 +435,13 @@ pub async fn moveTo(
     let rank = between(before.as_deref(), after.as_deref())
         .ok_or_else(|| user_error("stale_rank", "The list changed; try again"))?;
     if room != p.room {
+        // Changing who can read the page is re-homing, whichever way it goes.
+        if !may_manage(&p, user, perms) {
+            return Err(user_error(
+                "forbidden",
+                "Only the page's creator or a work manager can move it to where other people see it",
+            ));
+        }
         rehome(ctx, &p, room).await?;
     }
     ctx.db

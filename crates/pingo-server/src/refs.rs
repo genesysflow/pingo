@@ -193,39 +193,49 @@ pub async fn links(db: &QueryDb, me: Id<User>, message: Id<Message>) -> Result<V
             continue;
         }
         let Some(t) = db.get(id).await? else { continue };
-        let created = r.kind == "created";
-        let visible = match readable.board(db, t.board, me).await? {
-            Some(_) => db.get(t.status).await?,
-            None => None,
-        };
-        out.push(match visible {
-            Some(s) if !t.archived => TaskLink {
-                task: id,
-                created,
-                private: false,
-                key: Some(format!(
-                    "{}-{}",
-                    tasks::prefix(db, t.space).await?,
-                    t.number
-                )),
-                title: Some(t.title.clone()),
-                status_name: Some(s.name.clone()),
-                category: Some(s.category),
-                assignees: t.assignees.clone(),
-            },
-            _ => TaskLink {
-                task: id,
-                created,
-                private: true,
-                key: None,
-                title: None,
-                status_name: None,
-                category: None,
-                assignees: Vec::new(),
-            },
-        });
+        out.push(task_link(db, me, &mut readable, &t, r.kind == "created").await?);
     }
     Ok(out)
+}
+
+/// A task chip as `me` may see it: everything, or just "Private task" when its board is closed to them.
+pub async fn task_link(
+    db: &QueryDb,
+    me: Id<User>,
+    readable: &mut Readable,
+    t: &Doc<Task>,
+    created: bool,
+) -> Result<TaskLink> {
+    let visible = match readable.board(db, t.board, me).await? {
+        Some(_) => db.get(t.status).await?,
+        None => None,
+    };
+    Ok(match visible {
+        Some(s) if !t.archived => TaskLink {
+            task: t.id,
+            created,
+            private: false,
+            key: Some(format!(
+                "{}-{}",
+                tasks::prefix(db, t.space).await?,
+                t.number
+            )),
+            title: Some(t.title.clone()),
+            status_name: Some(s.name.clone()),
+            category: Some(s.category),
+            assignees: t.assignees.clone(),
+        },
+        _ => TaskLink {
+            task: t.id,
+            created,
+            private: true,
+            key: None,
+            title: None,
+            status_name: None,
+            category: None,
+            assignees: Vec::new(),
+        },
+    })
 }
 
 /// Messages that reference a task, newest first.
