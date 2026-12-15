@@ -610,7 +610,7 @@ named test, ✗ not built, – cut):
 | Message actions | ✓ | ✓ | `e2e/work.spec.ts` journeys; `real/work.spec.ts` |
 | Composer: `/task`, `#` | ✓ | ✓ | same two specs |
 | Composer: pasted page URLs as chips | ✓ | ✓ | any page link in a message becomes a chip (`MessageView.pages`) |
-| Composer: `[[` pages | ✗ | ✗ | |
+| Composer: `[[` pages | ✓ | ✓ | filters `pages.tree` on the client (titles you can read) and inserts a page link, which becomes a chip; mock composer spec and `real/docs.spec.ts` |
 | Chat rendering: task chips | ✓ | ✓ | same two specs |
 | Chat rendering: page chips | ✓ | ✓ | `MessageView.pages`; mock journeys and `real/docs.spec.ts` (meeting notes) |
 | Room header tabs | ✓ | ✓ | `real/work.spec.ts`, `real/docs.spec.ts` |

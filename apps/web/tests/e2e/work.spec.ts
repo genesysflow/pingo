@@ -362,6 +362,17 @@ test('`/task` creates a task from the composer, `#` links one, and link clicks o
   await linked.getByRole('link', { name: 'FW-1' }).click();
   await expect(page.getByRole('complementary', { name: 'Task FW-1' })).toBeVisible();
   await expect(page).not.toHaveURL(/\/t\/FW-1/);
+  await page.keyboard.press('Escape');
+
+  // `[[` links a page, spaces and all, and the message gets a page chip.
+  await input.fill('See [[release check');
+  await expect(page.getByRole('listbox', { name: 'Suggestions' })).toContainText('Release checklist');
+  await input.press('Enter');
+  await expect(input).toHaveValue('See [Release checklist](/s/fieldwork/p/p-release) ');
+  await input.press('Enter');
+  const seen = page.getByRole('article').filter({ hasText: 'See Release checklist' });
+  await expect(seen.locator('.work-chip.page')).toContainText('Release checklist');
+
   // A shared task URL opens the same peek.
   await page.goto('/s/fieldwork/t/FW-3');
   await expect(

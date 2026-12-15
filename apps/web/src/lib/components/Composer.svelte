@@ -39,7 +39,10 @@
     generateUrl = useMutation(api.files.generateUploadUrl);
   const me = useQuery(api.profiles.me);
   const members = useQuery(api.spaces.members, () => (space ? { space } : 'skip'));
-  const token = $derived(text.match(/(?:^|\s)([@:/#][\w-]*)$/)?.[1] ?? '');
+  // `[[rel` (spaces allowed) links a page; otherwise the last word may be `@`, `:`, `/` or `#`.
+  const pageToken = $derived(hasWork() ? (text.match(/\[\[([^\]\n[]{0,40})$/)?.[0] ?? '') : '');
+  const token = $derived(pageToken || (text.match(/(?:^|\s)([@:/#][\w-]*)$/)?.[1] ?? ''));
+  const pages = useQuery(api.pages.tree, () => (pageToken && space ? { space } : 'skip'));
   // `#login` or `#FW-12`: link a task. Searches only once something follows the `#`.
   const taskHits = useQuery(api.tasks.search, () =>
     token.startsWith('#') && token.length > 1 && space && hasWork()
@@ -49,35 +52,47 @@
   const suggestions = $derived(
     (dismissed === text
       ? []
-      : token.startsWith('@')
-        ? (members.data ?? [])
-            .filter((p) => p.name.toLowerCase().includes(token.slice(1).toLowerCase()))
+      : pageToken
+        ? (pages.data ?? [])
+            .filter((p) =>
+              (p.title || 'Untitled').toLowerCase().includes(pageToken.slice(2).trim().toLowerCase()),
+            )
             .map((p) => ({
-              label: p.name,
-              value: `@${p.name} `,
-              detail: '',
-              icon: '@',
+              label: p.title || 'Untitled',
+              // Brackets in a title would end the markdown link early.
+              value: `[${(p.title || 'Untitled').replace(/[[\]]/g, '')}](/s/${space}/p/${p._id}) `,
+              detail: 'Page',
+              icon: p.icon ?? '📄',
             }))
-        : token.startsWith(':')
-          ? Object.entries(emoji)
-              .filter(([key]) => key.includes(token.slice(1)))
-              .map(([key, val]) => ({ label: `:${key}:`, value: `${val} `, detail: '', icon: val }))
-          : token.startsWith('#')
-            ? (taskHits.data ?? []).map((t) => ({
-                label: `${t.key} ${t.title}`,
-                value: `[${t.key}](/s/${space}/t/${t.key}) `,
-                detail: t.statusName,
-                icon: '#',
+        : token.startsWith('@')
+          ? (members.data ?? [])
+              .filter((p) => p.name.toLowerCase().includes(token.slice(1).toLowerCase()))
+              .map((p) => ({
+                label: p.name,
+                value: `@${p.name} `,
+                detail: '',
+                icon: '@',
               }))
-            : token.startsWith('/')
-              ? [
-                  { label: '/task', value: '/task ', detail: 'Create a task', icon: '✓' },
-                  { label: '/call', value: '/call', detail: 'Start or join the call', icon: '↗' },
-                  { label: '/share', value: '/share', detail: 'Share your screen', icon: '↗' },
-                  { label: '/status', value: '/status', detail: 'Set your status', icon: '◉' },
-                  { label: '/shrug', value: '¯\\_(ツ)_/¯ ', detail: 'Insert a shrug', icon: '¯' },
-                ].filter((s) => s.label.includes(token))
-              : []
+          : token.startsWith(':')
+            ? Object.entries(emoji)
+                .filter(([key]) => key.includes(token.slice(1)))
+                .map(([key, val]) => ({ label: `:${key}:`, value: `${val} `, detail: '', icon: val }))
+            : token.startsWith('#')
+              ? (taskHits.data ?? []).map((t) => ({
+                  label: `${t.key} ${t.title}`,
+                  value: `[${t.key}](/s/${space}/t/${t.key}) `,
+                  detail: t.statusName,
+                  icon: '#',
+                }))
+              : token.startsWith('/')
+                ? [
+                    { label: '/task', value: '/task ', detail: 'Create a task', icon: '✓' },
+                    { label: '/call', value: '/call', detail: 'Start or join the call', icon: '↗' },
+                    { label: '/share', value: '/share', detail: 'Share your screen', icon: '↗' },
+                    { label: '/status', value: '/status', detail: 'Set your status', icon: '◉' },
+                    { label: '/shrug', value: '¯\\_(ツ)_/¯ ', detail: 'Insert a shrug', icon: '¯' },
+                  ].filter((s) => s.label.includes(token))
+                : []
     ).slice(0, 8),
   );
   function choose(i: number) {

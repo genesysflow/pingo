@@ -195,6 +195,17 @@ test('a checklist becomes real tasks and a board lives inside a page, on the rea
     await alice.reload();
     await expect(prose(alice).locator('ul[data-type="taskList"] .task-chip')).toHaveCount(2);
     await expect(alice.getByRole('region', { name: 'Board general' })).toBeVisible();
+
+    // `[[` in the composer links the page, and the message carries its chip.
+    await alice.getByRole('tab', { name: 'Chat' }).click();
+    const input = alice.getByRole('textbox', { name: 'Message general', exact: true });
+    await input.fill('Agenda in [[pla');
+    await expect(alice.getByRole('listbox', { name: 'Suggestions' })).toContainText('Plan');
+    await input.press('Enter');
+    await expect(input).toHaveValue(/^Agenda in \[Plan\]\(\/s\/\w+\/p\/\w+\) $/);
+    await input.press('Enter');
+    const sent = alice.getByRole('article').filter({ hasText: 'Agenda in Plan' });
+    await expect(sent.locator('.work-chip.page')).toContainText('Plan');
     expect(errors).toEqual([]);
   } finally {
     await context.close();
