@@ -3,55 +3,14 @@
 // the server restarts on the same data, and no edit may be lost.
 import { expect, test, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { Backend } from './backend';
 import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
-const root = resolve(import.meta.dirname, '../../../..');
-const port = process.env.PINGO_SPIKE_PORT ?? '8099';
-const api = `http://127.0.0.1:${port}`;
-const wsServer = `ws://127.0.0.1:${port}`;
-let dir = '';
-let backend: ChildProcess | undefined;
-
-async function startBackend() {
-  backend = spawn(
-    resolve(root, 'target/debug/pingo-server'),
-    [
-      'serve',
-      '--dev',
-      '--http',
-      `127.0.0.1:${port}`,
-      '--dir',
-      join(dir, 'data'),
-      '--codegen-out',
-      join(dir, 'gen'),
-    ],
-    { cwd: root, env: { ...process.env, PINGO_UDP_PORT: '0', RUST_LOG: 'warn' }, stdio: 'ignore' },
-  );
-  for (let i = 0; i < 200; i++) {
-    try {
-      if ((await fetch(`${api}/api/health`)).ok) return;
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error('backend did not start');
-}
-
-async function call(kind: 'query' | 'mutation', path: string, args: object, auth: string) {
-  const r = await fetch(`${api}/api/${kind}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${auth}` },
-    body: JSON.stringify({ path, args }),
-  });
-  const body = await r.json();
-  if (body.status !== 'success') throw new Error(`${path}: ${JSON.stringify(body)}`);
-  return body.value;
-}
+const backend = new Backend(process.env.PINGO_SPIKE_PORT ?? '8099');
+const wsServer = backend.ws;
+const call = backend.call.bind(backend);
 
 /** A headless WebKitGTK peer (tests/spike/webkitgtk-peer.py) under GTK's Broadway backend: no window shows. */
 class WebKitPeer {
@@ -131,30 +90,14 @@ function webkitEditor(peer: WebKitPeer): Editor {
   };
 }
 
-test.beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'pingo-spike-'));
-  await startBackend();
-});
-
-test.afterAll(async () => {
-  backend?.kill('SIGKILL');
-  await rm(dir, { recursive: true, force: true });
-});
+test.beforeAll(() => backend.start());
+test.afterAll(() => backend.dispose());
 
 test('three editors converge, survive SIGKILL of the server, and reload from storage', async ({
   browser,
   baseURL,
 }) => {
-  const signup = await fetch(`${api}/api/auth/signup`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      email: `spike-${Date.now()}@example.com`,
-      password: 'correct-horse-pingo',
-      name: 'Spike',
-    }),
-  });
-  const auth = (await signup.json()).accessToken as string;
+  const auth = await backend.signup('spike');
   const space = await call('mutation', 'spaces:create', { name: 'Spike' }, auth);
   const pageId = await call('mutation', 'spike_docs:create', { space, title: 'Spec' }, auth);
   const token = () => call('mutation', 'spike_docs:connect', { page: pageId }, auth) as Promise<string>;
@@ -222,13 +165,13 @@ test('three editors converge, survive SIGKILL of the server, and reload from sto
 
   // Crash: SIGKILL, so the hub gets no chance to flush.
   const tokens = await Promise.all(all.map(() => token()));
-  backend!.kill('SIGKILL');
+  backend.kill();
   await allConnected(false);
   await editors.ann.type('alpha offline. ');
   if (editors.wes) await editors.wes.type('webkit offline. ');
   // Live tokens last 60 s; the provider reads params on every reconnect, so refresh them first.
   await Promise.all(all.map((e, i) => e.setToken(tokens[i])));
-  await startBackend();
+  await backend.start();
   await allConnected(true);
   const everything = [...online, 'alpha offline.', ...(editors.wes ? ['webkit offline.'] : [])];
   await converged(everything);

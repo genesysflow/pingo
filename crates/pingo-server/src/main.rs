@@ -23,7 +23,11 @@ mod reactions;
 mod rooms;
 mod spaces;
 #[cfg(feature = "work-spike")]
+mod spike_board;
+#[cfg(feature = "work-spike")]
 mod spike_docs;
+#[cfg(feature = "work-spike")]
+mod spike_rank;
 #[cfg(test)]
 mod tests;
 mod typing;
