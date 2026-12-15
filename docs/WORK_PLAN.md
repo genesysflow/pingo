@@ -663,13 +663,22 @@ an Outline export: the JSON zip (keeps the most), the Markdown zip, one collecti
 - Degraded, and listed in the dialog before and after: images and attachments become "[Image: …]" /
   "[Attachment: …]" placeholders (pages have no image block or file access model yet); tables become one line per
   row; people mentions become plain "@name" (nobody is notified); highlights, colours and comments are dropped; a
-  document that still doesn't fit the schema comes over as plain text.
+  document that still doesn't fit the schema comes over as plain text. Links into the old Outline (`/doc/…`) to
+  documents outside the export become plain text. Outline's markdown quirks are handled: the repeated `# Title`,
+  `\` for an empty paragraph, `!!placeholders!!` from templates.
 - Limits: imported pages are readable by the whole space, private Outline collections included (the dialog says
-  so); a space holds ≤ 1000 pages; authors, dates and history aren't kept; someone with an imported page open
-  before its content lands sees it after a reload.
-- Verified: `imports_tests.rs` (3: tree batches and order, the empty-page guard with search and backlinks, the
-  upload path) and `pingo-live` `digest`; vitest `outline-import.test.ts` (9: both formats, the schema check through
-  Yjs, batching, failures); e2e in demo mode (`work.spec.ts`) and on the real server (`real/docs.spec.ts`: tree,
+  so); a space holds ≤ 1000 pages, checked before anything is created, and if the tree still fails part way the
+  pages made so far are removed again; authors, dates and history aren't kept; the whole zip is read into memory,
+  so a huge export with attachments may not load (export without attachments). Someone who has an imported page
+  open before its content lands keeps seeing it empty until they reopen it (the hub keeps the document in memory
+  while a socket is open); if they type first, that page's import fails with `not_empty` and is listed.
+- Verified: `imports_tests.rs` (3: tree batches and order, the empty-page guard with access, search and
+  backlinks, the upload path) and `pingo-live` `digest`; vitest `outline-import.test.ts` (11: both formats, the
+  schema check through Yjs, batching, failures, a half-made tree taken back, Outline's markdown quirks). The two
+  real Markdown exports in Outline's own test fixtures (`server/test/fixtures/outline-markdown*.zip`) were run
+  through the reader and encoder once, not committed (Outline's licence): every page fit the schema. No real JSON
+  export was available; that path is built from Outline's exporter source (`ExportJSONTask.ts`) and its node
+  definitions; e2e in demo mode (`work.spec.ts`) and on the real server (`real/docs.spec.ts`: tree,
   blocks, a chip to the linked page and its backlink, reload, search by body text). The importer is a lazy
   25.6 kB chunk (10.7 kB gzip); the main chunk grew 0.6 kB.
 

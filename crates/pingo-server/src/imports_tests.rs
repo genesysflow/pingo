@@ -160,6 +160,15 @@ async fn content_fills_an_empty_page_once_and_indexes_text_and_links() {
         .await
         .unwrap_err();
     assert_eq!(code(err), "invalid_update");
+    // A removed page can't be filled either.
+    f.t.as_user(f.ann)
+        .mutation::<pages::remove>((notes,))
+        .await
+        .unwrap();
+    let err = content(&f, f.ann, notes, document("late", None))
+        .await
+        .unwrap_err();
+    assert_eq!(code(err), "not_found");
 }
 
 #[tokio::test]

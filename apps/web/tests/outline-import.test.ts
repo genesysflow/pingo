@@ -11,7 +11,7 @@ import {
   type OutlineNode,
 } from '../src/lib/work/outline/convert';
 import { ImportError, readExport, type ImportNode } from '../src/lib/work/outline/reader';
-import { encode, runImport, type NewPageItem } from '../src/lib/work/outline/run';
+import { TreeFailed, encode, runImport, type NewPageItem } from '../src/lib/work/outline/run';
 import { pageSchema } from '../src/lib/work/editor.svelte';
 
 const ctx = (pages: Record<string, string> = {}): ConvertContext => ({
@@ -328,6 +328,7 @@ describe('running an import', () => {
         seeded.set(page, update);
       },
       url: (id) => `/s/sp/p/${id}`,
+      remove: async () => {},
     });
     expect(batches.map((b) => b.length)).toEqual([100, 52]);
     expect(batches[0][0]).toEqual({ title: 'Imported from Outline', icon: '📥' });
@@ -342,5 +343,79 @@ describe('running an import', () => {
     const ydoc = new Y.Doc();
     Y.applyUpdate(ydoc, seeded.get('pg2')!);
     expect(JSON.stringify(yXmlFragmentToProsemirrorJSON(ydoc.getXmlFragment('default')))).toContain('Body 0');
+  });
+
+  it('takes back a half-made tree when a batch is refused', async () => {
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 150; i++) files[`Big/Doc ${i}.md`] = strToU8('x');
+    const plan = readExport('big.zip', zipSync(files));
+    const removed: string[] = [];
+    let calls = 0;
+    const run = runImport(plan, 'Imported from Outline', pageSchema(), {
+      async createPages(items) {
+        if (calls++) throw new Error('A space holds up to 1000 pages; this import would go over');
+        return items.map((_, i) => `pg${i}`);
+      },
+      seed: async () => {},
+      url: (id) => id,
+      remove: async (page) => void removed.push(page),
+    });
+    await expect(run).rejects.toMatchObject({ cleaned: true, message: /1000 pages/ });
+    await expect(run).rejects.toBeInstanceOf(TreeFailed);
+    expect(removed).toEqual(['pg0']);
+  });
+});
+
+describe('a real Outline Markdown export', () => {
+  // Shaped like the zips Outline exports (and keeps in its own test fixtures): a `# Title` line, `\` for an empty
+  // paragraph, `!!placeholders!!` from templates, `*` bullets, aligned tables, absolute `/doc/…` links.
+  it('loses the quirks and keeps the content', () => {
+    const md = [
+      '# Meeting Notes',
+      '',
+      '## Agenda ',
+      '',
+      '* !!Add agenda items…!!',
+      '',
+      '\\',
+      '',
+      '- [ ] !!For next time…!!',
+      '',
+      'Check out our [roadmap](/doc/roadmap-pGIdT6co6u) and [Google](https://google.com).',
+      '',
+      '| **Phone** | **Stock** |',
+      '|:--- | ---:|',
+      '| P30 | Out |',
+      '',
+      '```js',
+      '!!not a placeholder!!',
+      '```',
+    ].join('\n');
+    const c = ctx();
+    const json = fromMarkdown(md, 'Meeting Notes', c);
+    expect(types(json)).toEqual([
+      'heading',
+      'bulletList',
+      'taskList',
+      'paragraph',
+      'paragraph',
+      'paragraph',
+      'codeBlock',
+    ]);
+    expect(JSON.stringify(json)).not.toContain('!!Add');
+    expect(json.content![1].content![0].content![0].content).toEqual([
+      { type: 'text', text: 'Add agenda items…' },
+    ]);
+    // A link into the old Outline becomes text; an outside link stays.
+    expect(json.content![3].content).toEqual([
+      { type: 'text', text: 'Check out our ' },
+      { type: 'text', text: 'roadmap' },
+      { type: 'text', text: ' and ' },
+      { type: 'text', text: 'Google', marks: [{ type: 'link', attrs: { href: 'https://google.com' } }] },
+      { type: 'text', text: '.' },
+    ]);
+    expect(json.content![6].content).toEqual([{ type: 'text', text: '!!not a placeholder!!' }]);
+    expect(c.degraded).toMatchObject({ links: 1, tables: 1 });
+    expect(encode(pageSchema(), json).plain).toBe(false);
   });
 });

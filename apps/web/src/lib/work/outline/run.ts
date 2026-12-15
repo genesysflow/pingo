@@ -19,6 +19,8 @@ export interface ImportBackend {
   createPages(items: NewPageItem[]): Promise<string[]>;
   /** `imports.content` for one page. */
   seed(page: string, update: Uint8Array): Promise<void>;
+  /** `pages.remove`: takes the subtree with it. */
+  remove(page: string): Promise<unknown>;
   url(page: string): string;
 }
 export interface Progress {
@@ -33,6 +35,16 @@ export interface ImportResult {
   degraded: Degraded;
   /** Documents that didn't fit the page schema even after conversion, imported as plain text. */
   plain: number;
+}
+
+/** Creating the tree failed part way (a limit, access). `cleaned`: the pages made so far were removed again. */
+export class TreeFailed extends Error {
+  constructor(
+    readonly reason: unknown,
+    readonly cleaned: boolean,
+  ) {
+    super(reason instanceof Error ? reason.message : String(reason));
+  }
 }
 
 export const BATCH = 100;
@@ -70,14 +82,25 @@ export async function runImport(
   visit([root], -1);
 
   const ids: string[] = [];
-  for (let start = 0; start < flat.length; start += BATCH) {
-    const batch = flat.slice(start, start + BATCH).map(({ node, parent }): NewPageItem => ({
-      title: node.title,
-      ...(node.icon ? { icon: node.icon } : {}),
-      ...(parent < 0 ? {} : parent >= start ? { within: parent - start } : { parent: ids[parent] }),
-    }));
-    ids.push(...(await api.createPages(batch)));
-    progress({ phase: 'pages', done: ids.length, total: flat.length });
+  try {
+    for (let start = 0; start < flat.length; start += BATCH) {
+      const batch = flat.slice(start, start + BATCH).map(({ node, parent }): NewPageItem => ({
+        title: node.title,
+        ...(node.icon ? { icon: node.icon } : {}),
+        ...(parent < 0 ? {} : parent >= start ? { within: parent - start } : { parent: ids[parent] }),
+      }));
+      ids.push(...(await api.createPages(batch)));
+      progress({ phase: 'pages', done: ids.length, total: flat.length });
+    }
+  } catch (e) {
+    // An empty half-tree helps nobody, and a retry would add a second one: take back what was made.
+    let cleaned = ids.length === 0;
+    if (ids.length)
+      await api.remove(ids[0]).then(
+        () => (cleaned = true),
+        () => {},
+      );
+    throw new TreeFailed(e, cleaned);
   }
 
   const byKey = new Map(flat.map((f, i) => [f.node.key, ids[i]]));

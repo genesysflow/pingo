@@ -240,7 +240,8 @@ export function readExport(name: string, data: Uint8Array): ImportPlan {
       filter: (f) => {
         if (f.name.endsWith('/') || f.name.startsWith('__MACOSX/')) return false;
         const doc = DOC.test(f.name) || /^[^/]+\.json$/i.test(f.name);
-        if (!doc) files++;
+        // Hidden files (`.DS_Store`) aren't anything someone would miss.
+        if (!doc && !basename(f.name).startsWith('.')) files++;
         return doc;
       },
     });

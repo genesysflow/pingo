@@ -2,16 +2,20 @@
   // Import from Outline: pick an export, see what will come over, then watch it land under one new page.
   import { bytesToJson } from '@rxferrix/client';
   import Modal from '../../components/Modal.svelte';
-  import { api, errorMessage, uploadFile, useAction, useMutation } from '../../data';
+  import { api, errorMessage, uploadFile, useAction, useMutation, useQuery } from '../../data';
   import { pageSchema } from '../editor.svelte';
   import { ImportError, readExport, type ImportPlan } from './reader';
-  import { runImport, type ImportResult, type Progress } from './run';
+  import { TreeFailed, runImport, type ImportResult, type Progress } from './run';
 
   let { space, close, opened }: { space: string; close: () => void; opened: (page: string) => void } =
     $props();
   const createPages = useMutation(api.imports.pages),
     generateUploadUrl = useMutation(api.files.generateUploadUrl),
-    seedContent = useAction(api.imports.content);
+    seedContent = useAction(api.imports.content),
+    removePage = useMutation(api.pages.remove);
+  const tree = useQuery(api.pages.tree, () => ({ space }));
+  /** What `pages.tree` reads per space; the server refuses an import that would go over. */
+  const MAX_PAGES = 1000;
 
   let plan = $state<ImportPlan | null>(null),
     fileName = $state(''),
@@ -19,6 +23,8 @@
     progress = $state<Progress | null>(null),
     result = $state<ImportResult | null>(null),
     error = $state('');
+  const room = $derived(MAX_PAGES - (tree.data?.length ?? 0));
+  const fits = $derived(!plan || plan.pages + 1 <= room);
   /** Inline below this; bigger documents go up as a file first (request bodies stop at 2 MiB as base64). */
   const INLINE_LIMIT = 1024 * 1024;
 
@@ -60,12 +66,15 @@
             await seedContent({ page, file });
           },
           url: (id) => `/s/${space}/p/${id}`,
+          remove: (page) => removePage({ page }),
         },
         (p) => (progress = p),
       );
     } catch (err) {
-      // Creating the tree failed (a limit, or access); pages already made stay, under the root page.
-      error = errorMessage(err);
+      error =
+        err instanceof TreeFailed
+          ? `${errorMessage(err.reason)} ${err.cleaned ? 'Nothing was imported.' : 'Some empty pages were left under “Imported from Outline”: delete that page to clean up.'}`
+          : errorMessage(err);
       progress = null;
     }
   }
@@ -79,6 +88,7 @@
       d.tables && `${plural(d.tables, 'table')} become lines of text`,
       d.embeds && `${plural(d.embeds, 'embed')} become links`,
       d.mentions && `${plural(d.mentions, 'mention')} of people become plain “@name” text`,
+      d.links && `${plural(d.links, 'link')} to Outline documents outside this export become plain text`,
     ].filter((x): x is string => !!x);
   });
 </script>
@@ -151,7 +161,12 @@
             </li>{/if}
         </ul>
       </div>
-      <button class="button primary full" onclick={start}>Import {plural(plan.pages, 'page')}</button>
+      {#if fits}<button class="button primary full" onclick={start}
+          >Import {plural(plan.pages, 'page')}</button
+        >{:else}<p class="error" role="alert">
+          A space holds up to {MAX_PAGES} pages and this one has room for {Math.max(0, room - 1)} more. Export fewer
+          collections from Outline, or import into another space.
+        </p>{/if}
     {/if}
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}

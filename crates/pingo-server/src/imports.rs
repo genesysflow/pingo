@@ -150,6 +150,16 @@ pub async fn content(
     file: Option<Id<StoredFile>>,
 ) -> Result<()> {
     let user = ctx.auth.require_user()?;
+    // Before reading or decoding anything: only someone who could type into the page may fill it.
+    match ctx
+        .run_query::<docs::access>((page.to_string(), user.to_string()))
+        .await?
+        .as_str()
+    {
+        "write" => {}
+        "gone" => return Err(user_error("not_found", "Page no longer exists")),
+        _ => return Err(user_error("forbidden", "You can't edit that page")),
+    }
     let bytes: Vec<u8> = match (update, file) {
         (Some(u), None) => u.to_vec(),
         (None, Some(f)) => {

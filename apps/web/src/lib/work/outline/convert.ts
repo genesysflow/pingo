@@ -16,6 +16,8 @@ export interface Degraded {
   tables: number;
   embeds: number;
   mentions: number;
+  /** Links to Outline documents that aren't in the export: they'd point nowhere here. */
+  links: number;
   /** Outline nodes this importer doesn't know; their text is kept. */
   unknown: number;
 }
@@ -25,6 +27,7 @@ export const noneDegraded = (): Degraded => ({
   tables: 0,
   embeds: 0,
   mentions: 0,
+  links: 0,
   unknown: 0,
 });
 
@@ -49,7 +52,14 @@ const SAFE_HREF = /^(https?:|mailto:|\/|#)/i;
 function linkMark(href: string, ctx: ConvertContext): Mark | null {
   const page = ctx.page(href);
   if (page) return { type: 'link', attrs: { href: ctx.url(page) } };
-  return SAFE_HREF.test(href.trim()) ? { type: 'link', attrs: { href: href.trim() } } : null;
+  const h = href.trim();
+  // Outline's own paths (`/doc/…`) and export-relative `.md` files that aren't in this import: on this server
+  // they'd lead nowhere, so they become plain text.
+  if (h.startsWith('/doc/') || (!/^[a-z][\w+.-]*:/i.test(h) && /\.md(?:$|[?#])/i.test(h))) {
+    ctx.degraded.links++;
+    return null;
+  }
+  return SAFE_HREF.test(h) ? { type: 'link', attrs: { href: h } } : null;
 }
 /** The code mark excludes every other mark in the page schema. */
 function withMark(marks: Mark[], mark: Mark | null): Mark[] {
@@ -338,27 +348,10 @@ function listItems(list: OutlineNode, type: 'listItem' | 'taskItem', ctx: Conver
   const items = (list.content ?? []).map((item) => ({
     type,
     ...(type === 'taskItem' ? { attrs: { checked: item.attrs?.checked === true } } : {}),
-    content: itemContent(nestLists(outlineBlocks(item.content, ctx), type)),
+    content: itemContent(outlineBlocks(item.content, ctx)),
   }));
   return items.length ? items : [{ type, content: [paragraph()] }];
 }
-/** Task items may only nest task lists, and list items any list: a list of the other kind is converted. */
-function nestLists(blocks: J[], type: 'listItem' | 'taskItem'): J[] {
-  if (type !== 'taskItem') return blocks;
-  return blocks.map((b) =>
-    b.type === 'bulletList' || b.type === 'orderedList'
-      ? {
-          type: 'taskList',
-          content: (b.content ?? []).map((i) => ({
-            type: 'taskItem',
-            attrs: { checked: false },
-            content: i.content,
-          })),
-        }
-      : b,
-  );
-}
-
 export function fromOutline(data: OutlineNode | undefined, ctx: ConvertContext): J {
   return doc(outlineBlocks(data?.type === 'doc' ? data.content : data ? [data] : [], ctx));
 }
@@ -480,12 +473,9 @@ function mdBlocks(tokens: Token[], ctx: ConvertContext): J[] {
           type,
           ...(task ? { attrs: { checked: !!i.checked } } : {}),
           content: itemContent(
-            nestLists(
-              mdBlocks(
-                i.tokens.filter((x) => x.type !== 'checkbox'),
-                ctx,
-              ),
-              type,
+            mdBlocks(
+              i.tokens.filter((x) => x.type !== 'checkbox'),
+              ctx,
             ),
           ),
         }));
@@ -553,7 +543,10 @@ function outlineMarkdown(md: string, ctx: ConvertContext): J[] {
     const notice = fence === null && !f ? line.match(/^:::\s*(\w+)\s*$/) : null;
     const toggle = fence === null && !f ? line.match(/^(\+{3,})\s*(.*)$/) : null;
     if (!notice && !toggle) {
-      buffer.push(line);
+      if (fence !== null || f) buffer.push(line);
+      // Outline writes an empty paragraph as a lone `\`, and template placeholders as `!!text!!`.
+      else if (line.trim() === '\\') buffer.push('');
+      else buffer.push(line.replace(/!!(.+?)!!/g, '$1'));
       continue;
     }
     // Find the closing line, allowing the same kind to nest inside.
