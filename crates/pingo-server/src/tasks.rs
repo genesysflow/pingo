@@ -1252,3 +1252,40 @@ mod prefix_tests {
         assert_eq!(default_prefix("pingo"), "PIN");
     }
 }
+
+/// What someone is working on: their tasks in a "doing" column of this space, as the caller may read them.
+/// For the member card.
+#[query]
+#[allow(non_snake_case)]
+pub async fn workingOn(ctx: &QueryCtx, space: Id<Space>, user: Id<User>) -> Result<Vec<TaskHit>> {
+    let me = ctx.auth.require_user()?;
+    require_perm(&ctx.db, space, me, Perm::VIEW).await?;
+    let rows = ctx
+        .db
+        .query::<TaskAssignee>()
+        .with_index(TaskAssignee::by_user_open, |q| {
+            q.eq(TaskAssignee::user, user).eq(TaskAssignee::open, true)
+        })
+        .filter(move |r| r.space == space)
+        .take(200)
+        .await?;
+    let mut readable = Readable::default();
+    let mut out = Vec::new();
+    for r in rows {
+        let Some(t) = ctx.db.get(r.task).await? else {
+            continue;
+        };
+        let Some(b) = readable.board(&ctx.db, t.board, me).await? else {
+            continue;
+        };
+        if let Some(h) = hit(&ctx.db, &t, &b).await?
+            && h.category == StatusCategory::Doing
+        {
+            out.push(h);
+        }
+        if out.len() >= 10 {
+            break;
+        }
+    }
+    Ok(out)
+}

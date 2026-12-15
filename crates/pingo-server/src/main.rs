@@ -28,6 +28,7 @@ mod rank;
 mod reactions;
 mod refs;
 mod rooms;
+mod search;
 mod spaces;
 #[cfg(feature = "work-spike")]
 mod spike_board;

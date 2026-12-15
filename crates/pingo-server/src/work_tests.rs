@@ -1084,3 +1084,118 @@ async fn tasks_from_messages_never_leak_the_message() {
             .unwrap();
     assert_eq!(code(create(f.ann, far).await.unwrap_err()), "not_found");
 }
+
+async fn start(f: &Fixture, b: &BoardInfo, t: &tasks::Created, who: Id<User>) {
+    let doing = b
+        .columns
+        .iter()
+        .find(|c| c.category == StatusCategory::Doing)
+        .unwrap()
+        .id;
+    f.t.as_user(f.ann)
+        .mutation::<tasks::assign>((t.id, who, true))
+        .await
+        .unwrap();
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveTask>((t.id, doing, None, None))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn working_on_shows_doing_tasks_the_viewer_may_read() {
+    let f = fixture().await;
+    let open = board(&f, f.ann, "Open", None).await;
+    let secret = private_room(&f).await;
+    let closed = board(&f, f.ann, "Closed", Some(secret)).await;
+    let shipping = task(&f, f.ann, &open, "Shipping the beta").await;
+    start(&f, &open, &shipping, f.ann).await;
+    let hush = task(&f, f.ann, &closed, "Acquisition").await;
+    start(&f, &closed, &hush, f.ann).await;
+    // Assigned but still to do: not "working on".
+    let later = task(&f, f.ann, &open, "Later").await;
+    f.t.as_user(f.ann)
+        .mutation::<tasks::assign>((later.id, f.ann, true))
+        .await
+        .unwrap();
+    let titles =
+        |hits: Vec<tasks::TaskHit>| hits.into_iter().map(|h| h.card.title).collect::<Vec<_>>();
+    let mut own = titles(
+        f.t.as_user(f.ann)
+            .query::<tasks::workingOn>((f.space, f.ann))
+            .await
+            .unwrap(),
+    );
+    own.sort();
+    assert_eq!(own, ["Acquisition", "Shipping the beta"]);
+    let seen_by_bob = titles(
+        f.t.as_user(f.bob)
+            .query::<tasks::workingOn>((f.space, f.ann))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(seen_by_bob, ["Shipping the beta"]);
+    let err =
+        f.t.as_user(f.eve)
+            .query::<tasks::workingOn>((f.space, f.ann))
+            .await
+            .unwrap_err();
+    assert_eq!(code(err), "forbidden");
+}
+
+#[tokio::test]
+async fn search_all_finds_messages_tasks_and_pages_the_reader_may_see() {
+    let f = fixture().await;
+    let open = board(&f, f.ann, "Open", None).await;
+    let secret = private_room(&f).await;
+    let closed = board(&f, f.ann, "Closed", Some(secret)).await;
+    task(&f, f.ann, &open, "Zebra crossing copy").await;
+    task(&f, f.ann, &closed, "Zebra acquisition").await;
+    send(&f, f.ann, "zebra stripes in the hero").await;
+    f.t.as_user(f.ann)
+        .mutation::<crate::pages::create>((f.space, None, None, "Zebra guide".into(), None))
+        .await
+        .unwrap();
+    f.t.as_user(f.ann)
+        .mutation::<crate::pages::create>((
+            f.space,
+            None,
+            Some(secret),
+            "Zebra secrets".into(),
+            None,
+        ))
+        .await
+        .unwrap();
+    let bob =
+        f.t.as_user(f.bob)
+            .query::<crate::search::all>((f.space, "zebra".into()))
+            .await
+            .unwrap();
+    assert_eq!(bob.messages.len(), 1);
+    assert_eq!(
+        bob.tasks
+            .iter()
+            .map(|t| t.card.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Zebra crossing copy"]
+    );
+    assert_eq!(
+        bob.pages
+            .iter()
+            .map(|p| p.page.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Zebra guide"]
+    );
+    let ann =
+        f.t.as_user(f.ann)
+            .query::<crate::search::all>((f.space, "zebra".into()))
+            .await
+            .unwrap();
+    assert_eq!((ann.tasks.len(), ann.pages.len()), (2, 2));
+    assert!(
+        f.t.as_user(f.eve)
+            .query::<crate::search::all>((f.space, "zebra".into()))
+            .await
+            .is_err()
+    );
+}

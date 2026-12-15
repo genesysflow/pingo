@@ -340,6 +340,8 @@ export type RoomKind = "chat" | "lounge" | "stage" | "dm" | "discussion";
 
 export type RoomSummary = { _id: Id<"rooms">, name: string, topic: string, kind: RoomKind, private: boolean, position: number, unread: number, mentions: number, voice: Array<VoiceParticipant>, };
 
+export type SearchResults = { messages: Array<MessageView>, tasks: Array<TaskHit>, pages: Array<PageHit>, };
+
 export type SpaceInfo = { myPerms: number, memberCount: number, roles: Array<Doc<"roles">>, } & Doc<"spaces">;
 
 export type SpaceSummary = { _id: Id<"spaces">, name: string, slug: string, accent: string, iconUrl?: string, unread: boolean, mentions: number, };
