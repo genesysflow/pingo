@@ -432,6 +432,9 @@ release.
 
 ### W0: spikes (1–2 weeks). Each gives a yes or no answer.
 
+> Results: [`docs/spikes/W0.md`](spikes/W0.md). Co-editing, board and bundle all came back **yes**; the
+> prototype and hallway test are still open.
+
 - [ ] **Co-editing spike:**
   - Setup: `pingo-live` with `yrs` behind `/live`, and TipTap + Yjs in the browser *and* in the Tauri webview
     (WebKitGTK). Three clients edit one page.
