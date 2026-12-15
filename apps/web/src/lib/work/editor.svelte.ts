@@ -83,8 +83,8 @@ export interface PageEditorOptions {
   work: Work;
   page: string;
   initial?: string;
-  /** The user typed `#` after some text: open the task picker. */
-  onTaskTrigger: () => void;
+  /** The user typed `#`: open the task picker. `lineStart` lets `# ` still become a heading. */
+  onTaskTrigger: (lineStart: boolean) => void;
 }
 
 export function startPageEditor(o: PageEditorOptions) {
@@ -113,9 +113,7 @@ export function startPageEditor(o: PageEditorOptions) {
       attributes: { 'aria-label': 'Page content', class: 'page-prose' },
       handleTextInput(view, _from, _to, text) {
         if (text !== '#') return false;
-        // `#` at the start of a line stays a heading shortcut.
-        if (view.state.selection.$from.parentOffset === 0) return false;
-        o.onTaskTrigger();
+        o.onTaskTrigger(view.state.selection.$from.parentOffset === 0);
         return true;
       },
     },

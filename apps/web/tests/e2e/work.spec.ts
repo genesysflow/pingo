@@ -146,3 +146,78 @@ test('the room Board tab shows only that room, and Work shows the whole space', 
   await page.keyboard.press('Enter');
   await expect(backlog.getByRole('button', { name: /Write the hallway test script/ })).toBeVisible();
 });
+
+test('`#` opens the task picker anywhere, and `# ` still makes a heading', async ({ page }) => {
+  await page.goto('/s/fieldwork/r/design/docs');
+  await page.getByRole('main').getByRole('button', { name: 'New page' }).click();
+  await page.getByRole('textbox', { name: 'Page title' }).fill('Hash checks');
+  await page.keyboard.press('Enter');
+  const prose = page.getByRole('textbox', { name: 'Page content' });
+  await expect(prose).toBeFocused();
+  // Straight after Enter from the title: an empty first line.
+  await page.keyboard.type('#');
+  const picker = page.getByRole('dialog', { name: 'Embed a task' });
+  await expect(picker).toBeVisible();
+  await page.keyboard.type('FW-2');
+  await page.keyboard.press('Enter');
+  await expect(prose.locator('.task-chip')).toContainText('FW-2');
+  // `# ` at a line start is still a heading; mid-line `#` + Escape is plain text.
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('# ');
+  await expect(picker).toHaveCount(0);
+  await page.keyboard.type('Goals');
+  await expect(prose.locator('h1')).toHaveText('Goals');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Issue #');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('42');
+  await expect(prose).toContainText('Issue #42');
+  await expect(picker).toHaveCount(0);
+});
+
+test('meeting notes action items take `#`, Hop in starts a call on a task, Ctrl+Z undoes a move', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.room-call-banner').getByRole('button', { name: 'Join', exact: true }).click();
+  await page.getByRole('button', { name: 'Meeting notes' }).click();
+  const prose = page.getByRole('textbox', { name: 'Page content' });
+  await prose.locator('ul[data-type="taskList"] p').last().click();
+  await page.keyboard.type('#');
+  await page.keyboard.type('FW-10');
+  await page.keyboard.press('Enter');
+  await expect(prose.locator('ul[data-type="taskList"] .task-chip')).toContainText('FW-10');
+
+  // Hop in while already in the room's call moves the call to the task's discussion.
+  await page.getByRole('tab', { name: 'Board' }).click();
+  const board = page.getByRole('region', { name: 'Board' });
+  await board.getByRole('button', { name: /^FW-10 / }).click();
+  await page.getByRole('button', { name: /Hop in/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /^FW-10 · / })).toBeVisible();
+  await page.getByRole('button', { name: 'Minimize call', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Call controls' })).toContainText('FW-10');
+  await expect(board).toBeVisible();
+
+  const card = board.getByRole('button', { name: /^FW-10 / });
+  await card.focus();
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(
+    board.getByRole('region', { name: 'Doing' }).getByRole('button', { name: /^FW-10 / }),
+  ).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(
+    board.getByRole('region', { name: 'To do' }).getByRole('button', { name: /^FW-10 / }),
+  ).toBeVisible();
+});
+
+test('a reload resets the prototype to its seed (hallway testers start fresh)', async ({ page }) => {
+  await page.goto('/s/fieldwork/work');
+  const backlog = page.getByRole('region', { name: 'Backlog' });
+  await backlog.getByRole('button', { name: 'Add task' }).click();
+  await page.keyboard.type('Temporary task');
+  await page.keyboard.press('Enter');
+  await expect(backlog.getByRole('button', { name: /^FW-14 Temporary task/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Board' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^FW-14 / })).toHaveCount(0);
+});

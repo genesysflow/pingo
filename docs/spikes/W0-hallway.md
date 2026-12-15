@@ -11,7 +11,7 @@ cd apps/web
 VITE_PINGO_MOCK=1 bun run dev        # then open http://localhost:5173
 ```
 
-- Use a 1440 × 900 or larger window, in Chromium or the desktop app.
+- Use Chromium, with a window of 1440 × 900 or larger. Demo mode hasn't been tried in the desktop app.
 - **Reset between testers by reloading the page.** The mock keeps everything in memory, so a reload brings
   back the seed data.
 - Before the first tester, join a call once and finish the sound check. It's remembered per browser, so
@@ -24,7 +24,7 @@ Read each one aloud. Hand over the mouse and keyboard. Don't help unless the tes
 a minute, and note that you helped.
 
 1. **Message → task.** "Sofia's message about pulling up a chair is something the team should actually
-   do. Make sure it doesn't get lost, then give it a shorter title."
+   do. Make sure it doesn't get lost, and give it a title that says what to do."
 2. **Board.** "Find where the team's tasks for this room are tracked, and show that someone has started
    on the one you just made." Then: "Oops, you didn't mean to do that. Put it back."
 3. **Peek and comment.** "Ask Sofia, on that task, whether she can pair on it Friday, and make her the
@@ -47,7 +47,7 @@ Specific questions:
 
 | Task | Watch for |
 |---|---|
-| 1 | Do they find the "Create task" icon in the hover toolbar? Do they notice the chip under the message and the panel that opened? |
+| 1 | Do they find the "Create task" icon in the hover toolbar? Do they notice the chip under the message and the panel that opened? Does the automatic title (the message's first sentence) confuse them? |
 | 2 | Do they find the Board tab, or go to "Work" in the sidebar first? Do they drag, or use the Status field in the panel? Do they see the Undo toast? |
 | 3 | Do they understand the comments are a conversation (a Pingo room)? Do they find the Assignee field? |
 | 4 | New page from the Docs tab or from the sidebar "+"? Do they find `#` or the Task button? Do they notice that the chip updates? |

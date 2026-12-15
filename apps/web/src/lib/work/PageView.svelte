@@ -15,7 +15,7 @@
     titleInput = $state<HTMLTextAreaElement>();
   let ed = $state.raw<PageEditor | null>(null),
     loadError = $state('');
-  let picker = $state<{ x: number; y: number; hash: boolean } | null>(null),
+  let picker = $state<{ x: number; y: number; hash: boolean; lineStart: boolean } | null>(null),
     query = $state(''),
     selected = $state(0);
   const matches = $derived(picker ? work.find(space, query) : []);
@@ -40,7 +40,7 @@
           work,
           page: id,
           initial: page.initial,
-          onTaskTrigger: () => openPicker(true),
+          onTaskTrigger: (lineStart) => openPicker(true, lineStart),
         });
         if (page.title) ed.editor.commands.focus('end');
       })
@@ -56,11 +56,11 @@
     titleInput.style.height = `${titleInput.scrollHeight}px`;
   });
 
-  async function openPicker(hash: boolean) {
+  async function openPicker(hash: boolean, lineStart = false) {
     if (!ed) return;
     const c = ed.caret(),
       box = wrap!.getBoundingClientRect();
-    picker = { x: Math.max(0, c.left - box.left), y: c.bottom - box.top + 6, hash };
+    picker = { x: Math.max(0, c.left - box.left), y: c.bottom - box.top + 6, hash, lineStart };
     query = '';
     selected = 0;
     await tick();
@@ -70,14 +70,22 @@
     const o = options[i];
     if (!o || !ed) return;
     const t = o.create ? work.createTask({ space, title: query, room: page?.room }) : work.task(o.id)!;
+    ed.editor.view.focus();
     picker = null;
     ed.insertTask(t.id, `${work.key(t)} ${t.title}`);
   }
-  function cancelPicker() {
-    const hash = picker?.hash;
+  /** Closes the picker and gives back what was typed: `#` text, or a heading for `# ` / `## ` at a line start. */
+  function cancelPicker(space = false) {
+    const p = picker;
+    // Focus the editor before the picker input leaves the DOM, so the next keystroke lands in the page.
+    ed?.editor.view.focus();
     picker = null;
-    ed?.editor.chain().focus().run();
-    if (hash) ed?.editor.commands.insertContent('#');
+    const chain = ed?.editor.chain();
+    if (!p?.hash || !chain) return;
+    const hashes = `#${query}`;
+    if (space && p.lineStart && /^#{1,3}$/.test(hashes))
+      chain.toggleHeading({ level: hashes.length as 1 | 2 | 3 }).run();
+    else chain.insertContent(hashes + (space ? ' ' : '')).run();
   }
 </script>
 
@@ -155,6 +163,15 @@
                   e.preventDefault();
                   e.stopPropagation();
                   cancelPicker();
+                } else if (e.key === ' ' && /^#*$/.test(query)) {
+                  // `# ` is a markdown heading (or plain text mid-line), not a task search.
+                  e.preventDefault();
+                  cancelPicker(true);
+                } else if (e.key === 'Backspace' && !query) {
+                  // Deleting the (never inserted) `#` just closes the picker.
+                  e.preventDefault();
+                  ed?.editor.view.focus();
+                  picker = null;
                 }
               }}
             />
@@ -284,6 +301,11 @@
   .page-editor :global(ul[data-type='taskList'] li) {
     display: flex;
     gap: 8px;
+  }
+  /* An empty item's text column would otherwise collapse to zero width and be unclickable. */
+  .page-editor :global(ul[data-type='taskList'] li > div) {
+    flex: 1;
+    min-width: 0;
   }
   .page-editor :global(p.is-editor-empty:first-child::before) {
     content: attr(data-placeholder);
