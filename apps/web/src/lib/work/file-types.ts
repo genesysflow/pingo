@@ -9,6 +9,9 @@ export interface PageFile {
   type: string;
 }
 
+/** What file storage takes in one upload. */
+export const MAX_FILE = 100 * 1024 * 1024;
+
 /** Shown inline: what browsers render in an `<img>` (where SVG can't run script). */
 export const showsInline = (type: string) => /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/i.test(type);
 

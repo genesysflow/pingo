@@ -6,7 +6,7 @@ import type { JSONContent } from '@tiptap/core';
 import type { Schema } from '@tiptap/pm/model';
 import { prosemirrorJSONToYDoc } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
-import type { PageFile } from '../file-types';
+import { MAX_FILE, type PageFile } from '../file-types';
 import { doc, noneDegraded, textOnly, type Degraded } from './convert';
 import type { Asset, ImportNode, ImportPlan } from './reader';
 
@@ -60,8 +60,6 @@ export class TreeFailed extends Error {
 export const BATCH = 100;
 /** `imports.uploadUrls` per call (the server's `MAX_UPLOADS`). */
 export const UPLOAD_BATCH = 50;
-/** What file storage takes in one upload. */
-export const MAX_FILE = 100 * 1024 * 1024;
 /** Uploads at once: enough to hide latency, few enough not to swamp a small server. */
 const PARALLEL = 3;
 /** The field the page editor binds its document to (pingo-live's `FIELD`). */

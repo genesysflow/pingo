@@ -12,14 +12,13 @@ import {
 } from '../src/lib/work/outline/convert';
 import { ImportError, readExport, type BodyContext, type ImportNode } from '../src/lib/work/outline/reader';
 import {
-  MAX_FILE,
   TreeFailed,
   encode,
   runImport,
   type ImportBackend,
   type NewPageItem,
 } from '../src/lib/work/outline/run';
-import type { PageFile } from '../src/lib/work/file-types';
+import { MAX_FILE, type PageFile } from '../src/lib/work/file-types';
 import { pageSchema } from '../src/lib/work/editor.svelte';
 
 const ctx = (pages: Record<string, string> = {}, files: Record<string, PageFile> = {}): ConvertContext => ({
@@ -671,5 +670,77 @@ describe('images and attachments', () => {
     expect(result.filesFailed).toEqual([{ name: 'a.png', error: 'You can’t edit this space' }]);
     expect(result.degraded.images).toBe(1);
     expect(result.failed).toEqual([]);
+  });
+
+  it('fit inside lists, checklists, quotes and toggles, from both formats', () => {
+    const c = ctx({}, { [IMG]: png, 'uploads/a.png': png });
+    const item = (type: string, extra = {}) => ({ type, ...extra, content: [p(t('see'), img(IMG, 'x'))] });
+    const json = fromOutline(
+      {
+        type: 'doc',
+        content: [
+          { type: 'bullet_list', content: [item('list_item')] },
+          { type: 'checkbox_list', content: [item('checkbox_item', { attrs: { checked: true } })] },
+          { type: 'blockquote', content: [p(img(IMG))] },
+          { type: 'container_toggle', content: [p(t('More')), p(img(IMG))] },
+        ],
+      },
+      c,
+    );
+    expect(json.content!.map((b) => JSON.stringify(b).match(/"type":"image"/g)?.length)).toEqual([
+      1, 1, 1, 1,
+    ]);
+    expect(json.content![1].content![0].content!.map((n) => n.type)).toEqual(['paragraph', 'image']);
+    expect(encode(pageSchema(), json).plain).toBe(false);
+    const md = fromMarkdown(
+      [
+        '- see ![x](uploads/a.png)',
+        '',
+        'Then:',
+        '',
+        '- [x] done ![x](uploads/a.png)',
+        '',
+        '> ![x](uploads/a.png)',
+        '',
+        '+++ More',
+        '![x](uploads/a.png)',
+        '+++',
+      ].join('\n'),
+      'T',
+      c,
+    );
+    expect(types(md)).toEqual(['bulletList', 'paragraph', 'taskList', 'blockquote', 'details']);
+    expect(JSON.stringify(md).match(/"type":"image"/g)?.length).toBe(4);
+    expect(encode(pageSchema(), md).plain).toBe(false);
+    expect(c.degraded.images).toBe(0);
+  });
+
+  it('aren’t uploaded when they can only be placeholders', async () => {
+    const plan = readExport(
+      'w.zip',
+      zipSync({
+        'W/A.md': strToU8(':::info\n![x](uploads/a.png)\n:::\n\n## Title ![y](uploads/b.png)'),
+        'W/uploads/a.png': new Uint8Array([1]),
+        'W/uploads/b.png': new Uint8Array([2]),
+      }),
+    );
+    expect(plan.assets.size).toBe(0);
+    expect(plan.unused).toBe(2);
+    expect(plan.degraded.images).toBe(2);
+    let n = 0;
+    const result = await runImport(plan, 'Imported', pageSchema(), {
+      createPages: async (items) => items.map(() => `pg${n++}`),
+      seed: async () => {},
+      remove: async () => {},
+      url: (id) => id,
+      uploadUrls: async () => {
+        throw new Error('no upload URLs expected');
+      },
+      upload: async () => {
+        throw new Error('no uploads expected');
+      },
+    });
+    expect(result).toMatchObject({ files: 0, filesFailed: [], failed: [] });
+    expect(result.degraded.images).toBe(2);
   });
 });

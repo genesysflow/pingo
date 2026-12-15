@@ -9,7 +9,7 @@
 // carries). Files of the zip that some document uses come along as assets; the rest are counted and dropped.
 import type { JSONContent } from '@tiptap/core';
 import { strFromU8, unzipSync } from 'fflate';
-import { typeFor, type PageFile } from '../file-types';
+import { MAX_FILE, typeFor, type PageFile } from '../file-types';
 import {
   fromMarkdown,
   fromOutline,
@@ -41,6 +41,7 @@ export interface Asset {
   name: string;
   type: string;
   size: number;
+  /** Empty for a file over `MAX_FILE`: it can't be stored, so it isn't decompressed either. */
   data: Uint8Array;
 }
 export interface ImportPlan {
@@ -95,7 +96,7 @@ interface OutlineDoc {
 }
 
 /** The zip's files that aren't documents, by path; JSON exports add names and types from their metadata. */
-type Files = Map<string, { name: string; type: string; data: Uint8Array }>;
+type Files = Map<string, { name: string; type: string; size: number }>;
 
 function ctxFor(
   resolve: (ref: string) => string | undefined,
@@ -265,28 +266,43 @@ function fromMarkdownFiles(docs: [string, string][], files: Files): ImportNode[]
 function count(nodes: ImportNode[]): number {
   return nodes.reduce((sum, n) => sum + 1 + count(n.children), 0);
 }
-/** Converts every document once with every link and file resolved: what would degrade, and which files are used. */
-function survey(nodes: ImportNode[], c: BodyContext) {
+/** Every stored-file id in a document's image and file blocks. */
+function fileIds(n: JSONContent, out: Set<string>) {
+  if ((n.type === 'image' || n.type === 'file') && typeof n.attrs?.file === 'string') out.add(n.attrs.file);
+  n.content?.forEach((c) => fileIds(c, out));
+}
+/** Converts every document once with every link and file resolved: what would degrade, and which files end up in
+ *  a block (the survey's file ids are zip paths). A file the converter resolved but then had to turn into a
+ *  placeholder (in a heading, table cell or callout) isn't used, so it isn't uploaded. */
+function survey(nodes: ImportNode[], c: BodyContext, used: Set<string>) {
   for (const n of nodes) {
-    n.body?.(c);
-    survey(n.children, c);
+    const body = n.body?.(c);
+    if (body) fileIds(body, used);
+    survey(n.children, c, used);
   }
 }
 function plan(format: ImportPlan['format'], roots: ImportNode[], files: Files): ImportPlan {
   if (!roots.length) throw new ImportError('There are no Outline documents in that file.');
   const degraded = noneDegraded();
-  const assets = new Map<string, Asset>();
-  survey(roots, {
-    page: () => 'page',
-    url: () => '/',
-    file: (path) => {
-      const f = files.get(path)!;
-      let a = assets.get(path);
-      if (!a) assets.set(path, (a = { path, name: f.name, type: f.type, size: f.data.length, data: f.data }));
-      return { file: path, name: a.name, size: a.size, type: a.type };
+  const used = new Set<string>();
+  survey(
+    roots,
+    {
+      page: () => 'page',
+      url: () => '/',
+      file: (path) => {
+        const f = files.get(path)!;
+        return { file: path, name: f.name, size: f.size, type: f.type };
+      },
+      degraded,
     },
-    degraded,
-  });
+    used,
+  );
+  const assets = new Map<string, Asset>();
+  for (const path of used) {
+    const f = files.get(path)!;
+    assets.set(path, { path, name: f.name, type: f.type, size: f.size, data: new Uint8Array() });
+  }
   return { format, roots, pages: count(roots), assets, unused: files.size - assets.size, degraded };
 }
 
@@ -309,28 +325,47 @@ export function readExport(name: string, data: Uint8Array): ImportPlan {
     if (!isCollection(v)) throw new ImportError(`${name} isn't an Outline collection export.`);
     return plan('json', fromCollections([v], none), none);
   }
+  // Two passes over the zip: the documents first, noting the other files' names and sizes, then only the files a
+  // document uses (and file storage would take). Unused files are never decompressed.
+  const isJson = (n: string) => /^[^/]+\.json$/i.test(n);
+  const files: Files = new Map();
   let entries: Record<string, Uint8Array>;
   try {
     entries = unzipSync(data, {
-      // Hidden files (`.DS_Store`) and macOS resource forks aren't anything someone would miss.
-      filter: (f) =>
-        !f.name.endsWith('/') && !f.name.startsWith('__MACOSX/') && !basename(f.name).startsWith('.'),
+      filter: (f) => {
+        // Hidden files (`.DS_Store`) and macOS resource forks aren't anything someone would miss.
+        if (f.name.endsWith('/') || f.name.startsWith('__MACOSX/') || basename(f.name).startsWith('.'))
+          return false;
+        if (DOC.test(f.name) || isJson(f.name)) return true;
+        files.set(f.name, { name: basename(f.name), type: typeFor(f.name), size: f.originalSize });
+        return false;
+      },
     });
   } catch {
     throw new ImportError('That file isn’t a zip, Markdown or JSON export from Outline.');
   }
   const names = Object.keys(entries);
-  const isJson = (n: string) => /^[^/]+\.json$/i.test(n);
-  const files: Files = new Map(
-    names
-      .filter((n) => !DOC.test(n) && !isJson(n))
-      .map((n) => [n, { name: basename(n), type: typeFor(n), data: entries[n] }]),
-  );
   const collections = names
     .filter((n) => isJson(n) && n !== 'metadata.json')
     .map((n) => parseJson(strFromU8(entries[n]), n))
     .filter(isCollection);
-  if (collections.length) return plan('json', fromCollections(collections, files), files);
   const docs = names.filter((n) => DOC.test(n)).map((n): [string, string] => [n, strFromU8(entries[n])]);
-  return plan('markdown', fromMarkdownFiles(docs, files), files);
+  const result = collections.length
+    ? plan('json', fromCollections(collections, files), files)
+    : plan('markdown', fromMarkdownFiles(docs, files), files);
+  const wanted = new Set([...result.assets.values()].filter((a) => a.size <= MAX_FILE).map((a) => a.path));
+  if (wanted.size) {
+    let bytes: Record<string, Uint8Array>;
+    try {
+      bytes = unzipSync(data, { filter: (f) => wanted.has(f.name) });
+    } catch {
+      throw new ImportError('The images and attachments in that zip couldn’t be read.');
+    }
+    for (const [path, d] of Object.entries(bytes)) {
+      const a = result.assets.get(path)!;
+      a.data = d;
+      a.size = d.length;
+    }
+  }
+  return result;
 }

@@ -669,8 +669,9 @@ an Outline export: the JSON zip (keeps the most), the Markdown zip, one collecti
   `\` for an empty paragraph, `!!placeholders!!` from templates.
 - Limits: imported pages are readable by the whole space, private Outline collections included (the dialog says
   so); a space holds ≤ 1000 pages, checked before anything is created, and if the tree still fails part way the
-  pages made so far are removed again; authors, dates and history aren't kept; the whole zip is read into memory,
-  so a huge export with attachments may not load (export without attachments). Someone who has an imported page
+  pages made so far are removed again; authors, dates and history aren't kept; the whole zip is read into memory
+  and decompressed on the main thread (documents first, then only the files a document uses, ≤ 100 MB each), so
+  a very large export may freeze the tab for a while or fail to load. Someone who has an imported page
   open before its content lands keeps seeing it empty until they reopen it (the hub keeps the document in memory
   while a socket is open); if they type first, that page's import fails with `not_empty` and is listed.
 - Verified: `imports_tests.rs` (3: tree batches and order, the empty-page guard with access, search and
@@ -697,18 +698,20 @@ an Outline export: the JSON zip (keeps the most), the Markdown zip, one collecti
   (`/api/attachments.redirect?id=…`) or a public bucket URL ending in the key, with Outline's names and content
   types; Markdown exports by path relative to the document (`uploads/…`, `./uploads/…`, `public/…`). An image
   in a line splits it around the block. A file over 100 MB, or one that fails to upload, becomes a placeholder
-  and is listed after the import. Files nobody points at stay behind and are counted in the summary.
+  and is listed after the import. Files nobody points at, or that could only become placeholders, aren't
+  uploaded (or even decompressed) and are counted in the summary.
 - Limits: like chat attachments, a file's URL is a capability (whoever has it can open it, and the dialog says
   so); files outlive the pages they're in (no cleanup when a page or block goes); no resizing, captions or
   galleries.
 - Verified: `imports_tests.rs` (4, adds `upload_urls_come_in_batches_for_editors_only`), `pingo-live`
-  `images_and_files_are_found_by_name`; vitest `outline-import.test.ts` (17: blocks and splitting, placeholders
-  where blocks can't go or files are missing, both zip formats, upload batching, dedupe, failures, no URLs);
+  `images_and_files_are_found_by_name`; vitest `outline-import.test.ts` (19: blocks and splitting, blocks inside
+  lists, checklists, quotes and toggles from both formats, placeholders where blocks can't go or files are
+  missing and no upload for those, both zip formats, upload batching, dedupe, failures, no URLs);
   both of Outline's real Markdown fixture zips again (every referenced image resolved, none degraded, not
   committed); e2e in demo mode (drop and slash menu; Outline import with an image and an attachment) and on the
   real server (slash menu upload seen by a second editor and kept on reload; Outline import whose image loads
   from `/api/storage/` after a reload and whose attachment downloads byte for byte). Full suites: `bun run test`
-  111, mock e2e 32/32, real e2e 16/16. Main chunk 429.60 kB (142.06 kB gzip); the importer chunk is 31.6 kB
+  113, mock e2e 32/32, real e2e 16/16. Main chunk 429.60 kB (142.06 kB gzip); the importer chunk is 31.6 kB
   (12.8 kB gzip); the editor chunk 554 kB (178 kB gzip).
 
 ### Thin v1 = W1 + W2 + W3. Non-goals for v1
