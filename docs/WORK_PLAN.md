@@ -170,7 +170,7 @@ pub struct Notice { pub user: Id<User>, pub kind: NoticeKind, pub actor: Option<
 
 ## 4. Tasks
 
-### 4.1 Data model (as built in W1; `crates/pingo-server/src/boards.rs`, `tasks.rs`)
+### 4.1 Data model (as built in W1; `crates/pingo-server/src/boards.rs`, `tasks.rs`, `views.rs`, `refs.rs`)
 
 ```rust
 /// Per-space key prefix. Every card read depends on it, so it changes only on a rename, never per task.
@@ -208,7 +208,8 @@ pub struct Task {
     pub priority: Priority /* None|Low|Medium|High|Urgent */, pub due: Option<f64>, pub labels: Vec<String>,
     pub assignees: Vec<Id<User>>,        // denormalized for the card; task_assignees is the index
     pub created_by: Id<User>, pub source_message: Option<Id<Message>>, pub archived: bool,
-    // Later: page (description doc, W2), discussion (§3.2, next W1 slice), private + participants (deferred).
+    pub discussion: Option<Id<Room>>,    // §3.2: made on the first comment or call, not on every peek
+    // Later: page (description doc, W2); private + participants (deferred, see §3.1).
 }
 
 /// Join table: Vec fields can't be indexed. Powers "My work" and the assignee filter.
@@ -219,7 +220,18 @@ pub struct TaskAssignee { pub task: Id<Task>, pub user: Id<User>, pub space: Id<
 #[table(name = "task_events")] #[index(by_task = [task])]
 pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub kind: String, pub detail: String }
 
-// Not built yet: task_views (saved views: list, calendar, filters), later in W1.
+/// Saved views: personal (EDIT_WORK) or shared (the board's creator or MANAGE_WORK). The client applies the
+/// filter to the column feeds it already has, so a view adds no read path. Calendar layout is W4.
+#[table(name = "task_views")] #[index(by_board_rank = [board, rank])]
+pub struct TaskView { pub board: Id<Board>, pub owner: Option<Id<User>> /* None = shared */, pub name: String,
+                      pub layout: ViewLayout /* Board|List */, pub group: ViewGroup /* Status|Assignee|Priority */,
+                      pub mine: bool, pub assignee: Option<Id<User>>, pub priorities: Vec<Priority>,
+                      pub label: Option<String>, pub rank: String, pub created_by: Id<User> }
+
+/// Message → task links (§3.3): `link` rows are rewritten on every edit, `created` marks "Create task".
+#[table(name = "refs")] #[index(by_source = [source, kind])] #[index(by_target = [target])]
+pub struct Ref { pub space: Option<Id<Space>>, pub source: String /* "m:<id>" */, pub target: String /* "t:<id>" */,
+                 pub kind: String /* link|created */ }
 ```
 
 **Why it looks like this:**
@@ -248,28 +260,26 @@ pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub kind: String
   to-do work, else the first column of the same category. A room's Board tab lists the boards homed there
   and switches between them.
 
-### 4.2 Functions (proposed)
+### 4.2 Functions (as built in W1; the exact signatures are in `docs/API.md`)
 
 | Module | Function | Kind | Notes |
 |---|---|---|---|
-| tasks | `column` | query | `view` or `{board, filter}`, plus `status` → `TaskCard[]` plus a readability-safe count |
-| tasks | `list` | query, paginated | List layout, same filter |
-| tasks | `get` | query | `space, number` → `TaskDetail` (assignees, subtasks, refs, events tail, discussion id) |
-| tasks | `mine` | query | Open tasks assigned to me across spaces, grouped by status category |
-| tasks | `create` | mutation | `board, title, status?, parent?, assignees?, due?, priority?, labels?, sourceMessage?` → `{ id, key }` (`EDIT_WORK`, rate-limited) |
-| tasks | `update` | mutation | Patch of scalar fields; skips no-op writes; writes `task_events` and notices |
-| tasks | `move` | mutation | `task, status, before?, after?` → computes the rank between neighbours |
+| tasks | `column` | query | `board, status` → `ColumnCards` (≤ 200 cards in rank order, comment counts, an aggregate count). Views filter in the client, so there are no filter args |
+| tasks | `get` / `find` | query | `task` → `TaskDetail` (fields, events tail, discussion id); `find(space, number)` resolves `FW-12` links |
+| tasks | `mine` | query | Open tasks assigned to me across spaces |
+| tasks | `search` | query | Exact key or number first, then title FTS |
+| tasks | `references` | query | Messages that link to the task or that it was made from |
+| tasks | `create` | mutation | `board, title, status?, assignees?, priority?, due?, labels?, parent?, sourceMessage?` → `{ id, key }` (`EDIT_WORK`, rate-limited) |
+| tasks | `update` | mutation | Patch of scalar fields; skips no-op writes; writes `task_events` |
+| tasks | `moveTask` | mutation | `task, status, before?, after?` → the new rank; no neighbours = the column's edge |
 | tasks | `moveToBoard` | mutation | `task, board` → keeps the key; picks the column as in §4.1 |
-| tasks | `moveMany` | mutation | Bulk move or edit for multi-select (≤ 100) |
-| tasks | `assign` | mutation | `task, user, on` |
-| tasks | `archive` / `restore` | mutation | Soft delete, for undo |
-| tasks | `search` | query | FTS on title plus exact key match (`ACME-42`) |
-| boards | `list` / `create` / `update` / `remove` | query / mutation | `space` or `room`; name, icon, home room. Creating needs `EDIT_WORK` |
-| boards | `columns` / `setColumns` | query / mutation | Per board; removing a column needs it empty. `MANAGE_WORK` for shared boards |
-| views | `list` / `save` / `remove` | query / mutation | Personal views need only `EDIT_WORK` |
+| tasks | `moveMany` | mutation | Multi-select: ≤ 100 tasks on one board; status, priority, assignee or archive |
+| tasks | `assign` / `archive` / `restore` / `discussion` | mutation | Assignees; soft delete for undo; the hidden discussion room |
+| boards | `list` / `get` / `create` / `update` / `setRoom` / `reorder` / `remove` | query / mutation | Name, icon, intake, home room. Creating needs `EDIT_WORK`; changing needs the creator or `MANAGE_WORK` |
+| boards | `addColumn` / `updateColumn` / `removeColumn` | mutation | ≤ 20 columns; removing one needs it empty |
+| views | `list` / `save` / `remove` | query / mutation | Personal views need only `EDIT_WORK`; shared ones need the board's creator or `MANAGE_WORK` |
 
-Shapes are listed with optimistic updates in mind: `TaskCard` is flat, so `withOptimisticUpdate` can move it
-between columns locally.
+Not built: a paginated `tasks.list` (the List layout reuses the column feeds, ≤ 200 per column).
 
 ### 4.3 The board, made fluid
 
@@ -492,6 +502,30 @@ release.
 
 **Exit:** the team runs its own Pingo work on it for a week. The fluid criteria in §1 for tasks are measured
 and met.
+
+**W1 status (2026-12-15, branch `work/w1`, not pushed):** built and tested, exit not yet run.
+
+- Built: every table above except private tasks; the migration; Board and List layouts with saved views,
+  grouping and filters; quick-add (per column and `C`); the peek with inline fields, activity, archive, Hop
+  in and comments in discussion rooms; drag, keyboard moves (`Alt+arrows`, `J`/`K`, `S`/`A`/`P`/`D`/`L`),
+  multi-select (`x`, Shift/Ctrl-click) with bulk edits, undo (`Ctrl+Z`); Room Board tab, Boards in the
+  sidebar, My work; chips from `MessageView.links`, "Create task" on messages, `/task` and `#` links in the
+  composer, task links that open the peek; task comments in the inbox; demo mode on the same API shapes.
+- Verified: `cargo test -p pingo-server` (68 tests, 13 for work), clippy clean; `bun run test` (93),
+  `bun run check`; mock e2e (`tests/e2e/work.spec.ts`, 10 journeys) and a real-server e2e
+  (`tests/e2e/real/work.spec.ts`). The migration ran on a copy of a v0.1.7 data dir seeded by v0.1.7's
+  `dev:seed`: `@everyone` went from 483 to 1507 (EDIT_WORK added, nothing else), old messages still read,
+  boards and tasks work, and a restart doesn't rerun it. That check was manual; it isn't in CI.
+- Bundle: the chat route's main chunk grew 4.7 KB gzip (chips, "Create task", composer `/task` and `#`,
+  inbox task items, function references). Boards, the peek and My work load as lazy chunks (WorkMain
+  13.6 KB, TaskPanel 4.3 KB, Sidebar 2 KB gzip); demo-only code (the work mock and the docs prototype) isn't
+  in the real build.
+- Not built yet: private individual tasks (§3.1, deferred); inline quick-add tokens (`@ada !high due:fri`);
+  dropping a card on a sidebar room or person; subtasks UI; cards past the first 200 per column; a default
+  board for new spaces; `boards.restore`; live board presence (W2, needs `/live`); the editor's chips and
+  board embeds still run on the docs prototype in demo mode only.
+- Not measured: the §1 fluid criteria (drag-to-confirmed latency, rerun counts per move). RxFerrix keeps
+  query read sets internal, so per-column reruns are correct by construction but unmeasured.
 
 ### W2: docs engine and pages (4–5 weeks, in parallel: live + web)
 
