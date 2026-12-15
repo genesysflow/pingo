@@ -6,9 +6,9 @@ import { Backend } from './backend';
 async function setup(backend: Backend) {
   const auth = await backend.signup('durable');
   const space = await backend.call('mutation', 'spaces:create', { name: 'Durable' }, auth);
-  const page = await backend.call('mutation', 'spike_docs:create', { space, title: 'Notes' }, auth);
+  const page = await backend.call('mutation', 'pages:create', { space, title: 'Notes' }, auth);
   return async (browser: Browser, baseURL: string) => {
-    const token = await backend.call('mutation', 'spike_docs:connect', { page }, auth);
+    const { token } = await backend.call('mutation', 'docs:connect', { page }, auth);
     const p = await (await browser.newContext()).newPage();
     await p.goto(
       `${baseURL}/spike/docs.html?server=${encodeURIComponent(backend.ws)}&page=${page}&name=Dee&token=${token}`,

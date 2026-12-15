@@ -99,8 +99,9 @@ test('three editors converge, survive SIGKILL of the server, and reload from sto
 }) => {
   const auth = await backend.signup('spike');
   const space = await call('mutation', 'spaces:create', { name: 'Spike' }, auth);
-  const pageId = await call('mutation', 'spike_docs:create', { space, title: 'Spec' }, auth);
-  const token = () => call('mutation', 'spike_docs:connect', { page: pageId }, auth) as Promise<string>;
+  const pageId = await call('mutation', 'pages:create', { space, title: 'Spec' }, auth);
+  const token = async () =>
+    ((await call('mutation', 'docs:connect', { page: pageId }, auth)) as { token: string }).token;
   const url = async (name: string) =>
     `${baseURL}/spike/docs.html?server=${encodeURIComponent(wsServer)}&page=${pageId}&name=${name}&token=${await token()}`;
 
@@ -189,7 +190,7 @@ test('three editors converge, survive SIGKILL of the server, and reload from sto
   const fresh = chromiumEditor(pc);
   await expect.poll(() => fresh.text()).toBe(final);
 
-  const hits = await call('query', 'spike_docs:search', { space, text: 'bravo' }, auth);
+  const hits = await call('query', 'docs:search', { space, text: 'bravo' }, auth);
   expect(hits.length).toBe(1);
-  console.log(`final text (${final.length} chars) reloaded from storage; search hit: ${hits[0].title}`);
+  console.log(`final text (${final.length} chars) reloaded from storage; search hit: ${hits[0].page.title}`);
 });
