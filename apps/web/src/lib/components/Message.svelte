@@ -6,6 +6,7 @@
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
   import { workNav, workUi } from '../work/ui.svelte';
+  import { hasWork } from '../server.svelte';
   const auth = useAuth();
   let {
     message: m,
@@ -159,7 +160,7 @@
   {#if !m.deleted && !editing}<div class="message-tools">
       <button aria-label="React to message" onclick={() => (picker = !picker)}
         ><Icon name="smile" size={16} /></button
-      >{#if !m.links?.some((l) => l.created)}<button
+      >{#if hasWork() && !m.links?.some((l) => l.created)}<button
           aria-label="Create task"
           title="Create task"
           onclick={() => workNav.createFromMessage(m).catch((e) => (error = errorMessage(e)))}

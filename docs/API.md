@@ -203,6 +203,10 @@ clients treat that as protocol 1. Bump `PROTOCOL` in `crates/pingo-proto/src/ver
 contract or to signaling can't be handled by the other side, and raise `MIN_PROTOCOL` when dropping support for
 an older peer.
 
+Protocol 2 adds boards, tasks, views, pages, docs and `/live`, and changes nothing that protocol 1 has, so
+`MIN_PROTOCOL` stays 1. A desktop app hides those features (sidebar sections, room tabs, "Create task",
+`/task`, `#`, meeting notes) against a protocol-1 server, and until it knows the server's protocol.
+
 ## Registration policy
 
 Read from RxFerrix Environment (dashboard or `pingo-server env set`), falling back to the process environment:

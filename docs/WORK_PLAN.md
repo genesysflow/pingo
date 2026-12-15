@@ -642,6 +642,8 @@ week-long co-editing trial is still to run.
     discussion mentions out of `inbox.list` and serve them only through `inbox.feed`.
   - With that, no `MIN_PROTOCOL` bump is needed. `PROTOCOL` goes up when `/live` ships, so new desktop apps can
     tell whether a server has tasks and docs, and hide the tabs against older servers.
+    Done in W2: `PROTOCOL` is 2, and the web UI's `hasWork()` (`apps/web/src/lib/server.svelte.ts`) gates every
+    work entry point on it in the desktop app.
 - **Contracts updated per phase, on every side that uses them:**
   - `docs/API.md`: tables, shapes, functions, error codes (`invalid_title`, `too_large`, `stale_rank`).
   - `pingo-proto`: `live.rs` frame types (W2) and `DataMsg::Follow` (W4).

@@ -43,6 +43,7 @@
     type WorkView,
   } from './lib/work/ui.svelte';
   import { DEFAULT_ACCENT, inkFor as onAccent, storedTheme } from './lib/theme';
+  import { hasWork } from './lib/server.svelte';
   initializeData();
   // Work (boards, tasks, docs, My work) loads lazily so the chat bundle stays the same.
   const workMain = import('./lib/work/WorkMain.svelte'),
@@ -187,7 +188,8 @@
             : null,
   );
   const roomTabs = $derived(
-    view === 'chat' &&
+    hasWork() &&
+      view === 'chat' &&
       !stage &&
       !workTitle &&
       (currentRoom.data?.kind === 'chat' || currentRoom.data?.kind === 'stage'),
@@ -645,7 +647,7 @@
                   >{/if}</button
               >{/each}
           </nav>{/if}
-        {#if space}{#await workSidebar then S}<S.default
+        {#if space && hasWork()}{#await workSidebar then S}<S.default
               {space}
               view={view === 'chat' ? workUi.view : null}
               go={goWork}

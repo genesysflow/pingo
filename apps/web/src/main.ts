@@ -4,6 +4,7 @@ import ServerSetup from './lib/desktop/ServerSetup.svelte';
 import { nativeDesktop, loadDesktopPreferences, choosingServer, finishChoosingServer, checkServer, incompatibility } from './lib/desktop/bridge';
 import './app.css';
 import { runVideoProbe } from './lib/desktop/probe';
+import { server } from './lib/server.svelte';
 async function start() {
   if (nativeDesktop && await runVideoProbe()) return;
   const target = document.getElementById('app')!;
@@ -22,6 +23,7 @@ async function start() {
   // is left to the app's own connection handling.
   if (nativeDesktop && current)
     void checkServer(current).then(async (check) => {
+      server.protocol = check.server.protocol;
       const problem = incompatibility(check);
       if (!problem) return;
       await unmount(app);

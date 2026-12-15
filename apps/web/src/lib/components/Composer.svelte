@@ -5,6 +5,7 @@
   import { emoji, expandEmoji } from '../logic/chat';
   import Icon from './Icon.svelte';
   import { workNav } from '../work/ui.svelte';
+  import { hasWork } from '../server.svelte';
   let {
     room,
     name,
@@ -41,7 +42,9 @@
   const token = $derived(text.match(/(?:^|\s)([@:/#][\w-]*)$/)?.[1] ?? '');
   // `#login` or `#FW-12`: link a task. Searches only once something follows the `#`.
   const taskHits = useQuery(api.tasks.search, () =>
-    token.startsWith('#') && token.length > 1 && space ? { space, text: token.slice(1) } : 'skip',
+    token.startsWith('#') && token.length > 1 && space && hasWork()
+      ? { space, text: token.slice(1) }
+      : 'skip',
   );
   const suggestions = $derived(
     (dismissed === text
@@ -103,6 +106,10 @@
     const task = text.match(/^\/task(?:\s+([\s\S]*))?$/);
     if (task) {
       const title = task[1]?.trim();
+      if (!hasWork()) {
+        error = 'This server doesn’t have tasks yet.';
+        return;
+      }
       if (!title) {
         error = 'Add a title after /task, like “/task Fix the login”.';
         return;

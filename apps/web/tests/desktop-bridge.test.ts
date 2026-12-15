@@ -31,3 +31,17 @@ describe('incompatibility', () => {
     expect(incompatibility(check('serverTooOld'))).toMatch(/admin to update it/);
   });
 });
+
+describe('work features against older servers', () => {
+  it('shows tasks and docs from protocol 2 on, and hides them until the desktop app knows', async () => {
+    const { server, hasWork, WORK_PROTOCOL } = await import('../src/lib/server.svelte');
+    // Outside Tauri the UI came from its own server, so it has work.
+    expect(hasWork()).toBe(true);
+    server.protocol = 1;
+    expect(hasWork()).toBe(false);
+    server.protocol = null;
+    expect(hasWork()).toBe(false);
+    server.protocol = WORK_PROTOCOL;
+    expect(hasWork()).toBe(true);
+  });
+});
