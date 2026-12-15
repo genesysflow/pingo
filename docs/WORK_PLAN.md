@@ -585,7 +585,11 @@ and met.
 
 ---
 
-## 11. Decisions to confirm before W0
+## 11. Decisions (confirmed by the user on 2026-12-15)
+
+All five defaults below are confirmed. §11.1 was revised first, after the W0 prototype: many boards per space.
+The prototype replaced the sidebar's single "Work" entry (§11.5) with Boards and Docs sections; the space-level
+area keeps the name Work in routes and docs.
 
 1. **Scope: space-level objects with an optional home room** (Board and Docs tabs on rooms), rather than
    boards that belong to one room or a separate "Projects" layer.
