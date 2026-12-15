@@ -36,6 +36,7 @@ import type {
 } from './types';
 const q = <A, R>(path: string) => makeFunctionReference<'query', A, R>('query', path);
 const m = <A, R = void>(path: string) => makeFunctionReference<'mutation', A, R>('mutation', path);
+const a = <A, R = void>(path: string) => makeFunctionReference<'action', A, R>('action', path);
 type Empty = Record<string, never>;
 export const api = {
   access: {
@@ -88,6 +89,15 @@ export const api = {
     search: q<{ space: string; text: string }, MessageView[]>('messages:search'),
   },
   files: { generateUploadUrl: m<Empty, string>('files:generateUploadUrl') },
+  imports: {
+    pages: m<
+      { space: string; items: { title: string; icon?: string; parent?: string; within?: number }[] },
+      string[]
+    >('imports:pages'),
+    content: a<{ page: string; update?: { $bytes: string } | null; file?: string | null }, null>(
+      'imports:content',
+    ),
+  },
   reactions: { toggle: m<{ message: string; emoji: string }>('reactions:toggle') },
   typing: {
     start: m<{ room: string }>('typing:start'),

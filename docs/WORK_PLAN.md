@@ -643,10 +643,35 @@ named test, – cut or deviation):
 - Templates gallery.
 - Simple automations, such as "when moved to Done, post in room" or "when created in #bugs, label bug".
 - Import from Jira CSV and Notion markdown (as a workflow, batched per RxFerrix limits); export pages to
-  markdown.
+  markdown. **Outline import is built** (2026-12-15, see below).
 - Read-only public share links for pages.
 - Follow presenter (`DataMsg::Follow`).
 - Optional coalesced room activity lines.
+
+**Outline import (2026-12-15, branch `work/w1`, not pushed):** "Import from Outline" in the Docs section takes
+an Outline export: the JSON zip (keeps the most), the Markdown zip, one collection's `.json` or a single `.md`.
+- How: the browser reads the zip (fflate) and converts each document into the page schema, using the same
+  extension list as the editor (`documentExtensions`), then encodes it as the Yjs update the editor would have
+  written. The server only creates the tree (`imports.pages`, 100 per call) and stores each document as an empty
+  page's first update (`imports.content`, an action so big documents can come as an upload), reading search text
+  and refs from the bytes with `pingo_live::digest`. Everything lands under one new top-level page, "Imported from
+  Outline", so a bad import is one delete. Not a server workflow: the conversion needs the editor's schema, which
+  only the client has, and the batches keep each mutation short.
+- Kept: collections and nesting in Outline's order, headings, lists, checklists, code, quotes, notices (callouts),
+  toggles, rules, bold/italic/strike/underline/code, outside links, emoji icons. Links and document mentions
+  between imported pages become page chips (clickable, and they count as backlinks).
+- Degraded, and listed in the dialog before and after: images and attachments become "[Image: …]" /
+  "[Attachment: …]" placeholders (pages have no image block or file access model yet); tables become one line per
+  row; people mentions become plain "@name" (nobody is notified); highlights, colours and comments are dropped; a
+  document that still doesn't fit the schema comes over as plain text.
+- Limits: imported pages are readable by the whole space, private Outline collections included (the dialog says
+  so); a space holds ≤ 1000 pages; authors, dates and history aren't kept; someone with an imported page open
+  before its content lands sees it after a reload.
+- Verified: `imports_tests.rs` (3: tree batches and order, the empty-page guard with search and backlinks, the
+  upload path) and `pingo-live` `digest`; vitest `outline-import.test.ts` (9: both formats, the schema check through
+  Yjs, batching, failures); e2e in demo mode (`work.spec.ts`) and on the real server (`real/docs.spec.ts`: tree,
+  blocks, a chip to the linked page and its backlink, reload, search by body text). The importer is a lazy
+  25.6 kB chunk (10.7 kB gzip); the main chunk grew 0.6 kB.
 
 ### Thin v1 = W1 + W2 + W3. Non-goals for v1
 

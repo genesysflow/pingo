@@ -1,5 +1,7 @@
 // Demo-mode boards and tasks, with the same paths and shapes as pingo-server (docs/API.md). Rules follow the
 // server where the UI can notice: keys per space, intake columns, moving between boards, private placeholders.
+import type { JSONContent } from '@tiptap/core';
+import type { Bytes } from '@rxferrix/client';
 import { between } from '../logic/rank';
 import type {
   BoardInfo,
@@ -135,8 +137,9 @@ export class WorkMock {
   ];
 
   pages: Page[] = [];
-  /** Demo only: HTML a page's editor starts from while its document is empty. The server never seeds. */
-  initial: Record<string, string> = {};
+  /** Demo only: what a page's editor starts from while its document is empty (seed HTML, or an import's
+   *  document). The server never seeds. */
+  initial: Record<string, string | JSONContent> = {};
   /** Demo only: what each page's content points at (`t:`, `p:`, `b:` keys), reported by the editor. */
   pageRefs: Record<string, string[]> = {};
   /** Demo only: each page's plain text, reported by the editor, for search. */
@@ -281,7 +284,7 @@ export class WorkMock {
         '<h2>Why this order</h2><p>Work and docs first: every team asks for them, and they make chat stickier.</p>',
       ['b:b-roadmap'],
     );
-    for (const p of this.pages) this.pageText[p._id] = this.initial[p._id].replace(/<[^>]+>/g, ' ');
+    for (const p of this.pages) this.pageText[p._id] = String(this.initial[p._id]).replace(/<[^>]+>/g, ' ');
   }
 
   private seed(now: number) {
@@ -742,6 +745,36 @@ export class WorkMock {
     return fail(`Unknown mock query: ${path}`);
   }
 
+  /** Demo `imports.content`: decode the document the importer encoded and start the page's editor from it.
+   *  Yjs loads only here, so demo code doesn't put it in the main chunk. */
+  private async importContent(id: string, update: Bytes | undefined): Promise<null> {
+    const page = this.page(id);
+    if (!update) fail('Big documents can’t be imported in the demo');
+    if (this.initial[page._id] !== undefined || this.pageText[page._id]?.trim())
+      fail('That page already has content');
+    const [Y, { yXmlFragmentToProsemirrorJSON }, { bytesFromJson }] = await Promise.all([
+      import('yjs'),
+      import('@tiptap/y-tiptap'),
+      import('@rxferrix/client'),
+    ]);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, bytesFromJson(update!));
+    const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment('default')) as JSONContent;
+    const refs: string[] = [];
+    const text: string[] = [];
+    const walk = (n: JSONContent) => {
+      const prefix = { taskRef: 't', pageRef: 'p', boardEmbed: 'b' }[n.type ?? ''];
+      if (prefix && n.attrs?.id) refs.push(`${prefix}:${n.attrs.id}`);
+      if (n.text) text.push(n.text);
+      n.content?.forEach(walk);
+      if (n.type === 'paragraph' || n.type === 'heading') text.push('\n');
+    };
+    walk(json);
+    this.initial[page._id] = json;
+    this.pageText[page._id] = text.join('');
+    this.pageRefs[page._id] = [...new Set(refs)];
+    return null;
+  }
   mutate(path: string, a: Args): unknown {
     switch (path) {
       case 'notices:done': {
@@ -1075,6 +1108,26 @@ export class WorkMock {
         });
         return id;
       }
+      case 'imports:pages': {
+        const items = (a.items as { title: string; icon?: string; parent?: string; within?: number }[]) ?? [];
+        if (items.length > 100) fail('Import at most 100 pages per call');
+        const ids: string[] = [];
+        for (const it of items) {
+          const parent = it.within !== undefined ? ids[it.within] : it.parent;
+          const icon = it.icon && [...it.icon].length <= 8 ? it.icon : undefined;
+          ids.push(
+            this.mutate('pages:create', {
+              space: a.space,
+              parent,
+              title: it.title.slice(0, 120),
+              icon,
+            }) as string,
+          );
+        }
+        return ids;
+      }
+      case 'imports:content':
+        return this.importContent(a.page as string, a.update as Bytes | undefined);
       case 'pages:update': {
         const p = this.page(a.page as string);
         if (typeof a.title === 'string')

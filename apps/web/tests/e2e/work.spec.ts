@@ -1,6 +1,7 @@
 // Work journeys from docs/WORK_PLAN.md §8, multiple boards and Notion-style docs, end to end on the mock
 // backend. Boards and tasks go through the same API calls as the real server; docs are the W0 prototype.
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { outlineExport } from './outline-fixture';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -552,4 +553,29 @@ test('the palette finds tasks and pages, and Members shows what someone is worki
   await expect(
     page.getByRole('complementary', { name: /^Task FW-/ }).getByRole('textbox', { name: 'Task title' }),
   ).toHaveValue('Softer palette for empty states');
+});
+
+test('import from Outline: the export becomes a page tree with content, chips between its pages', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Import from Outline' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import from Outline' });
+  await dialog
+    .getByLabel('Outline export')
+    .setInputFiles({ name: 'outline-export.zip', mimeType: 'application/zip', buffer: outlineExport() });
+  await expect(dialog.getByRole('status')).toContainText('4 pages from 1 collection (JSON export)');
+  await expect(dialog.getByRole('status')).toContainText('everyone in this space can open');
+  await dialog.getByRole('button', { name: 'Import 4 pages' }).click();
+  await dialog.getByRole('button', { name: 'Open the imported pages' }).click();
+  await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Imported from Outline');
+
+  await docsNav(page).getByRole('button', { name: 'Expand Engineering' }).click();
+  await docsNav(page).locator('.conversation-name', { hasText: /^Architecture$/ }).click();
+  await expect(prose(page).getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(prose(page).locator('ul[data-type="taskList"] li')).toHaveCount(2);
+  await expect(prose(page).locator('.callout')).toContainText('Mind the migrations');
+  await prose(page).locator('.page-chip', { hasText: 'Onboarding' }).click();
+  await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Onboarding');
+  await expect(prose(page)).toContainText('Welcome aboard.');
 });

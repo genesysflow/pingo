@@ -47,7 +47,7 @@ export class MockBackend {
           this.notify();
         })
       : null;
-  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs|notices):/.test(path);
+  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs|notices|imports):/.test(path);
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
@@ -201,6 +201,12 @@ export class MockBackend {
       if (!this.work) throw new Error('Still loading. Try again in a moment.');
       result = this.work.mutate(path, a);
       this.notify();
+      // An action that finishes later (an import's content) shows once it has.
+      if (result instanceof Promise)
+        void result.then(
+          () => this.notify(),
+          () => {},
+        );
       return result;
     }
     switch (path) {

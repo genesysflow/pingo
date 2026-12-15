@@ -173,6 +173,8 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | docs | `search` | query | `space, text` | `PageHit[]` (title and text, every word, the last as a prefix; readable pages only; ≤ 20) |
 | docs | `backlinks` | query | `page` | `PageSummary[]` (readable pages whose content links to this one) |
 | docs | `taskPages` | query | `task` | `PageSummary[]` (the task's "Referenced in" pages: readable pages with a chip for it; needs VIEW on the task) |
+| imports | `pages` | mutation | `space, items: NewPage[] /* { title, icon?, parent?, within? } */` | `Id<"pages">[]` in item order (for importers: EDIT_WORK; ≤ 100 per call (`too_many`), the space stays ≤ 1000 pages (`too_many_pages`); each item nests under an existing `parent` page or, by `within`, an earlier item of the batch (`invalid_parent`), appended after its last sibling and taking its parent's room; titles are cut to 120 characters and an icon that isn't one emoji is dropped; ≤ 32 levels; rate-limited separately from `create`) |
+| imports | `content` | action | `page, update? /* Bytes: one Yjs update of the whole document, field "default" */, file? /* an upload of the same bytes, for documents too big to send inline */` | `null` (EDIT_WORK on the page, which must have no content yet (`not_empty`); the server reads search text and refs from the bytes and refuses what it can't decode (`invalid_update`); ≤ 16 MiB (`too_large`); an upload must be the caller's (`forbidden`). The web app converts Outline exports with the page editor's schema and calls this once per page) |
 | search | `all` | query | `space, text` | `{ messages: MessageView[], tasks: TaskHit[], pages: PageHit[] }` (`messages.search`, `tasks.search` and `docs.search` in one call, each with its own limits and access filtering; for the palette) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
@@ -180,7 +182,8 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 Error codes: `not_found`, `forbidden`, `invalid_name`, `name_taken`, `invalid_invite`, `rate_limited`, `too_long`,
 `invite_required`, `email_not_allowed`, `email_not_verified`, `misconfigured` (an invalid registration setting),
 `invalid_title`, `too_large`, `stale_rank` (a move computed from an outdated view; refetch and retry), `not_empty`,
-`invalid_move`, `too_deep`, `too_many`, `invalid_cover`, `invalid_date`.
+`invalid_move`, `too_deep`, `too_many`, `invalid_cover`, `invalid_date`, `too_many_pages`, `invalid_parent`,
+`invalid_update`.
 
 ## Live documents: `/live/<page>?token=<LiveTicket.token>`
 
