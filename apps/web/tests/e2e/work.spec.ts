@@ -566,7 +566,9 @@ test('import from Outline: the export becomes a page tree with content, chips be
     .setInputFiles({ name: 'outline-export.zip', mimeType: 'application/zip', buffer: outlineExport() });
   await expect(dialog.getByRole('status')).toContainText('4 pages from 1 collection (JSON export)');
   await expect(dialog.getByRole('status')).toContainText('everyone in this space can open');
+  await expect(dialog.getByRole('status')).toContainText('2 images and files (1 KB) come along');
   await dialog.getByRole('button', { name: 'Import 4 pages' }).click();
+  await expect(dialog.getByRole('status')).toContainText('2 images and files uploaded');
   await dialog.getByRole('button', { name: 'Open the imported pages' }).click();
   await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Imported from Outline');
 
@@ -580,6 +582,16 @@ test('import from Outline: the export becomes a page tree with content, chips be
   await prose(page).locator('.page-chip', { hasText: 'Onboarding' }).click();
   await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Onboarding');
   await expect(prose(page)).toContainText('Welcome aboard.');
+
+  // The export's image and attachment came along as blocks.
+  await docsNav(page).getByRole('button', { name: 'Expand Architecture' }).click();
+  await docsNav(page)
+    .locator('.conversation-name', { hasText: /^Storage$/ })
+    .click();
+  const img = prose(page).locator('figure.page-image img');
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(2);
+  await expect(img).toHaveAttribute('alt', 'Bucket layout');
+  await expect(prose(page).locator('.page-file')).toContainText('limits.txt');
 });
 
 test('images and files in a page: dropped in, or picked from the slash menu', async ({ page }) => {

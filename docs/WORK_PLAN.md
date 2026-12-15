@@ -660,9 +660,10 @@ an Outline export: the JSON zip (keeps the most), the Markdown zip, one collecti
 - Kept: collections and nesting in Outline's order, headings, lists, checklists, code, quotes, notices (callouts),
   toggles, rules, bold/italic/strike/underline/code, outside links, emoji icons. Links and document mentions
   between imported pages become page chips (clickable, and they count as backlinks).
-- Degraded, and listed in the dialog before and after: images and attachments become "[Image: …]" /
-  "[Attachment: …]" placeholders (pages have no image block or file access model yet); tables become one line per
-  row; people mentions become plain "@name" (nobody is notified); highlights, colours and comments are dropped; a
+- Images and attachments in the zip come along as image and file blocks (see "Images and files in pages" below).
+- Degraded, and listed in the dialog before and after: images and attachments that aren't in the export (external
+  images keep a link), or that sit in a heading, table cell or callout, become "[Image: …]" / "[Attachment: …]"
+  placeholders; tables become one line per row; people mentions become plain "@name" (nobody is notified); highlights, colours and comments are dropped; a
   document that still doesn't fit the schema comes over as plain text. Links into the old Outline (`/doc/…`) to
   documents outside the export become plain text. Outline's markdown quirks are handled: the repeated `# Title`,
   `\` for an empty paragraph, `!!placeholders!!` from templates.
@@ -681,6 +682,34 @@ an Outline export: the JSON zip (keeps the most), the Markdown zip, one collecti
   definitions; e2e in demo mode (`work.spec.ts`) and on the real server (`real/docs.spec.ts`: tree,
   blocks, a chip to the linked page and its backlink, reload, search by body text). The importer is a lazy
   25.6 kB chunk (10.7 kB gzip); the main chunk grew 0.6 kB.
+
+**Images and files in pages (2026-12-16, branch `work/w1`, not pushed):** the image and file blocks of §5.2.
+- Editor: `/image` and `/file` in the slash menu, pasting files and dropping them onto the page (≤ 10 at once)
+  upload through `files.generateUploadUrl` and insert blocks where the caret or drop point is. An image block
+  shows the file inline (PNG, JPEG, GIF, WebP, AVIF, BMP, SVG); anything else is a file card with name, size and
+  a download link. Nodes store the storage id, never a URL (API.md, "Live documents"), so pages survive a server
+  moving and the desktop app points them at its own server. Only this app's markup parses into these blocks:
+  pasted web images (remote or `data:` URLs) never land in a page. Search finds pages by an image's alt text or a
+  file's name (`pingo-live` text extraction).
+- Outline import: files of the zip that a document uses are uploaded after the tree and before the documents,
+  once each however many pages use them, 50 upload URLs per `imports.uploadUrls` call, three uploads at a time;
+  a `rate_limited` call waits a minute and retries. JSON exports find files by attachment id
+  (`/api/attachments.redirect?id=…`) or a public bucket URL ending in the key, with Outline's names and content
+  types; Markdown exports by path relative to the document (`uploads/…`, `./uploads/…`, `public/…`). An image
+  in a line splits it around the block. A file over 100 MB, or one that fails to upload, becomes a placeholder
+  and is listed after the import. Files nobody points at stay behind and are counted in the summary.
+- Limits: like chat attachments, a file's URL is a capability (whoever has it can open it, and the dialog says
+  so); files outlive the pages they're in (no cleanup when a page or block goes); no resizing, captions or
+  galleries.
+- Verified: `imports_tests.rs` (4, adds `upload_urls_come_in_batches_for_editors_only`), `pingo-live`
+  `images_and_files_are_found_by_name`; vitest `outline-import.test.ts` (17: blocks and splitting, placeholders
+  where blocks can't go or files are missing, both zip formats, upload batching, dedupe, failures, no URLs);
+  both of Outline's real Markdown fixture zips again (every referenced image resolved, none degraded, not
+  committed); e2e in demo mode (drop and slash menu; Outline import with an image and an attachment) and on the
+  real server (slash menu upload seen by a second editor and kept on reload; Outline import whose image loads
+  from `/api/storage/` after a reload and whose attachment downloads byte for byte). Full suites: `bun run test`
+  111, mock e2e 32/32, real e2e 16/16. Main chunk 429.60 kB (142.06 kB gzip); the importer chunk is 31.6 kB
+  (12.8 kB gzip); the editor chunk 554 kB (178 kB gzip).
 
 ### Thin v1 = W1 + W2 + W3. Non-goals for v1
 

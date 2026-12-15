@@ -4,13 +4,9 @@
 import { isDemo, uploadFile } from '../data';
 import { backend } from '../data/hooks.svelte';
 import { serverOrigin } from '../desktop/bridge';
+import type { PageFile } from './file-types';
 
-export interface PageFile {
-  file: string;
-  name: string;
-  size: number;
-  type: string;
-}
+export { showsInline, type PageFile } from './file-types';
 
 export function fileUrl(id: string): string {
   if (!id) return '';
@@ -18,9 +14,6 @@ export function fileUrl(id: string): string {
   if (isDemo) return backend.state.attachments.find((a) => a.id === id)?.url ?? '';
   return `${serverOrigin()}/api/storage/${encodeURIComponent(id)}`;
 }
-
-/** Shown inline: what browsers render in an `<img>` (where SVG can't run script). */
-export const showsInline = (type: string) => /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/i.test(type);
 
 /** Uploads a file the way chat does, with an upload URL from `grant`. */
 export async function uploadPageFile(

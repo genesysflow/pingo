@@ -229,8 +229,10 @@ test('an Outline export comes in as a page tree with its content, on the real se
       .getByLabel('Outline export')
       .setInputFiles({ name: 'outline-export.zip', mimeType: 'application/zip', buffer: outlineExport() });
     await expect(dialog.getByRole('status')).toContainText('4 pages from 1 collection');
+    await expect(dialog.getByRole('status')).toContainText('2 images and files (1 KB) come along');
     await dialog.getByRole('button', { name: 'Import 4 pages' }).click();
     await expect(dialog.getByRole('status')).toContainText('4 pages imported');
+    await expect(dialog.getByRole('status')).toContainText('2 images and files uploaded');
     await dialog.getByRole('button', { name: 'Open the imported pages' }).click();
     await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Imported from Outline');
     await expect(prose(alice)).toContainText('Imported from Outline on');
@@ -273,6 +275,21 @@ test('an Outline export comes in as a page tree with its content, on the real se
     await alice.getByRole('combobox').fill('quokka');
     await alice.getByRole('option', { name: /Architecture/ }).click();
     await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Architecture');
+
+    // The export's image and attachment were uploaded to this server and come back from it after a reload.
+    await docsNav(alice).getByRole('button', { name: 'Expand Architecture' }).click();
+    await docsNav(alice)
+      .locator('.conversation-name', { hasText: /^Storage$/ })
+      .click();
+    await alice.reload();
+    const img = prose(alice).locator('figure.page-image img');
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(2);
+    await expect(img).toHaveAttribute('src', /\/api\/storage\//);
+    await expect(img).toHaveAttribute('alt', 'Bucket layout');
+    const card = prose(alice).locator('.page-file');
+    await expect(card).toContainText('limits.txt');
+    const href = await card.getByRole('link', { name: 'Download limits.txt' }).getAttribute('href');
+    expect(await (await alice.request.get(href!)).text()).toBe('max 5\n');
     expect(errors).toEqual([]);
   } finally {
     await context.close();

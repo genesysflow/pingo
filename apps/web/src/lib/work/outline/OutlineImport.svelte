@@ -2,6 +2,7 @@
   // Import from Outline: pick an export, see what will come over, then watch it land under one new page.
   import { bytesToJson } from '@rxferrix/client';
   import Modal from '../../components/Modal.svelte';
+  import { formatBytes } from '../../logic/chat';
   import { api, errorMessage, uploadFile, useAction, useMutation, useQuery } from '../../data';
   import { pageSchema } from '../editor.svelte';
   import { ImportError, readExport, type ImportPlan } from './reader';
@@ -11,6 +12,7 @@
     $props();
   const createPages = useMutation(api.imports.pages),
     generateUploadUrl = useMutation(api.files.generateUploadUrl),
+    grantUploads = useMutation(api.imports.uploadUrls),
     seedContent = useAction(api.imports.content),
     removePage = useMutation(api.pages.remove);
   const tree = useQuery(api.pages.tree, () => ({ space }));
@@ -65,6 +67,22 @@
             });
             await seedContent({ page, file });
           },
+          async uploadUrls(count) {
+            // A big export can outrun the per-minute limit on upload URLs: wait it out rather than lose files.
+            for (let tries = 0; ; tries++) {
+              try {
+                return await grantUploads({ space, count });
+              } catch (err) {
+                if ((err as { code?: string })?.code !== 'rate_limited' || tries >= 2) throw err;
+                await new Promise((r) => setTimeout(r, 61_000));
+              }
+            }
+          },
+          upload: (url, a) =>
+            uploadFile(url, new Blob([a.data as BlobPart], { type: a.type }), {
+              filename: a.name,
+              contentType: a.type,
+            }),
           url: (id) => `/s/${space}/p/${id}`,
           remove: (page) => removePage({ page }),
         },
@@ -79,12 +97,15 @@
     }
   }
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const assetBytes = $derived(plan ? [...plan.assets.values()].reduce((sum, a) => sum + a.size, 0) : 0);
   const losses = $derived.by(() => {
     const d = (result ?? plan)?.degraded;
     if (!d) return [];
     return [
-      d.images && `${plural(d.images, 'image')} become “[Image]” placeholders`,
-      d.attachments && `${plural(d.attachments, 'attachment')} become “[Attachment]” placeholders`,
+      d.images &&
+        `${plural(d.images, 'image')} not in the export, or in a heading, table or callout, become “[Image]” placeholders`,
+      d.attachments &&
+        `${plural(d.attachments, 'attachment')} not in the export, or in a heading, table or callout, become “[Attachment]” placeholders`,
       d.tables && `${plural(d.tables, 'table')} become lines of text`,
       d.embeds && `${plural(d.embeds, 'embed')} become links`,
       d.mentions && `${plural(d.mentions, 'mention')} of people become plain “@name” text`,
@@ -102,6 +123,13 @@
       {#if losses.length}<ul class="import-notes">
           {#each losses as l (l)}<li>{l}</li>{/each}
         </ul>{/if}
+      {#if result.files}<p>{plural(result.files, 'image and file', 'images and files')} uploaded.</p>{/if}
+      {#if result.filesFailed.length}<div class="import-failed">
+          <p>{plural(result.filesFailed.length, 'file')} couldn’t be uploaded and became placeholders:</p>
+          <ul>
+            {#each result.filesFailed as f, i (i)}<li><strong>{f.name}</strong>: {f.error}</li>{/each}
+          </ul>
+        </div>{/if}
       {#if result.plain}<p class="field-hint">
           {plural(result.plain, 'page')} didn’t convert cleanly and came over as plain text.
         </p>{/if}
@@ -122,7 +150,11 @@
   {:else if progress}
     <div class="import-progress" role="status" aria-live="polite">
       <p>
-        {progress.phase === 'pages' ? 'Creating pages' : 'Writing content'}… {progress.done} of {progress.total}
+        {progress.phase === 'pages'
+          ? 'Creating pages'
+          : progress.phase === 'files'
+            ? 'Uploading images and files'
+            : 'Writing content'}… {progress.done} of {progress.total}
       </p>
       <progress max={progress.total} value={progress.done} aria-label="Import progress"></progress>
       <p class="field-hint">Keep this window open until it finishes.</p>
@@ -155,9 +187,15 @@
           <li>
             Everything goes under a new page, “Imported from Outline”, that everyone in this space can open.
           </li>
+          {#if plan.assets.size}<li>
+              {plural(plan.assets.size, 'image and file', 'images and files')} ({formatBytes(assetBytes)})
+              come along. Like chat attachments, anyone with a file’s link can open it.
+            </li>{/if}
           {#each losses as l (l)}<li>{l}</li>{/each}
-          {#if plan.files}<li>
-              {plural(plan.files, 'file')} in the zip (images, attachments) stay behind.
+          {#if plan.unused}<li>
+              {plural(plan.unused, 'other file')} in the zip, used by no document, {plan.unused === 1
+                ? 'stays'
+                : 'stay'} behind.
             </li>{/if}
         </ul>
       </div>

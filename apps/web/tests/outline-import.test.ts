@@ -10,13 +10,28 @@ import {
   type ConvertContext,
   type OutlineNode,
 } from '../src/lib/work/outline/convert';
-import { ImportError, readExport, type ImportNode } from '../src/lib/work/outline/reader';
-import { TreeFailed, encode, runImport, type NewPageItem } from '../src/lib/work/outline/run';
+import { ImportError, readExport, type BodyContext, type ImportNode } from '../src/lib/work/outline/reader';
+import {
+  MAX_FILE,
+  TreeFailed,
+  encode,
+  runImport,
+  type ImportBackend,
+  type NewPageItem,
+} from '../src/lib/work/outline/run';
+import type { PageFile } from '../src/lib/work/file-types';
 import { pageSchema } from '../src/lib/work/editor.svelte';
 
-const ctx = (pages: Record<string, string> = {}): ConvertContext => ({
+const ctx = (pages: Record<string, string> = {}, files: Record<string, PageFile> = {}): ConvertContext => ({
   page: (ref) => pages[ref],
   url: (id) => `/s/sp/p/${id}`,
+  file: (ref) => files[ref],
+  degraded: noneDegraded(),
+});
+const bodyCtx = (page: (key: string) => string | undefined, file: BodyContext['file'] = () => undefined) => ({
+  page,
+  url: (id: string) => `/s/sp/p/${id}`,
+  file,
   degraded: noneDegraded(),
 });
 const types = (j: JSONContent): string[] => (j.content ?? []).map((n) => n.type!);
@@ -267,18 +282,16 @@ describe('Outline exports', () => {
     const plan = readExport('export.zip', zip);
     expect(plan.format).toBe('json');
     expect(plan.pages).toBe(5);
-    expect(plan.files).toBe(1);
+    // Nothing points at the zip's one file: it stays behind.
+    expect(plan.assets.size).toBe(0);
+    expect(plan.unused).toBe(1);
     expect(titles(plan.roots)).toEqual([
       ['Engineering', [['Architecture', ['Storage', 'Draft']], 'Onboarding']],
     ]);
     const [eng] = plan.roots;
     expect(eng.icon).toBeUndefined(); // Outline's own icon names don't carry over
     expect(eng.children[1].icon).toBe('🎉');
-    const body = eng.children[0].body!(
-      (key) => ({ d1: 'page-1' })[key],
-      (id) => `/s/sp/p/${id}`,
-      noneDegraded(),
-    );
+    const body = eng.children[0].body!(bodyCtx((key) => ({ d1: 'page-1' })[key]));
     expect(body.content![0].content![0]).toEqual({ type: 'pageRef', attrs: { id: 'page-1', label: '' } });
   });
 
@@ -294,9 +307,7 @@ describe('Outline exports', () => {
     expect(titles(plan.roots)).toEqual([['Handbook', [['Benefits', ['Leave']], 'Welcome']]]);
     const benefits = plan.roots[0].children[0];
     const body = benefits.body!(
-      (key) => (key === 'Handbook/Benefits/Leave' ? 'page-leave' : undefined),
-      (id) => `/p/${id}`,
-      noneDegraded(),
+      bodyCtx((key) => (key === 'Handbook/Benefits/Leave' ? 'page-leave' : undefined)),
     );
     expect(body.content![0].content![1]).toEqual({ type: 'pageRef', attrs: { id: 'page-leave', label: '' } });
     expect(readExport('Notes.md', strToU8('# Notes\n\nhello')).roots[0].title).toBe('Notes');
@@ -329,6 +340,8 @@ describe('running an import', () => {
       },
       url: (id) => `/s/sp/p/${id}`,
       remove: async () => {},
+      uploadUrls: async () => [],
+      upload: async () => '',
     });
     expect(batches.map((b) => b.length)).toEqual([100, 52]);
     expect(batches[0][0]).toEqual({ title: 'Imported from Outline', icon: '📥' });
@@ -359,6 +372,8 @@ describe('running an import', () => {
       seed: async () => {},
       url: (id) => id,
       remove: async (page) => void removed.push(page),
+      uploadUrls: async () => [],
+      upload: async () => '',
     });
     await expect(run).rejects.toMatchObject({ cleaned: true, message: /1000 pages/ });
     await expect(run).rejects.toBeInstanceOf(TreeFailed);
@@ -417,5 +432,244 @@ describe('a real Outline Markdown export', () => {
     expect(json.content![6].content).toEqual([{ type: 'text', text: '!!not a placeholder!!' }]);
     expect(c.degraded).toMatchObject({ links: 1, tables: 1 });
     expect(encode(pageSchema(), json).plain).toBe(false);
+  });
+});
+
+const png: PageFile = { file: 'st-png', name: 'diagram.png', size: 3, type: 'image/png' };
+const pdf: PageFile = { file: 'st-pdf', name: 'report.pdf', size: 12, type: 'application/pdf' };
+const tiff: PageFile = { file: 'st-tiff', name: 'scan.tiff', size: 9, type: 'image/tiff' };
+const IMG = '/api/attachments.redirect?id=img';
+const img = (src: string, alt = ''): OutlineNode => ({ type: 'image', attrs: { src, alt } });
+
+describe('images and attachments', () => {
+  it('become image and file blocks, an image in a line splitting it', () => {
+    const c = ctx(
+      {},
+      { [IMG]: png, '/api/attachments.redirect?id=pdf': pdf, '/api/attachments.redirect?id=tif': tiff },
+    );
+    const json = fromOutline(
+      {
+        type: 'doc',
+        content: [
+          p(t('Before '), img(IMG, 'Arch'), t(' after')),
+          p(img(IMG)),
+          {
+            type: 'attachment',
+            attrs: { href: '/api/attachments.redirect?id=pdf', title: 'report.pdf', size: 12 },
+          },
+          // An image browsers don't show inline comes as a file.
+          p(img('/api/attachments.redirect?id=tif')),
+        ],
+      },
+      c,
+    );
+    expect(types(json)).toEqual(['paragraph', 'image', 'paragraph', 'image', 'file', 'file']);
+    expect(json.content![0].content).toEqual([{ type: 'text', text: 'Before ' }]);
+    expect(json.content![1]).toEqual({
+      type: 'image',
+      attrs: { file: 'st-png', name: 'diagram.png', alt: 'Arch', size: 3 },
+    });
+    expect(json.content![2].content).toEqual([{ type: 'text', text: ' after' }]);
+    expect(json.content![4]).toEqual({
+      type: 'file',
+      attrs: { file: 'st-pdf', name: 'report.pdf', size: 12, type: 'application/pdf' },
+    });
+    expect(json.content![5].attrs!.file).toBe('st-tiff');
+    expect(c.degraded).toMatchObject({ images: 0, attachments: 0 });
+    expect(encode(pageSchema(), json).plain).toBe(false);
+  });
+
+  it('stay placeholders where blocks can’t go, or when the file isn’t there', () => {
+    const c = ctx({}, { [IMG]: png });
+    const json = fromOutline(
+      {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [t('Title '), img(IMG, 'logo')] },
+          { type: 'container_notice', attrs: { style: 'info' }, content: [p(img(IMG, 'inside'))] },
+          {
+            type: 'table',
+            content: [{ type: 'tr', content: [{ type: 'td', content: [p(img(IMG, 'cell'))] }] }],
+          },
+          p(img('/api/attachments.redirect?id=gone', 'lost')),
+          p(img('https://cdn.example.com/a.png', 'web')),
+          { type: 'attachment', attrs: { href: '/api/attachments.redirect?id=gone', title: 'old.zip' } },
+        ],
+      },
+      c,
+    );
+    expect(types(json)).toEqual(['heading', 'callout', 'paragraph', 'paragraph', 'paragraph', 'paragraph']);
+    expect(json.content![0].content).toEqual([
+      { type: 'text', text: 'Title ' },
+      { type: 'text', text: '[Image: logo]' },
+    ]);
+    expect(json.content![1].content).toEqual([
+      { type: 'paragraph', content: [{ type: 'text', text: '[Image: inside]' }] },
+    ]);
+    expect(json.content![2].content).toEqual([{ type: 'text', text: '[Image: cell]' }]);
+    // A missing file's Outline URL would lead nowhere here; an image on the web keeps its link.
+    expect(json.content![3].content).toEqual([{ type: 'text', text: '[Image: lost]' }]);
+    expect(json.content![4].content).toEqual([
+      {
+        type: 'text',
+        text: '[Image: web]',
+        marks: [{ type: 'link', attrs: { href: 'https://cdn.example.com/a.png' } }],
+      },
+    ]);
+    expect(json.content![5].content).toEqual([{ type: 'text', text: '[Attachment: old.zip]' }]);
+    expect(c.degraded).toMatchObject({ images: 5, attachments: 1 });
+    expect(encode(pageSchema(), json).plain).toBe(false);
+  });
+
+  it('come from a JSON export zip, found by attachment id or by key, with Outline’s names and types', () => {
+    const collection = {
+      collection: { id: 'c1', name: 'Eng', documentStructure: [{ id: 'd1', children: [] }] },
+      documents: {
+        d1: {
+          id: 'd1',
+          title: 'Design',
+          data: {
+            type: 'doc',
+            content: [
+              p(img('/api/attachments.redirect?id=a1', 'Arch')),
+              { type: 'attachment', attrs: { href: '/api/attachments.redirect?id=a2', title: 'Spec' } },
+              // A public bucket's URL ends in the key.
+              p(img('https://bucket.s3.amazonaws.com/uploads/u/3/photo.jpg')),
+            ],
+          },
+        },
+      },
+      attachments: {
+        a1: { id: 'a1', key: 'uploads/u/1/arch', name: 'arch.png', contentType: 'image/png' },
+        a2: { id: 'a2', key: 'uploads/u/2/spec.pdf', name: 'Spec v2.pdf', contentType: 'application/pdf' },
+      },
+    };
+    const zip = zipSync({
+      'Eng.json': strToU8(JSON.stringify(collection)),
+      'uploads/u/1/arch': new Uint8Array([1, 2, 3]),
+      'uploads/u/2/spec.pdf': new Uint8Array([4, 5]),
+      'uploads/u/3/photo.jpg': new Uint8Array([6]),
+      'uploads/u/4/unused.gif': new Uint8Array([7]),
+      'uploads/.DS_Store': new Uint8Array([0]),
+    });
+    const plan = readExport('export.zip', zip);
+    expect(
+      [...plan.assets.values()].map(({ path, name, type, size }) => ({ path, name, type, size })),
+    ).toEqual([
+      { path: 'uploads/u/1/arch', name: 'arch.png', type: 'image/png', size: 3 },
+      { path: 'uploads/u/2/spec.pdf', name: 'Spec v2.pdf', type: 'application/pdf', size: 2 },
+      { path: 'uploads/u/3/photo.jpg', name: 'photo.jpg', type: 'image/jpeg', size: 1 },
+    ]);
+    expect(plan.unused).toBe(1);
+    expect(plan.degraded).toMatchObject({ images: 0, attachments: 0 });
+  });
+
+  it('come from a Markdown export zip, relative to each document', () => {
+    const zip = zipSync({
+      'Wiki/Doc.md': strToU8(
+        '# Doc\n\nLook: ![chart](./uploads/u/1/my%20chart.png)\n\n[report.pdf 12 kB](uploads/u/2/report.pdf)\n',
+      ),
+      'Wiki/uploads/u/1/my chart.png': new Uint8Array([1]),
+      'Wiki/uploads/u/2/report.pdf': new Uint8Array([2, 2]),
+      'Wiki/Doc/Child.md': strToU8('![](uploads/u/3/child.png) and ![](../uploads/u/1/my%20chart.png)'),
+      'Wiki/Doc/uploads/u/3/child.png': new Uint8Array([3]),
+      'Wiki/Other.md': strToU8('![](uploads/missing.png)'),
+    });
+    const plan = readExport('wiki.zip', zip);
+    expect([...plan.assets.keys()].sort()).toEqual([
+      'Wiki/Doc/uploads/u/3/child.png',
+      'Wiki/uploads/u/1/my chart.png',
+      'Wiki/uploads/u/2/report.pdf',
+    ]);
+    expect(plan.unused).toBe(0);
+    expect(plan.degraded.images).toBe(1);
+    const stored = (path: string): PageFile => {
+      const a = plan.assets.get(path)!;
+      return { file: `st:${a.name}`, name: a.name, size: a.size, type: a.type };
+    };
+    const doc = plan.roots[0].children[0];
+    const body = doc.body!(bodyCtx(() => undefined, stored));
+    expect(types(body)).toEqual(['paragraph', 'image', 'file']);
+    expect(body.content![1].attrs).toMatchObject({ file: 'st:my chart.png', alt: 'chart' });
+    expect(body.content![2].attrs).toMatchObject({ file: 'st:report.pdf', type: 'application/pdf', size: 2 });
+    const child = doc.children[0].body!(bodyCtx(() => undefined, stored));
+    expect(types(child)).toEqual(['image', 'paragraph', 'image']);
+  });
+
+  it('upload once each, in batches, before the documents that use them', async () => {
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 120; i++) files[`W/uploads/${i}.png`] = new Uint8Array([i]);
+    // Two documents share the first image; one points at a file that will fail, one at a file too big to send.
+    files['W/A.md'] = strToU8(
+      Array.from({ length: 120 }, (_, i) => `![](uploads/${i}.png)`).join('\n\n') +
+        '\n\n![big](uploads/big.png)',
+    );
+    files['W/B.md'] = strToU8('![first](uploads/0.png)\n\n![bad](uploads/bad.png)');
+    files['W/uploads/bad.png'] = new Uint8Array([9]);
+    files['W/uploads/big.png'] = new Uint8Array([8]);
+    const plan = readExport('w.zip', zipSync(files));
+    expect(plan.assets.size).toBe(122);
+    plan.assets.get('W/uploads/big.png')!.size = MAX_FILE + 1;
+
+    const grants: number[] = [];
+    const uploads: string[] = [];
+    const seeded = new Map<string, Uint8Array>();
+    const phases = new Set<string>();
+    let next = 0;
+    const api: ImportBackend = {
+      createPages: async (items) => items.map(() => `pg${next++}`),
+      seed: async (page, update) => void seeded.set(page, update),
+      remove: async () => {},
+      url: (id) => id,
+      uploadUrls: async (count) => (grants.push(count), Array.from({ length: count }, (_, i) => `u${i}`)),
+      async upload(_url, a) {
+        if (a.name === 'bad.png') throw new Error('Upload failed');
+        uploads.push(a.path);
+        return `st:${a.name}`;
+      },
+    };
+    const result = await runImport(plan, 'Imported', pageSchema(), api, (p) => phases.add(p.phase));
+    expect(grants).toEqual([50, 50, 21]);
+    expect(uploads.length).toBe(120);
+    expect(new Set(uploads).size).toBe(120);
+    expect(result.files).toBe(120);
+    expect(result.filesFailed).toEqual([
+      { name: 'big.png', error: 'Over the 100 MB limit for a file.' },
+      { name: 'bad.png', error: 'Upload failed' },
+    ]);
+    expect([...phases]).toEqual(['pages', 'files', 'content']);
+    expect(result.degraded.images).toBe(2);
+    expect(result.plain).toBe(0);
+    const read = (page: string) => {
+      const ydoc = new Y.Doc();
+      Y.applyUpdate(ydoc, seeded.get(page)!);
+      return yXmlFragmentToProsemirrorJSON(ydoc.getXmlFragment('default')) as JSONContent;
+    };
+    // pg0 root, pg1 folder W, pg2 A, pg3 B.
+    const b = read('pg3');
+    expect(types(b)).toEqual(['image', 'paragraph']);
+    expect(b.content![0].attrs).toMatchObject({ file: 'st:0.png', alt: 'first' });
+    expect(b.content![1].content).toEqual([{ type: 'text', text: '[Image: bad]' }]);
+  });
+
+  it('stay behind as placeholders when no upload URLs come', async () => {
+    const plan = readExport(
+      'w.zip',
+      zipSync({ 'W/A.md': strToU8('![x](uploads/a.png)'), 'W/uploads/a.png': new Uint8Array([1]) }),
+    );
+    let n = 0;
+    const result = await runImport(plan, 'Imported', pageSchema(), {
+      createPages: async (items) => items.map(() => `pg${n++}`),
+      seed: async () => {},
+      remove: async () => {},
+      url: (id) => id,
+      uploadUrls: async () => {
+        throw new Error('You can’t edit this space');
+      },
+      upload: async () => 'never',
+    });
+    expect(result.filesFailed).toEqual([{ name: 'a.png', error: 'You can’t edit this space' }]);
+    expect(result.degraded.images).toBe(1);
+    expect(result.failed).toEqual([]);
   });
 });

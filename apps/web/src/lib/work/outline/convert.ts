@@ -2,12 +2,15 @@
 // of Outline's JSON export, and the markdown of its Markdown export. Pure functions: no DOM, no editor, so they
 // run in tests and before anything is written.
 //
-// What doesn't fit the page schema degrades visibly rather than vanishing: images and attachments become a
-// bracketed placeholder (pages have no image block yet), table rows become lines of text, user mentions become
-// plain `@name` (Outline's people aren't this server's, and nobody should get notified by an import).
+// Images and attachments that came in the export (and were uploaded) become image and file blocks; images are
+// blocks in pages, so an image inside a line splits it. What doesn't fit the page schema degrades visibly rather
+// than vanishing: images that aren't in the export, or sit where blocks can't (headings, table cells, callouts),
+// become a bracketed placeholder; table rows become lines of text; user mentions become plain `@name` (Outline's
+// people aren't this server's, and nobody should get notified by an import).
 import type { JSONContent } from '@tiptap/core';
 import { marked, type Token, type Tokens } from 'marked';
 import { emoji } from '../../logic/chat';
+import { showsInline, type PageFile } from '../file-types';
 
 /** What an import couldn't bring over as it was. */
 export interface Degraded {
@@ -36,6 +39,8 @@ export interface ConvertContext {
   page: (ref: string) => string | undefined;
   /** The app URL of a page. */
   url: (page: string) => string;
+  /** The uploaded file for an image `src` or attachment `href`, if it is a file of the export. */
+  file: (ref: string) => PageFile | undefined;
   degraded: Degraded;
 }
 
@@ -47,6 +52,75 @@ const text = (value: string, marks: Mark[] = []): J[] =>
 const paragraph = (content: J[] = []): J =>
   content.length ? { type: 'paragraph', content } : { type: 'paragraph' };
 const SAFE_HREF = /^(https?:|mailto:|\/|#)/i;
+const WEB = /^https?:\/\//i;
+
+const imageBlock = (f: PageFile, alt: string): J => ({
+  type: 'image',
+  attrs: { file: f.file, name: f.name, alt, size: f.size },
+});
+const fileBlock = (f: PageFile): J => ({
+  type: 'file',
+  attrs: { file: f.file, name: f.name, size: f.size, type: f.type },
+});
+const isFileBlock = (n: J) => n.type === 'image' || n.type === 'file';
+/** An image as an image block (a file block for images browsers don't show), or a placeholder when it isn't a
+ *  file of the export. A placeholder for an image on the web links to it. */
+function image(src: string, alt: string, ctx: ConvertContext, marks: Mark[] = []): J[] {
+  const f = ctx.file(src);
+  if (f) return [showsInline(f.type) ? imageBlock(f, alt) : fileBlock(f)];
+  ctx.degraded.images++;
+  const label = `[Image${alt ? `: ${alt}` : ''}]`;
+  return text(
+    label,
+    WEB.test(src.trim()) ? withMark(marks, { type: 'link', attrs: { href: src.trim() } }) : marks,
+  );
+}
+/** An attachment (or video) as a file block, or a placeholder when it isn't a file of the export. */
+function attachment(href: string, label: string, ctx: ConvertContext): J {
+  const f = ctx.file(href);
+  if (f) return fileBlock(f);
+  ctx.degraded.attachments++;
+  const h = href.trim();
+  return paragraph(text(label, WEB.test(h) ? [{ type: 'link', attrs: { href: h } }] : []));
+}
+/** The placeholder for an image or file block where only text can go. */
+function placeholder(n: J, ctx: ConvertContext): J[] {
+  if (n.type === 'image') {
+    ctx.degraded.images++;
+    return text(`[Image${n.attrs?.alt ? `: ${n.attrs.alt}` : ''}]`);
+  }
+  ctx.degraded.attachments++;
+  return text(`[Attachment: ${n.attrs?.name || 'file'}]`);
+}
+/** Inline content for places that only hold text (headings, table cells): image and file blocks as placeholders. */
+function inlineOnly(inline: J[], ctx: ConvertContext): J[] {
+  return inline.some(isFileBlock)
+    ? inline.flatMap((n) => (isFileBlock(n) ? placeholder(n, ctx) : [n]))
+    : inline;
+}
+const blank = (n: J) => n.type === 'hardBreak' || (n.type === 'text' && !n.text?.trim());
+/** A paragraph's inline content as blocks: an image or file in a line splits it around the block. */
+function blocks(inline: J[]): J[] {
+  if (!inline.some(isFileBlock)) return [paragraph(inline)];
+  const out: J[] = [];
+  let run: J[] = [];
+  const flush = () => {
+    if (run.some((n) => !blank(n))) {
+      while (run[0]?.type === 'hardBreak') run.shift();
+      while (run.at(-1)?.type === 'hardBreak') run.pop();
+      out.push(paragraph(run));
+    }
+    run = [];
+  };
+  for (const n of inline) {
+    if (isFileBlock(n)) {
+      flush();
+      out.push(n);
+    } else run.push(n);
+  }
+  flush();
+  return out;
+}
 
 /** A link mark for `href`, pointed at the imported page when it is one; unsafe schemes get no link. */
 function linkMark(href: string, ctx: ConvertContext): Mark | null {
@@ -54,7 +128,8 @@ function linkMark(href: string, ctx: ConvertContext): Mark | null {
   if (page) return { type: 'link', attrs: { href: ctx.url(page) } };
   const h = href.trim();
   // Outline's own paths (`/doc/…`) and export-relative `.md` files that aren't in this import: on this server
-  // they'd lead nowhere, so they become plain text.
+  // they'd lead nowhere, so they become plain text. So do links to Outline's attachment URLs.
+  if (/^\/api\/(attachments|files)\./.test(h)) return null;
   if (h.startsWith('/doc/') || (!/^[a-z][\w+.-]*:/i.test(h) && /\.md(?:$|[?#])/i.test(h))) {
     ctx.degraded.links++;
     return null;
@@ -74,10 +149,11 @@ function plainText(nodes: J[] | undefined): string {
     .join('');
 }
 /** Every block of a converted subtree as paragraphs, for places that only hold paragraphs (callouts). */
-function asParagraphs(blocks: J[]): J[] {
+function asParagraphs(blocks: J[], ctx: ConvertContext): J[] {
   const out: J[] = [];
   for (const b of blocks) {
     if (b.type === 'paragraph') out.push(b);
+    else if (isFileBlock(b)) out.push(paragraph(placeholder(b, ctx)));
     else if (b.type === 'heading')
       out.push(
         paragraph(
@@ -90,7 +166,7 @@ function asParagraphs(blocks: J[]): J[] {
     else if (b.type === 'horizontalRule' || b.type === 'boardEmbed') continue;
     else if (b.content?.some((c) => c.type === 'text' || c.type === 'hardBreak'))
       out.push(paragraph(b.content));
-    else out.push(...asParagraphs(b.content ?? []));
+    else out.push(...asParagraphs(b.content ?? [], ctx));
   }
   return out.length ? out : [paragraph()];
 }
@@ -123,7 +199,9 @@ export function doc(blocks: J[]): J {
 export function textOnly(json: J): J {
   const lines: string[] = [];
   const walk = (n: J) => {
-    if (n.content?.some((c) => c.type === 'text')) lines.push(plainText(n.content));
+    if (n.type === 'image') lines.push(`[Image${n.attrs?.alt ? `: ${n.attrs.alt}` : ''}]`);
+    else if (n.type === 'file') lines.push(`[Attachment: ${n.attrs?.name || 'file'}]`);
+    else if (n.content?.some((c) => c.type === 'text')) lines.push(plainText(n.content));
     else n.content?.forEach(walk);
   };
   walk(json);
@@ -207,8 +285,7 @@ function outlineInline(nodes: OutlineNode[] | undefined, ctx: ConvertContext, ma
         break;
       }
       case 'image':
-        ctx.degraded.images++;
-        out.push(...text(`[Image${n.attrs?.alt ? `: ${str(n.attrs.alt)}` : ''}]`, marks));
+        out.push(...image(str(n.attrs?.src), str(n.attrs?.alt), ctx, marks));
         break;
       case 'math_inline':
         out.push(...text(outlineText(n), [{ type: 'code' }]));
@@ -229,13 +306,13 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
   for (const n of nodes ?? []) {
     switch (n.type) {
       case 'paragraph':
-        out.push(paragraph(outlineInline(n.content, ctx)));
+        out.push(...blocks(outlineInline(n.content, ctx)));
         break;
       case 'heading':
         out.push({
           type: 'heading',
           attrs: { level: Math.min(6, Math.max(1, Number(n.attrs?.level) || 1)) },
-          content: outlineInline(n.content, ctx),
+          content: inlineOnly(outlineInline(n.content, ctx), ctx),
         });
         break;
       case 'bullet_list':
@@ -270,7 +347,7 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
         out.push({
           type: 'callout',
           attrs: { emoji: NOTICE_EMOJI[str(n.attrs?.style)] ?? '💡' },
-          content: asParagraphs(outlineBlocks(n.content, ctx)),
+          content: asParagraphs(outlineBlocks(n.content, ctx), ctx),
         });
         break;
       case 'container_toggle': {
@@ -293,7 +370,7 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
           ...tableRows(
             (n.content ?? []).map((tr) => ({
               header: (tr.content ?? []).every((c) => c.type === 'th'),
-              cells: (tr.content ?? []).map((cell) => outlineInline(flattenCell(cell), ctx)),
+              cells: (tr.content ?? []).map((cell) => inlineOnly(outlineInline(flattenCell(cell), ctx), ctx)),
             })),
             ctx,
           ),
@@ -313,19 +390,19 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
         break;
       }
       case 'attachment':
-        ctx.degraded.attachments++;
-        out.push(paragraph(text(`[Attachment: ${str(n.attrs?.title) || 'file'}]`)));
+        out.push(attachment(str(n.attrs?.href), `[Attachment: ${str(n.attrs?.title) || 'file'}]`, ctx));
         break;
       case 'video':
-        ctx.degraded.attachments++;
-        out.push(paragraph(text('[Video]')));
+        out.push(
+          attachment(str(n.attrs?.src), `[Video${n.attrs?.title ? `: ${str(n.attrs.title)}` : ''}]`, ctx),
+        );
         break;
       default:
-        if (isInline(n)) out.push(paragraph(outlineInline([n], ctx)));
+        if (isInline(n)) out.push(...blocks(outlineInline([n], ctx)));
         else {
           ctx.degraded.unknown++;
           const kids = n.content ?? [];
-          if (kids.length && kids.every(isInline)) out.push(paragraph(outlineInline(kids, ctx)));
+          if (kids.length && kids.every(isInline)) out.push(...blocks(outlineInline(kids, ctx)));
           else if (kids.length) out.push(...outlineBlocks(kids, ctx));
           else if (n.text) out.push(paragraph(text(n.text)));
         }
@@ -414,17 +491,19 @@ function mdInline(tokens: Token[] | undefined, ctx: ConvertContext, marks: Mark[
           ctx.degraded.mentions++;
           out.push(...text(decode(l.text), marks));
         } else {
-          // As in Outline's JSON: a link to an imported page becomes its chip.
+          // As in Outline's JSON: a link to an imported page becomes its chip. Outline writes attachments as
+          // links to their file in the export (`[name 12 kB](uploads/…)`): those become file blocks.
           const target = ctx.page(l.href);
+          const f = target ? undefined : ctx.file(l.href);
           if (target) out.push({ type: 'pageRef', attrs: { id: target, label: '' } });
+          else if (f) out.push(fileBlock(f));
           else out.push(...mdInline(l.tokens, ctx, withMark(marks, linkMark(l.href, ctx))));
         }
         break;
       }
       case 'image': {
         const img = t as Tokens.Image;
-        ctx.degraded.images++;
-        out.push(...text(`[Image${img.text ? `: ${decode(img.text)}` : ''}]`, marks));
+        out.push(...image(img.href, decode(img.text), ctx, marks));
         break;
       }
       case 'html': {
@@ -453,16 +532,16 @@ function mdBlocks(tokens: Token[], ctx: ConvertContext): J[] {
         out.push({
           type: 'heading',
           attrs: { level: Math.min(6, h.depth) },
-          content: mdInline(h.tokens, ctx),
+          content: inlineOnly(mdInline(h.tokens, ctx), ctx),
         });
         break;
       }
       case 'paragraph':
-        out.push(paragraph(mdInline((t as Tokens.Paragraph).tokens, ctx)));
+        out.push(...blocks(mdInline((t as Tokens.Paragraph).tokens, ctx)));
         break;
       case 'text': {
         const tt = t as Tokens.Text;
-        out.push(paragraph(tt.tokens ? mdInline(tt.tokens, ctx) : text(decode(tt.text))));
+        out.push(...blocks(tt.tokens ? mdInline(tt.tokens, ctx) : text(decode(tt.text))));
         break;
       }
       case 'list': {
@@ -504,8 +583,11 @@ function mdBlocks(tokens: Token[], ctx: ConvertContext): J[] {
         out.push(
           ...tableRows(
             [
-              { header: true, cells: tb.header.map((c) => mdInline(c.tokens, ctx)) },
-              ...tb.rows.map((r) => ({ header: false, cells: r.map((c) => mdInline(c.tokens, ctx)) })),
+              { header: true, cells: tb.header.map((c) => inlineOnly(mdInline(c.tokens, ctx), ctx)) },
+              ...tb.rows.map((r) => ({
+                header: false,
+                cells: r.map((c) => inlineOnly(mdInline(c.tokens, ctx), ctx)),
+              })),
             ],
             ctx,
           ),
@@ -518,7 +600,7 @@ function mdBlocks(tokens: Token[], ctx: ConvertContext): J[] {
         break;
       }
       default:
-        if ('tokens' in t && Array.isArray(t.tokens)) out.push(paragraph(mdInline(t.tokens as Token[], ctx)));
+        if ('tokens' in t && Array.isArray(t.tokens)) out.push(...blocks(mdInline(t.tokens as Token[], ctx)));
         else if ('text' in t && typeof t.text === 'string' && t.text.trim())
           out.push(paragraph(text(t.text)));
     }
@@ -569,7 +651,7 @@ function outlineMarkdown(md: string, ctx: ConvertContext): J[] {
       out.push({
         type: 'callout',
         attrs: { emoji: NOTICE_EMOJI[notice[1]] ?? '💡' },
-        content: asParagraphs(inner),
+        content: asParagraphs(inner, ctx),
       });
     } else {
       const summary = toggle![2].trim();

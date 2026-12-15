@@ -1,12 +1,14 @@
-// Runs an import plan against the server in two passes: the whole page tree first (in batches, under one new
-// root page, so a bad import is one delete), then each page's document, because links between documents need
-// the new pages' ids. A page that fails is reported and the rest carry on.
+// Runs an import plan against the server in three passes: the whole page tree first (in batches, under one new
+// root page, so a bad import is one delete), then the images and attachments the documents use, then each page's
+// document, because links between documents need the new pages' ids and images their stored files. A file or
+// page that fails is reported and the rest carry on; a file that didn't upload becomes a placeholder.
 import type { JSONContent } from '@tiptap/core';
 import type { Schema } from '@tiptap/pm/model';
 import { prosemirrorJSONToYDoc } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
+import type { PageFile } from '../file-types';
 import { doc, noneDegraded, textOnly, type Degraded } from './convert';
-import type { ImportNode, ImportPlan } from './reader';
+import type { Asset, ImportNode, ImportPlan } from './reader';
 
 export interface NewPageItem {
   title: string;
@@ -21,16 +23,24 @@ export interface ImportBackend {
   seed(page: string, update: Uint8Array): Promise<void>;
   /** `pages.remove`: takes the subtree with it. */
   remove(page: string): Promise<unknown>;
+  /** `imports.uploadUrls`: `count` (at most `UPLOAD_BATCH`) one-use upload URLs. */
+  uploadUrls(count: number): Promise<string[]>;
+  /** Stores one file through an upload URL, returning its storage id. */
+  upload(url: string, asset: Asset): Promise<string>;
   url(page: string): string;
 }
 export interface Progress {
-  phase: 'pages' | 'content';
+  phase: 'pages' | 'files' | 'content';
   done: number;
   total: number;
 }
 export interface ImportResult {
   root: string;
   pages: number;
+  /** Images and attachments stored. */
+  files: number;
+  /** Files that didn't upload (or were over the size limit): placeholders now. */
+  filesFailed: { name: string; error: string }[];
   failed: { title: string; error: string }[];
   degraded: Degraded;
   /** Documents that didn't fit the page schema even after conversion, imported as plain text. */
@@ -48,6 +58,12 @@ export class TreeFailed extends Error {
 }
 
 export const BATCH = 100;
+/** `imports.uploadUrls` per call (the server's `MAX_UPLOADS`). */
+export const UPLOAD_BATCH = 50;
+/** What file storage takes in one upload. */
+export const MAX_FILE = 100 * 1024 * 1024;
+/** Uploads at once: enough to hide latency, few enough not to swamp a small server. */
+const PARALLEL = 3;
 /** The field the page editor binds its document to (pingo-live's `FIELD`). */
 const FIELD = 'default';
 
@@ -103,6 +119,44 @@ export async function runImport(
     throw new TreeFailed(e, cleaned);
   }
 
+  const files = new Map<string, PageFile>();
+  const filesFailed: ImportResult['filesFailed'] = [];
+  const assets = [...plan.assets.values()];
+  const todo = assets.filter((a) => {
+    if (a.size <= MAX_FILE) return true;
+    filesFailed.push({ name: a.name, error: 'Over the 100 MB limit for a file.' });
+    return false;
+  });
+  if (todo.length) progress({ phase: 'files', done: 0, total: todo.length });
+  let done = 0;
+  for (let start = 0; start < todo.length; start += UPLOAD_BATCH) {
+    const batch = todo.slice(start, start + UPLOAD_BATCH);
+    let urls: string[];
+    try {
+      urls = await api.uploadUrls(batch.length);
+    } catch (e) {
+      // No upload URLs (access, limits) means none for the rest either.
+      const error = e instanceof Error ? e.message : String(e);
+      for (const a of todo.slice(start)) filesFailed.push({ name: a.name, error });
+      break;
+    }
+    let next = 0;
+    const worker = async () => {
+      while (next < batch.length) {
+        const i = next++;
+        const a = batch[i];
+        try {
+          const id = await api.upload(urls[i], a);
+          files.set(a.path, { file: id, name: a.name, size: a.size, type: a.type });
+        } catch (e) {
+          filesFailed.push({ name: a.name, error: e instanceof Error ? e.message : String(e) });
+        }
+        progress({ phase: 'files', done: ++done, total: todo.length });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, batch.length) }, worker));
+  }
+
   const byKey = new Map(flat.map((f, i) => [f.node.key, ids[i]]));
   const degraded = noneDegraded();
   const failed: ImportResult['failed'] = [];
@@ -119,7 +173,7 @@ export async function runImport(
                 content: [{ type: 'text', text: `Imported from Outline on ${date}: ${plan.pages} pages.` }],
               },
             ])
-          : node.body?.((key) => byKey.get(key), api.url, degraded);
+          : node.body?.({ page: (key) => byKey.get(key), url: api.url, file: (p) => files.get(p), degraded });
       if (json) {
         const out = encode(schema, json);
         if (out.plain) plain++;
@@ -130,5 +184,13 @@ export async function runImport(
     }
     progress({ phase: 'content', done: i + 1, total: flat.length });
   }
-  return { root: ids[0], pages: flat.length - 1, failed, degraded, plain };
+  return {
+    root: ids[0],
+    pages: flat.length - 1,
+    files: files.size,
+    filesFailed,
+    failed,
+    degraded,
+    plain,
+  };
 }

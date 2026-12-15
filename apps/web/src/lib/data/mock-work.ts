@@ -1128,6 +1128,11 @@ export class WorkMock {
       }
       case 'imports:content':
         return this.importContent(a.page as string, a.update as Bytes | undefined);
+      case 'imports:uploadUrls': {
+        const count = Number(a.count);
+        if (!(count >= 1 && count <= 50)) fail('Ask for 1 to 50 upload URLs at a time');
+        return Array.from({ length: count }, () => 'mock://upload');
+      }
       case 'pages:update': {
         const p = this.page(a.page as string);
         if (typeof a.title === 'string')

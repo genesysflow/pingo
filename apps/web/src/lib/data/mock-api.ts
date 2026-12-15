@@ -97,6 +97,7 @@ export const api = {
     content: a<{ page: string; update?: { $bytes: string } | null; file?: string | null }, null>(
       'imports:content',
     ),
+    uploadUrls: m<{ space: string; count: number }, string[]>('imports:uploadUrls'),
   },
   reactions: { toggle: m<{ message: string; emoji: string }>('reactions:toggle') },
   typing: {

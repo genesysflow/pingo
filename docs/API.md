@@ -175,6 +175,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | docs | `taskPages` | query | `task` | `PageSummary[]` (the task's "Referenced in" pages: readable pages with a chip for it; needs VIEW on the task) |
 | imports | `pages` | mutation | `space, items: NewPage[] /* { title, icon?, parent?, within? } */` | `Id<"pages">[]` in item order (for importers: EDIT_WORK; ≤ 100 per call (`too_many`), the space stays ≤ 1000 pages (`too_many_pages`); each item nests under an existing `parent` page or, by `within`, an earlier item of the batch (`invalid_parent`), appended after its last sibling and taking its parent's room; titles are cut to 120 characters and an icon that isn't one emoji is dropped; ≤ 32 levels; rate-limited separately from `create`) |
 | imports | `content` | action | `page, update? /* Bytes: one Yjs update of the whole document, field "default" */, file? /* an upload of the same bytes, for documents too big to send inline */` | `null` (EDIT_WORK on the page, which must have no content yet (`not_empty`); the server reads search text and refs from the bytes and refuses what it can't decode (`invalid_update`); ≤ 16 MiB (`too_large`); an upload must be the caller's (`forbidden`). The web app converts Outline exports with the page editor's schema and calls this once per page) |
+| imports | `uploadUrls` | mutation | `space, count` | `string[]` (`count` one-use upload URLs, each good for an hour, for an import's images and attachments: EDIT_WORK; 1–50 per call (`too_many`); rate-limited to 20 calls a minute, separately from `files.generateUploadUrl`) |
 | search | `all` | query | `space, text` | `{ messages: MessageView[], tasks: TaskHit[], pages: PageHit[] }` (`messages.search`, `tasks.search` and `docs.search` in one call, each with its own limits and access filtering; for the palette) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
@@ -194,6 +195,12 @@ The editor binds the Yjs XML fragment `default` (TipTap's Collaboration default)
 notice if they can open the page, named after the flush's first author.
 Their `label` goes into the page's search text, so it holds only what every reader of the page may see: a task's
 key, never its title, and nothing for a page link.
+
+Images and files are block nodes holding a stored file's id, never a URL: `image` (`file`, `name`, `alt`, `size`)
+and `file` (`file`, `name`, `size`, `type`). Clients upload with `files.generateUploadUrl` (or `imports.uploadUrls`)
+and show `/api/storage/<file>` on the server they talk to. The server puts an image's `alt` (else its `name`) and a
+file's `name` into the page's search text, and indexes no refs: as with chat attachments, the storage URL is a
+capability, so anyone with a file's link can open it, and a file outlives the page it was in.
 
 - Edits live in the server's memory and are written at most once per page every 10 s, plus once when the last
   editor leaves and on shutdown. Clients keep their own copy and resync on reconnect, so a crash loses nothing
