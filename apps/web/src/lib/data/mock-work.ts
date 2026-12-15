@@ -396,11 +396,19 @@ export class WorkMock {
           .toLowerCase();
         if (!q) return [];
         const n = Number(q.split('-').at(-1));
+        // As the server's full-text search: every word matches a word of the title, the last as a prefix.
+        const terms = q.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+        const matchesTitle = (title: string) => {
+          const words = title.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+          return (
+            terms.length > 0 &&
+            terms.every((term, i) =>
+              words.some((w) => (i === terms.length - 1 ? w.startsWith(term) : w === term)),
+            )
+          );
+        };
         return this.tasks
-          .filter(
-            (t) =>
-              t.space === a.space && !t.archived && (t.number === n || t.title.toLowerCase().includes(q)),
-          )
+          .filter((t) => t.space === a.space && !t.archived && (t.number === n || matchesTitle(t.title)))
           .filter((t) => this.boards.some((b) => b._id === t.board && !b.archived))
           .sort((x, y) => Number(y.number === n) - Number(x.number === n))
           .slice(0, 20)
@@ -426,7 +434,10 @@ export class WorkMock {
       }
       case 'views:list':
         this.board(a.board as string);
-        return this.views.filter((v) => v.board === a.board);
+        // Tab order as on the server: shared views, then the caller's own.
+        return this.views
+          .filter((v) => v.board === a.board)
+          .sort((x, y) => Number(y.shared) - Number(x.shared));
     }
     return fail(`Unknown mock query: ${path}`);
   }

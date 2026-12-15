@@ -220,10 +220,15 @@
   $effect(() => {
     if (!admitted || !spaces.data) return;
     if (!spaces.data.some((s) => s._id === space)) {
-      space = spaces.data[0]?._id ?? '';
+      // Task links may name the space by slug (`/s/fieldwork/t/FW-12`).
+      space = spaces.data.find((s) => s.slug === space)?._id ?? spaces.data[0]?._id ?? '';
       roomId = '';
     }
-    if (view === 'chat' && space && !roomId && rooms.data?.length) navigate(rooms.data[0]._id);
+    if (view === 'chat' && space && !roomId && rooms.data?.length) {
+      // A board, My work or a task link has no room in its URL: pick one for the header without leaving it.
+      if (workUi.view || workUi.peek) roomId = rooms.data[0]._id;
+      else navigate(rooms.data[0]._id);
+    }
   });
   $effect(() => {
     if (admitted) void heartbeat().catch((e) => notice(errorMessage(e)));

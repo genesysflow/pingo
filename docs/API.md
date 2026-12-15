@@ -136,8 +136,8 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |
 | tasks | `discussion` | mutation | `task` | `Id<"rooms">` (the task's comment room, created on first call; needs SEND. Comments notify the task's creator and assignees as `reply` items) |
 | tasks | `references` | query | `task` | `TaskReference[]` ("Referenced in": readable messages linking the task, newest first, ≤ 20) |
-| views | `list` | query | `board` | `ViewInfo[]` (shared views plus the caller's own, tab order) |
-| views | `save` | mutation | `board, view?, name, shared, layout, group, mine, assignee?, priorities, label?` | `Id<"task_views">` (creates, or replaces `view`; personal: EDIT_WORK; shared, or changing a shared one: the board's creator or MANAGE_WORK; ≤ 50 per board and person) |
+| views | `list` | query | `board` | `ViewInfo[]` (tab order: shared views, then the caller's own) |
+| views | `save` | mutation | `board, view?, name, shared, layout, group, mine, assignee?, priorities, label?` | `Id<"task_views">` (creates, or replaces `view`; personal: EDIT_WORK; shared, or changing a shared one: the board's creator or MANAGE_WORK; ≤ 50 shared per board, ≤ 50 personal per board and person) |
 | views | `remove` | mutation | `view` | `null` (same rule as `save`) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |

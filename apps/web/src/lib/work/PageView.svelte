@@ -239,7 +239,8 @@
           onBubble: (at) => (bubble = at),
         });
         if (focusWanted) ed.editor.commands.focus('start');
-        else if (page.title) ed.editor.commands.focus('end');
+        // Never steal focus from the title while someone is still typing it.
+        else if (page.title && document.activeElement !== titleInput) ed.editor.commands.focus('end');
       })
       .catch((e) => (loadError = String(e)));
     if (page && !page.title) titleInput?.focus();

@@ -511,9 +511,13 @@ and met.
   multi-select (`x`, Shift/Ctrl-click) with bulk edits, undo (`Ctrl+Z`); Room Board tab, Boards in the
   sidebar, My work; chips from `MessageView.links`, "Create task" on messages, `/task` and `#` links in the
   composer, task links that open the peek; task comments in the inbox; demo mode on the same API shapes.
-- Verified: `cargo test -p pingo-server` (68 tests, 13 for work), clippy clean; `bun run test` (93),
-  `bun run check`; mock e2e (`tests/e2e/work.spec.ts`, 10 journeys) and a real-server e2e
-  (`tests/e2e/real/work.spec.ts`). The migration ran on a copy of a v0.1.7 data dir seeded by v0.1.7's
+- Verified: `cargo test -p pingo-server` (69 tests, 14 for work; 76 with `--features work-spike`), clippy
+  clean; `bun run test` (93), `bun run check`; the full mock e2e (28, 10 of them work journeys in
+  `tests/e2e/work.spec.ts`) and the full real-server e2e (11, with `tests/e2e/real/work.spec.ts` covering a
+  board, drag and reload, live updates for a second user, a task from a message and its chip, assign,
+  comment, My work, the inbox, `/task`, `#` links, and reloading board, My work and task URLs). Server tests
+  cover access per board, task links that never leak a message the reader can't see, bulk edits, and
+  personal vs shared views. The migration ran on a copy of a v0.1.7 data dir seeded by v0.1.7's
   `dev:seed`: `@everyone` went from 483 to 1507 (EDIT_WORK added, nothing else), old messages still read,
   boards and tasks work, and a restart doesn't rerun it. That check was manual; it isn't in CI.
 - Bundle: the chat route's main chunk grew 4.7 KB gzip (chips, "Create task", composer `/task` and `#`,
@@ -523,7 +527,10 @@ and met.
 - Not built yet: private individual tasks (§3.1, deferred); inline quick-add tokens (`@ada !high due:fri`);
   dropping a card on a sidebar room or person; subtasks UI; cards past the first 200 per column; a default
   board for new spaces; `boards.restore`; live board presence (W2, needs `/live`); the editor's chips and
-  board embeds still run on the docs prototype in demo mode only.
+  board embeds still run on the docs prototype in demo mode only; no UI grants `MANAGE_WORK` yet (only the
+  space owner has it); the peek of a board card isn't in the URL (`/t/KEY` links are).
+- Known wrinkle: clients built before W1 count task comments in the inbox badge but can't list them,
+  because `inbox.count` counts every pending item while `inbox.list` hides them without `includeWork`.
 - Not measured: the §1 fluid criteria (drag-to-confirmed latency, rerun counts per move). RxFerrix keeps
   query read sets internal, so per-column reruns are correct by construction but unmeasured.
 

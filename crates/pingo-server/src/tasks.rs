@@ -544,9 +544,11 @@ pub async fn create(
         ));
     }
     if let Some(m) = source_message {
+        // Only a message the creator can read; a DM may feed any board, a room or comment only its own space.
+        // Whoever can't read the source never sees it in "Referenced in" (`references` checks each message).
         let m = get_message(&ctx.db, m, user).await?;
         let room = ctx.db.get(m.room).await?;
-        if room.and_then(|r| r.space) != Some(b.space) {
+        if !room.is_some_and(|r| r.kind == RoomKind::Dm || room_space(&r) == Some(b.space)) {
             return Err(user_error("not_found", "That message isn't in this space"));
         }
     }
@@ -991,6 +993,11 @@ pub async fn moveMany(
         }
     }
     for t in &all {
+        // Read again: the move above changed its column, which decides whether a new assignee row is open.
+        let Some(t) = ctx.db.get(t.id).await? else {
+            continue;
+        };
+        let t = &t;
         if let Some(p) = priority
             && p != t.priority
         {

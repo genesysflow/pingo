@@ -3,6 +3,8 @@
 //!
 //! A view is personal (only its owner sees it; `EDIT_WORK` is enough) or shared with everyone who can read
 //! the board (the board's creator or `MANAGE_WORK`, like the board's own settings).
+// `by_board_owner_rank` covers an `Option` column, and the generated index type trips this lint.
+#![allow(clippy::type_complexity)]
 use crate::boards::{Board, require_board, require_manage};
 use crate::model::*;
 use crate::rank::between;
@@ -26,7 +28,7 @@ pub enum ViewGroup {
 }
 
 #[table(name = "task_views")]
-#[index(by_board_rank = [board, rank])]
+#[index(by_board_owner_rank = [board, owner, rank])]
 pub struct TaskView {
     pub board: Id<Board>,
     /// `None`: shared with everyone who can read the board.
@@ -66,7 +68,7 @@ pub struct ViewInfo {
     pub can_edit: bool,
 }
 
-/// Views per board one person sees (their own plus the shared ones): plenty for tabs.
+/// Shared views per board, and personal views per board and person: plenty for tabs.
 const MAX_VIEWS: usize = 50;
 
 fn info(v: &Doc<TaskView>, can_edit: bool) -> ViewInfo {
@@ -85,19 +87,28 @@ fn info(v: &Doc<TaskView>, can_edit: bool) -> ViewInfo {
     }
 }
 
+/// Shared views, then the caller's own: two narrow reads, so someone else saving a personal view doesn't
+/// rerun this list.
 async fn visible(
     db: &rxferrix::QueryDb,
     board: Id<Board>,
     user: Id<User>,
 ) -> Result<Vec<Doc<TaskView>>> {
-    db.query::<TaskView>()
-        .with_index(TaskView::by_board_rank, |q| q.eq(TaskView::board, board))
-        .filter(move |v| v.owner.is_none_or(|o| o == user))
-        .take(MAX_VIEWS * 2)
-        .await
+    let mut out = Vec::new();
+    for owner in [None, Some(user)] {
+        out.extend(
+            db.query::<TaskView>()
+                .with_index(TaskView::by_board_owner_rank, |q| {
+                    q.eq(TaskView::board, board).eq(TaskView::owner, owner)
+                })
+                .take(MAX_VIEWS)
+                .await?,
+        );
+    }
+    Ok(out)
 }
 
-/// Views of a board: shared ones and the caller's own, in tab order.
+/// Views of a board in tab order: the shared ones, then the caller's own.
 #[query]
 pub async fn list(ctx: &QueryCtx, board: Id<Board>) -> Result<Vec<ViewInfo>> {
     let user = ctx.auth.require_user()?;
@@ -185,11 +196,15 @@ pub async fn save(
         }
         None => {
             let all = visible(&ctx.db, board, user).await?;
-            if all.len() >= MAX_VIEWS {
+            if all.iter().filter(|v| v.owner == owner).count() >= MAX_VIEWS {
                 return Err(user_error("too_large", "A board has at most 50 views"));
             }
-            let rank = between(all.last().map(|v| v.rank.as_str()), None)
-                .ok_or_else(|| user_error("stale_rank", "Try again"))?;
+            let last = all
+                .iter()
+                .filter(|v| v.owner == owner)
+                .map(|v| v.rank.as_str())
+                .max();
+            let rank = between(last, None).ok_or_else(|| user_error("stale_rank", "Try again"))?;
             Ok(ctx.db.insert(fields(rank)).await?)
         }
     }

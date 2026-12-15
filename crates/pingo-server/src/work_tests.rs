@@ -858,6 +858,32 @@ async fn bulk_edits_keep_order_and_stay_on_one_board() {
             .unwrap()
             .is_empty()
     );
+    // Moving to a closed column and assigning in one call: the new assignee row starts closed.
+    let mine_ids = || {
+        let bob = f.t.as_user(f.bob);
+        async move {
+            bob.query::<tasks::mine>(())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|h| h.card.id)
+                .collect::<Vec<_>>()
+        }
+    };
+    bulk(vec![ids[2]], Some(todo), None, None, None)
+        .await
+        .unwrap();
+    bulk(vec![ids[2]], Some(done), None, Some(f.bob), None)
+        .await
+        .unwrap();
+    assert!(mine_ids().await.is_empty());
+    bulk(vec![ids[2]], Some(todo), None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(mine_ids().await, [ids[2]]);
+    bulk(vec![ids[2]], Some(done), None, None, None)
+        .await
+        .unwrap();
     // One board per call, a column of that board, at most 100 tasks.
     let other = board(&f, f.ann, "Releases", None).await;
     let far = task(&f, f.ann, &other, "Elsewhere").await.id;
@@ -931,8 +957,8 @@ async fn views_are_personal_or_shared_by_board_managers() {
     assert_eq!(
         view_names(&f, &b, f.ann).await,
         [
-            ("Ann's bugs".into(), false, true),
-            ("Team".into(), true, true)
+            ("Team".into(), true, true),
+            ("Ann's bugs".into(), false, true)
         ]
     );
     assert_eq!(
@@ -945,7 +971,7 @@ async fn views_are_personal_or_shared_by_board_managers() {
             .await
             .unwrap();
     assert_eq!(
-        (v[0].priorities.clone(), v[0].label.as_deref(), v[0].mine),
+        (v[1].priorities.clone(), v[1].label.as_deref(), v[1].mine),
         (vec![Priority::High, Priority::Urgent], Some("bug"), true)
     );
     // Bob has EDIT_WORK but doesn't manage Ann's board: no shared views, and Ann's own are out of reach.
@@ -972,4 +998,89 @@ async fn views_are_personal_or_shared_by_board_managers() {
     // Eve isn't in the space at all.
     let err = f.t.as_user(f.eve).query::<views::list>((b.board.id,)).await;
     assert_eq!(code(err.unwrap_err()), "forbidden");
+}
+
+#[tokio::test]
+async fn tasks_from_messages_never_leak_the_message() {
+    let f = fixture().await;
+    let b = board(&f, f.ann, "Design", None).await;
+    // Eve joins the space too, but not Ann and Bob's DM or Ann's private room.
+    let invite =
+        f.t.as_user(f.ann)
+            .mutation::<invites::create>((f.space, None, None))
+            .await
+            .unwrap();
+    f.t.as_user(f.eve)
+        .mutation::<invites::accept>((invite,))
+        .await
+        .unwrap();
+    let dm =
+        f.t.as_user(f.bob)
+            .mutation::<dms::open>((f.ann,))
+            .await
+            .unwrap();
+    let ask =
+        f.t.as_user(f.bob)
+            .mutation::<messages::send>((dm, "Could you redo the invite email?".into(), None, None))
+            .await
+            .unwrap();
+    let create = |who: Id<User>, source: Id<Message>| {
+        let user = f.t.as_user(who);
+        async move {
+            user.mutation::<tasks::create>((
+                b.board.id,
+                "Redo the invite email".into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(source),
+            ))
+            .await
+        }
+    };
+    // From a DM: fine for its members; the reference shows only to them.
+    let made = create(f.ann, ask).await.unwrap();
+    let refs = |who: Id<User>| {
+        let user = f.t.as_user(who);
+        async move {
+            user.query::<tasks::references>((made.id,))
+                .await
+                .unwrap()
+                .len()
+        }
+    };
+    assert_eq!(
+        (refs(f.ann).await, refs(f.bob).await, refs(f.eve).await),
+        (1, 1, 0)
+    );
+    // Eve can't turn a message she can't read into a task.
+    assert_eq!(code(create(f.eve, ask).await.unwrap_err()), "forbidden");
+    let secret = private_room(&f).await;
+    let hidden =
+        f.t.as_user(f.ann)
+            .mutation::<messages::send>((secret, "Budget numbers".into(), None, None))
+            .await
+            .unwrap();
+    assert_eq!(code(create(f.bob, hidden).await.unwrap_err()), "forbidden");
+    // A message from another space doesn't feed this board.
+    let elsewhere =
+        f.t.as_user(f.ann)
+            .mutation::<spaces::create>(("Elsewhere".into(), None))
+            .await
+            .unwrap();
+    let far_room =
+        f.t.as_user(f.ann)
+            .query::<rooms::list>((elsewhere,))
+            .await
+            .unwrap()[0]
+            .id;
+    let far =
+        f.t.as_user(f.ann)
+            .mutation::<messages::send>((far_room, "Over here".into(), None, None))
+            .await
+            .unwrap();
+    assert_eq!(code(create(f.ann, far).await.unwrap_err()), "not_found");
 }

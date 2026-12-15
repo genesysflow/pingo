@@ -128,7 +128,7 @@ export const api = {
     start: makeFunctionReference<"mutation", { room: Id<"rooms">, }, null>("mutation", "typing:start"),
   },
   views: {
-    /** Views of a board: shared ones and the caller's own, in tab order. */
+    /** Views of a board in tab order: the shared ones, then the caller's own. */
     list: makeFunctionReference<"query", { board: Id<"boards">, }, Array<ViewInfo>>("query", "views:list"),
     remove: makeFunctionReference<"mutation", { view: Id<"task_views">, }, null>("mutation", "views:remove"),
     /** Creates a view (`view` empty) or replaces one. `shared` needs the board's creator or `MANAGE_WORK`. */

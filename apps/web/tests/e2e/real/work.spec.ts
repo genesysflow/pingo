@@ -86,6 +86,45 @@ test('boards and tasks on the real server: create, drag, task from a message, ch
     ).toContainText('Can you take this one?');
     // Seeing the comment in the peek clears it from the inbox, as reading a thread does.
     await expect(bob.getByRole('button', { name: 'Inbox', exact: true }).locator('.count')).toHaveCount(0);
+    // `/task` and `#` against the real search; a link chip opens the peek.
+    await alice.getByRole('button', { name: 'Close task' }).click();
+    const input = alice.getByRole('textbox', { name: 'Message general', exact: true });
+    await input.fill('/task Ship the screenshots');
+    await input.press('Enter');
+    await expect(
+      alice
+        .getByRole('article')
+        .filter({ hasText: /^.*Created [A-Z0-9]+-3/ })
+        .locator('.work-chip'),
+    ).toContainText('Ship the screenshots');
+    await input.fill('Before that, #screen');
+    await expect(alice.getByRole('listbox', { name: 'Suggestions' })).toContainText(
+      'We should add screenshots.',
+    );
+    await alice.getByRole('option', { name: /We should add screenshots/ }).click();
+    await input.press('Enter');
+    const linked = alice.getByRole('article').filter({ hasText: 'Before that' });
+    await expect(linked.locator('.work-chip')).toContainText('We should add screenshots.');
+
+    // Work URLs have no room in them: a reload stays on the board, My work, or the task.
+    const space = new URL(alice.url()).pathname.split('/')[2];
+    const key = (await linked.locator('.work-chip-key').textContent())!.trim();
+    await alice
+      .getByRole('navigation', { name: 'Boards' })
+      .getByRole('button', { name: /general/ })
+      .click();
+    await expect(alice).toHaveURL(new RegExp(`/s/${space}/b/`));
+    await alice.reload();
+    await expect(alice.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+    await expect(alice).toHaveURL(new RegExp(`/s/${space}/b/`));
+    await alice.goto(`/s/${space}/my-work`);
+    await expect(alice.getByRole('heading', { name: 'My work', level: 1 })).toBeVisible();
+    await expect(alice).toHaveURL(new RegExp(`/s/${space}/my-work$`));
+    await alice.goto(`/s/${space}/t/${key}`);
+    await expect(
+      alice.getByRole('complementary', { name: `Task ${key}` }).getByRole('textbox', { name: 'Task title' }),
+    ).toHaveValue('We should add screenshots.');
+    await expect(alice).toHaveURL(new RegExp(`/t/${key}$`));
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
