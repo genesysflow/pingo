@@ -266,6 +266,15 @@ export type MessageView = {
   pages?: Array<PageLink>,
 };
 
+export type NewPage = {
+  title: string,
+  icon?: string,
+  /** An existing page to nest under. */
+  parent?: Id<"pages">,
+  /** Or an earlier page of the same batch, by its index. */
+  within?: number,
+};
+
 export type NoticeKind = "assigned" | "dueSoon" | "mentionedInPage";
 
 export type NoticePage = { _id: Id<"pages">, title: string, icon?: string, };

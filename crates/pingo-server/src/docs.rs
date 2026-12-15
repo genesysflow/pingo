@@ -103,7 +103,7 @@ fn parse_page(page: &str) -> Result<Id<Page>> {
 fn gone() -> Error {
     user_error("not_found", "Page no longer exists")
 }
-async fn live_page(db: &rxferrix::QueryDb, page: Id<Page>) -> Result<Doc<Page>> {
+pub(crate) async fn live_page(db: &rxferrix::QueryDb, page: Id<Page>) -> Result<Doc<Page>> {
     db.get(page).await?.filter(|p| !p.archived).ok_or_else(gone)
 }
 
@@ -173,7 +173,10 @@ pub async fn stored(ctx: &QueryCtx, page: Id<Page>) -> Result<Stored> {
     })
 }
 
-async fn snapshot(db: &rxferrix::QueryDb, page: Id<Page>) -> Result<Option<Doc<PageSnapshot>>> {
+pub(crate) async fn snapshot(
+    db: &rxferrix::QueryDb,
+    page: Id<Page>,
+) -> Result<Option<Doc<PageSnapshot>>> {
     db.query::<PageSnapshot>()
         .with_index(PageSnapshot::by_page, |q| q.eq(PageSnapshot::page, page))
         .first()
@@ -304,7 +307,7 @@ fn search_text(title: &str, body: &str) -> String {
     text
 }
 
-async fn write_text(
+pub(crate) async fn write_text(
     ctx: &MutationCtx,
     page: Id<Page>,
     space: Id<Space>,
@@ -350,7 +353,7 @@ pub async fn retitle(
 
 /// Replaces the page's `link` refs with what the document points at now: tasks, pages and boards of the
 /// same space that exist. Skips no-op writes.
-async fn index_refs(
+pub(crate) async fn index_refs(
     ctx: &MutationCtx,
     p: &Doc<Page>,
     keys: &[String],

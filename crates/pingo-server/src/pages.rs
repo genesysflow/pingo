@@ -37,7 +37,7 @@ pub const COVERS: [&str; 5] = ["sunset", "sky", "mint", "rose", "ocean"];
 /// The tree reads at most this many pages of a space, and a subtree change touches at most this many.
 pub const MAX_PAGES: usize = 1000;
 /// Deeper nesting is refused, which also bounds the walk that stops a page moving under itself.
-const MAX_DEPTH: usize = 32;
+pub(crate) const MAX_DEPTH: usize = 32;
 
 #[object]
 #[derive(Clone, Debug)]
@@ -86,7 +86,7 @@ pub fn summary(p: &Doc<Page>) -> PageSummary {
     }
 }
 
-fn valid_title(title: &str) -> Result<String> {
+pub(crate) fn valid_title(title: &str) -> Result<String> {
     let title: String = title
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -101,7 +101,7 @@ fn valid_title(title: &str) -> Result<String> {
     Ok(title.into())
 }
 /// `""` clears the icon.
-fn valid_icon(icon: &str) -> Result<Option<String>> {
+pub(crate) fn valid_icon(icon: &str) -> Result<Option<String>> {
     let icon = icon.trim();
     if icon.is_empty() {
         return Ok(None);
@@ -216,7 +216,11 @@ async fn descendants(db: &QueryDb, root: Id<Page>) -> Result<Vec<Doc<Page>>> {
 }
 
 /// How deep `page` sits (a top-level page is 1), and whether `needle` is among its ancestors (or itself).
-async fn ancestry(db: &QueryDb, page: Id<Page>, needle: Id<Page>) -> Result<(usize, bool)> {
+pub(crate) async fn ancestry(
+    db: &QueryDb,
+    page: Id<Page>,
+    needle: Id<Page>,
+) -> Result<(usize, bool)> {
     let mut depth = 0;
     let mut at = Some(page);
     while let Some(id) = at {
@@ -232,7 +236,7 @@ async fn ancestry(db: &QueryDb, page: Id<Page>, needle: Id<Page>) -> Result<(usi
     Ok((depth, false))
 }
 
-async fn last_sibling(
+pub(crate) async fn last_sibling(
     db: &QueryDb,
     space: Id<Space>,
     parent: Option<Id<Page>>,
