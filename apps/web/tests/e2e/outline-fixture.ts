@@ -1,0 +1,62 @@
+// A small Outline JSON export, built the way Outline writes one: metadata.json plus one file per collection.
+import { strToU8, zipSync } from 'fflate';
+
+const t = (text: string, marks?: unknown[]) => ({ type: 'text', text, ...(marks ? { marks } : {}) });
+const p = (...content: unknown[]) => ({ type: 'paragraph', content });
+
+export function outlineExport(): Buffer {
+  const collection = {
+    collection: {
+      id: 'col-1',
+      name: 'Engineering',
+      icon: '🛠️',
+      documentStructure: [
+        { id: 'doc-arch', children: [{ id: 'doc-storage', children: [] }] },
+        { id: 'doc-onboard', children: [] },
+      ],
+    },
+    documents: {
+      'doc-arch': {
+        id: 'doc-arch',
+        urlId: 'Arch01',
+        title: 'Architecture',
+        data: {
+          type: 'doc',
+          content: [
+            { type: 'heading', attrs: { level: 2 }, content: [t('Overview')] },
+            p(t('Start with '), t('onboarding', [{ type: 'link', attrs: { href: '/doc/onboarding-Onb01' } }])),
+            {
+              type: 'checkbox_list',
+              content: [
+                { type: 'checkbox_item', attrs: { checked: true }, content: [p(t('Pick a database'))] },
+                { type: 'checkbox_item', attrs: { checked: false }, content: [p(t('Write the quokka spec'))] },
+              ],
+            },
+            { type: 'container_notice', attrs: { style: 'warning' }, content: [p(t('Mind the migrations'))] },
+          ],
+        },
+      },
+      'doc-storage': {
+        id: 'doc-storage',
+        urlId: 'Sto01',
+        title: 'Storage',
+        parentDocumentId: 'doc-arch',
+        data: { type: 'doc', content: [p(t('Blobs live in object storage.'))] },
+      },
+      'doc-onboard': {
+        id: 'doc-onboard',
+        urlId: 'Onb01',
+        title: 'Onboarding',
+        icon: '🎉',
+        data: { type: 'doc', content: [p(t('Welcome aboard.'))] },
+      },
+    },
+    attachments: {},
+  };
+  return Buffer.from(
+    zipSync({
+      'metadata.json': strToU8(JSON.stringify({ exportVersion: 1, version: '0.80.0' })),
+      'Engineering.json': strToU8(JSON.stringify(collection)),
+    }),
+  );
+}

@@ -68,6 +68,15 @@
       notice(errorMessage(e));
     }
   }
+  // The importer (zip reader, converters, the page schema) loads only when asked for.
+  let importer = $state<Promise<typeof import('./outline/OutlineImport.svelte')> | null>(null);
+  function openImport() {
+    importer = import('./outline/OutlineImport.svelte');
+    importer.catch((e) => {
+      importer = null;
+      notice(errorMessage(e));
+    });
+  }
   async function newPage(parent?: string) {
     try {
       const id = await createPage({ space, parent, title: '' });
@@ -181,10 +190,22 @@
     >{/each}
 </nav>
 <div class="section-label">
-  <span>Docs</span><button aria-label="New page" title="New page" onclick={() => newPage()}
-    ><Icon name="plus" size={14} /></button
+  <span>Docs</span><span class="section-actions"
+    ><button aria-label="Import from Outline" title="Import from Outline" onclick={openImport}
+      ><Icon name="upload" size={14} /></button
+    ><button aria-label="New page" title="New page" onclick={() => newPage()}
+      ><Icon name="plus" size={14} /></button
+    ></span
   >
 </div>
+{#if importer}{#await importer then I}<I.default
+      {space}
+      close={() => (importer = null)}
+      opened={(id: string) => {
+        open.add(id);
+        go({ kind: 'page', id });
+      }}
+    />{/await}{/if}
 <nav class="room-list doc-tree" aria-label="Docs">
   {@render tree('', 0)}
 </nav>
@@ -219,6 +240,10 @@
 {/snippet}
 
 <style>
+  .section-actions {
+    display: flex;
+    gap: 2px;
+  }
   .my-work-count {
     margin-left: auto;
     flex-shrink: 0;

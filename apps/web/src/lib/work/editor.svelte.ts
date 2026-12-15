@@ -2,7 +2,7 @@
 // or in demo mode kept in memory (one doc per page, so leaving a page and coming back keeps its text).
 // Notion-style pieces live here: the `/`, `#` and `[[` menus (a plugin that keeps focus in the editor),
 // block operations for the drag handle, and live embeds for tasks, pages and boards.
-import { Editor, Node, mergeAttributes, type JSONContent } from '@tiptap/core';
+import { Editor, Node, getSchema, mergeAttributes, type JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
@@ -314,12 +314,34 @@ function menuPlugin(
  *  page was removed and `denied` when access was lost (both final). Demo mode is always `live`. */
 export type LiveStatus = 'connecting' | 'live' | 'readonly' | 'offline' | 'gone' | 'denied';
 
+/** Everything that shapes a page's document (nodes and marks), shared by the editor and by importers, so an
+ *  imported document always fits the schema the editor opens it with. */
+function documentExtensions(chips: ChipSource, context: Map<unknown, unknown>) {
+  return [
+    StarterKit.configure({ undoRedo: false, link: { openOnClick: false } }),
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    Details.configure({ persist: true, HTMLAttributes: { class: 'toggle' } }),
+    DetailsSummary,
+    DetailsContent,
+    Callout,
+    taskRef(chips),
+    pageRef(chips),
+    mention,
+    boardEmbed(context),
+  ];
+}
+/** The page schema without an editor. Node views are never built from it, so the chips need no data source. */
+export function pageSchema() {
+  return getSchema(documentExtensions({} as ChipSource, new Map()));
+}
+
 export interface PageEditorOptions {
   element: HTMLElement;
   page: string;
   /** The server over /live (`ticket` is asked before every connect), or in demo mode a local doc. */
   source:
-    { kind: 'live'; url: string; ticket: () => Promise<LiveTicket> } | { kind: 'local'; initial?: string };
+    { kind: 'live'; url: string; ticket: () => Promise<LiveTicket> } | { kind: 'local'; initial?: string | JSONContent };
   /** HTML for a page this client just created (meeting notes): used once, if the doc is still empty after sync. */
   seed?: string;
   /** Page links to append once synced: subpages made from the tree while this page wasn't open. */
@@ -401,13 +423,7 @@ export function startPageEditor(o: PageEditorOptions) {
     // Nothing is editable until the server says this user may write.
     editable: local,
     extensions: [
-      StarterKit.configure({ undoRedo: false, link: { openOnClick: false } }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      Details.configure({ persist: true, HTMLAttributes: { class: 'toggle' } }),
-      DetailsSummary,
-      DetailsContent,
-      Callout,
+      ...documentExtensions(o.chips, o.context),
       Placeholder.configure({
         includeChildren: true,
         placeholder: ({ node }) =>
@@ -419,10 +435,6 @@ export function startPageEditor(o: PageEditorOptions) {
       }),
       Collaboration.configure({ document: doc }),
       ...(provider ? [CollaborationCaret.configure({ provider, user: o.user })] : []),
-      taskRef(o.chips),
-      pageRef(o.chips),
-      mention,
-      boardEmbed(o.context),
     ],
     editorProps: { attributes: { 'aria-label': 'Page content', class: 'page-prose' } },
     onCreate: ({ editor }) => {

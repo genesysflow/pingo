@@ -1,0 +1,111 @@
+// Runs an import plan against the server in two passes: the whole page tree first (in batches, under one new
+// root page, so a bad import is one delete), then each page's document, because links between documents need
+// the new pages' ids. A page that fails is reported and the rest carry on.
+import type { JSONContent } from '@tiptap/core';
+import type { Schema } from '@tiptap/pm/model';
+import { prosemirrorJSONToYDoc } from '@tiptap/y-tiptap';
+import * as Y from 'yjs';
+import { doc, noneDegraded, textOnly, type Degraded } from './convert';
+import type { ImportNode, ImportPlan } from './reader';
+
+export interface NewPageItem {
+  title: string;
+  icon?: string;
+  parent?: string;
+  within?: number;
+}
+export interface ImportBackend {
+  /** `imports.pages`: at most `BATCH` items, returning their ids in order. */
+  createPages(items: NewPageItem[]): Promise<string[]>;
+  /** `imports.content` for one page. */
+  seed(page: string, update: Uint8Array): Promise<void>;
+  url(page: string): string;
+}
+export interface Progress {
+  phase: 'pages' | 'content';
+  done: number;
+  total: number;
+}
+export interface ImportResult {
+  root: string;
+  pages: number;
+  failed: { title: string; error: string }[];
+  degraded: Degraded;
+  /** Documents that didn't fit the page schema even after conversion, imported as plain text. */
+  plain: number;
+}
+
+export const BATCH = 100;
+/** The field the page editor binds its document to (pingo-live's `FIELD`). */
+const FIELD = 'default';
+
+/** The Yjs update a page editor would have written for `json`, or plain text if it doesn't fit the schema. */
+export function encode(schema: Schema, json: JSONContent): { update: Uint8Array; plain: boolean } {
+  let plain = false;
+  try {
+    schema.nodeFromJSON(json).check();
+  } catch {
+    json = textOnly(json);
+    plain = true;
+  }
+  return { update: Y.encodeStateAsUpdate(prosemirrorJSONToYDoc(schema, json, FIELD)), plain };
+}
+
+export async function runImport(
+  plan: ImportPlan,
+  rootTitle: string,
+  schema: Schema,
+  api: ImportBackend,
+  progress: (p: Progress) => void = () => {},
+): Promise<ImportResult> {
+  // Pre-order, so every parent comes before its children.
+  const flat: { node: ImportNode; parent: number }[] = [];
+  const visit = (nodes: ImportNode[], parent: number) => {
+    for (const node of nodes) {
+      const at = flat.push({ node, parent }) - 1;
+      visit(node.children, at);
+    }
+  };
+  const root: ImportNode = { key: '', title: rootTitle, icon: '📥', children: plan.roots };
+  visit([root], -1);
+
+  const ids: string[] = [];
+  for (let start = 0; start < flat.length; start += BATCH) {
+    const batch = flat.slice(start, start + BATCH).map(({ node, parent }): NewPageItem => ({
+      title: node.title,
+      ...(node.icon ? { icon: node.icon } : {}),
+      ...(parent < 0 ? {} : parent >= start ? { within: parent - start } : { parent: ids[parent] }),
+    }));
+    ids.push(...(await api.createPages(batch)));
+    progress({ phase: 'pages', done: ids.length, total: flat.length });
+  }
+
+  const byKey = new Map(flat.map((f, i) => [f.node.key, ids[i]]));
+  const degraded = noneDegraded();
+  const failed: ImportResult['failed'] = [];
+  let plain = 0;
+  const date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  for (let i = 0; i < flat.length; i++) {
+    const { node } = flat[i];
+    try {
+      const json =
+        i === 0
+          ? doc([
+              {
+                type: 'paragraph',
+                content: [{ type: 'text', text: `Imported from Outline on ${date}: ${plan.pages} pages.` }],
+              },
+            ])
+          : node.body?.((key) => byKey.get(key), api.url, degraded);
+      if (json) {
+        const out = encode(schema, json);
+        if (out.plain) plain++;
+        await api.seed(ids[i], out.update);
+      }
+    } catch (e) {
+      failed.push({ title: node.title, error: e instanceof Error ? e.message : String(e) });
+    }
+    progress({ phase: 'content', done: i + 1, total: flat.length });
+  }
+  return { root: ids[0], pages: flat.length - 1, failed, degraded, plain };
+}

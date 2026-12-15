@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { signup, createSpace, invite, accept } from './helpers';
+import { outlineExport } from '../outline-fixture';
 
 const prose = (page: Page) => page.getByRole('textbox', { name: 'Page content' });
 const docsNav = (page: Page) => page.getByRole('navigation', { name: 'Docs' });
@@ -206,6 +207,65 @@ test('a checklist becomes real tasks and a board lives inside a page, on the rea
     await input.press('Enter');
     const sent = alice.getByRole('article').filter({ hasText: 'Agenda in Plan' });
     await expect(sent.locator('.work-chip.page')).toContainText('Plan');
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('an Outline export comes in as a page tree with its content, on the real server', async ({ browser }) => {
+  const context = await browser.newContext();
+  const alice = await context.newPage();
+  const errors: string[] = [];
+  alice.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await signup(alice, 'OutlineAlice');
+    await createSpace(alice);
+    await alice.getByRole('button', { name: 'Import from Outline' }).click();
+    const dialog = alice.getByRole('dialog', { name: 'Import from Outline' });
+    await dialog
+      .getByLabel('Outline export')
+      .setInputFiles({ name: 'outline-export.zip', mimeType: 'application/zip', buffer: outlineExport() });
+    await expect(dialog.getByRole('status')).toContainText('4 pages from 1 collection');
+    await dialog.getByRole('button', { name: 'Import 4 pages' }).click();
+    await expect(dialog.getByRole('status')).toContainText('4 pages imported');
+    await dialog.getByRole('button', { name: 'Open the imported pages' }).click();
+    await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Imported from Outline');
+    await expect(prose(alice)).toContainText('Imported from Outline on');
+
+    // The tree keeps Outline's nesting and order.
+    await docsNav(alice).getByRole('button', { name: 'Expand Engineering' }).click();
+    await docsNav(alice).getByRole('button', { name: 'Expand Architecture' }).click();
+    await expect(docsNav(alice).locator('.conversation-name')).toHaveText([
+      'Imported from Outline',
+      'Engineering',
+      'Architecture',
+      'Storage',
+      'Onboarding',
+    ]);
+
+    // Content arrives in the editor's own blocks.
+    await docsNav(alice).locator('.conversation-name', { hasText: /^Architecture$/ }).click();
+    await expect(prose(alice).getByRole('heading', { name: 'Overview' })).toBeVisible();
+    const items = prose(alice).locator('ul[data-type="taskList"] li');
+    await expect(items).toHaveCount(2);
+    await expect(items.first()).toHaveAttribute('data-checked', 'true');
+    await expect(prose(alice).locator('.callout')).toContainText('Mind the migrations');
+    // The link to another document became that page's chip: it opens the page, which lists the source as a
+    // backlink.
+    await prose(alice).locator('.page-chip', { hasText: 'Onboarding' }).click();
+    await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Onboarding');
+    await expect(prose(alice)).toContainText('Welcome aboard.');
+    await alice.getByLabel('Linked from').getByRole('button', { name: /Architecture/ }).click();
+    await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Architecture');
+
+    // It's stored, not just shown: a reload brings it back, and search finds the body text.
+    await alice.reload();
+    await expect(prose(alice)).toContainText('Write the quokka spec');
+    await alice.keyboard.press('Control+k');
+    await alice.getByRole('combobox').fill('quokka');
+    await alice.getByRole('option', { name: /Architecture/ }).click();
+    await expect(alice.getByRole('textbox', { name: 'Page title' })).toHaveValue('Architecture');
     expect(errors).toEqual([]);
   } finally {
     await context.close();
