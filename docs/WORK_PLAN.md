@@ -1,0 +1,582 @@
+# Pingo Work: plan for tasks and docs
+
+> Status: proposal, nothing built. Written against Pingo v0.1.7 (`128b7e2`) and RxFerrix 0.22.0.
+> Companion to `PLAN.md`. Proposed tables and functions here are **not** yet in `docs/API.md` or `pingo-proto`;
+> each phase adds its part to those contracts when it lands.
+
+---
+
+## 1. What we're building
+
+Two new parts of Pingo that feel like one product with chat and calls:
+
+1. **Tasks**: a board like Jira's, but light. No required fields, no modal forms, no ticket ceremony.
+   Cards move live on everyone's screen, and every action works from the keyboard.
+2. **Docs**: pages like Notion's. A nested page tree, a block editor with slash commands, live co-editing with
+   cursors, and embeds of tasks, boards and messages.
+
+**The point is the integration, not the two apps.** A conversation in chat becomes a task in one keystroke.
+A task's discussion is an ordinary Pingo thread, and you can hop into a call on it. Meeting notes start from the
+Call Pill. A doc's checklist line turns into a task. Everything shows where else it's referenced.
+
+**Product pillars, unchanged:** easy to use, fast, one binary to self-host.
+
+### What "fluid" means, measurably
+
+| Promise | Exit criterion |
+|---|---|
+| Creating a task is instant from anywhere | ≤ 2 keystrokes to open quick-add from any view; optimistic card painted in < 100 ms |
+| No forms | Only a title is required. Every other field is edited inline. No full-page modal in the core flows |
+| The board is live | Another person's move animates on your board within 300 ms on a LAN (FLIP animation, no reload) |
+| Big boards stay smooth | 500-card board: first render < 150 ms, drag at 60 fps on a mid-range laptop |
+| Nothing is lost | Every move, status change and delete has an undo toast (and Ctrl+Z) |
+| Co-editing feels local | Keystrokes never wait on the network; remote edits appear in < 300 ms; no lost edits after a server restart |
+| Keyboard-first | Everything on the board and in the editor is reachable without the mouse, and listed in the `?` sheet |
+
+---
+
+## 2. Design principles
+
+1. **Space-level objects, room-level views.** Tasks and pages belong to a space. Either can have a *home room*,
+   and a room shows its own tasks and pages in **Board** and **Docs** tabs next to Chat. Work isn't trapped in
+   one room, but each room has a natural place for it. This extends PLAN.md's "every room is chat + call" idea
+   to "every room is chat + call + work".
+2. **Reuse the five primitives below** instead of building parallel systems for comments, notifications,
+   access and search.
+3. **Follow the RxFerrix rules in AGENTS.md.** Keystrokes, cursors and drag previews never go in the DB. Narrow
+   index reads. No no-op writes. Small documents (warnings above 64 KiB, requests capped at 2 MiB).
+4. **Don't break v0.1.7 installs or older desktop apps.** Changes must be additive. New required fields need
+   migrations, and new values in shapes existing clients read must not crash them (§9).
+
+---
+
+## 3. The integration spine: five shared primitives
+
+These primitives make the two parts one app. Build them first; every feature in §6 sits on them.
+
+### 3.1 Access: no third permission system
+
+- A task or page in a space checks `require_perm(space, …)`.
+- A page or task can be **private** with `participants`, exactly like private rooms. Space owners keep access.
+- A page homed in a private room inherits that room's access through `require_room`.
+- Two new `Perm` bits:
+  - `EDIT_WORK` (bit 10): create and edit tasks and pages.
+  - `MANAGE_WORK` (bit 11): workflow statuses, views shared with everyone, deleting other people's pages and
+    tasks.
+- `DEFAULT_PERMS` gains `EDIT_WORK`. Existing `@everyone` roles don't have the bit, so a migration
+  (`0001_work_perms` on `roles`, the server's first migration) grants it to `@everyone` **only where that role
+  already has `SEND`**. A space that locked `@everyone` down stays locked down. Space owners already hold
+  `Perm::all()`.
+- **Restricted tasks.** A task is *restricted* when it's private or homed in a private room. It carries a
+  denormalized `restricted: bool` (in its indexes, see §4.1). Board columns read the public range, plus the
+  restricted range filtered per card by `participants` or by room access (checked once per distinct room).
+  Aggregate counts cover only public cards, and visible restricted cards are counted on top, so counts never
+  leak. When a room becomes private or public, `rooms.update` re-flags its tasks in batches.
+- Every search and list filters by readability, the way `messages.search` does.
+
+### 3.2 Discussion: comments are Pingo threads
+
+A task or page gets a **discussion room**, created lazily on the first comment:
+
+- It's a normal `Room` row with `kind: Discussion` and `space: None`, plus three new optional fields:
+  `subject_task`, `subject_page` and `subject_space`. These are plain optional ids rather than a data-carrying
+  enum, which keeps them indexable and simple to migrate.
+- `space: None` keeps it out of the `by_space_pos` range, so `rooms.list`, `spaces.list` unread walks and the
+  sidebar never see it.
+- The task or page stores `discussion: Option<Id<Room>>`.
+- **Today `space: None` means "DM", so these existing functions need a change** (checked in code):
+
+  | Function | Change |
+  |---|---|
+  | `model::require_room` | New `Discussion` branch: check access to the subject task or page |
+  | `messages::notify_mentions` | It returns early when `room.space` is `None`; resolve the space through a new `room_space(room)` helper (`space.or(subject_space)`) |
+  | `inbox::list` | Space name from the same helper |
+  | `messages::search` | Walks `by_space_pos`, so it misses discussion comments; `search.all` adds them through a `by_subject_space` index |
+  | `voice::join` | Works through `require_room`; the media token's capabilities come from the space perms |
+
+  DM-only paths (`kind == Dm` checks in `messages::send`, `dms.rs`, `rooms.rs`) don't fire for discussions.
+- What that buys: the composer, markdown, reactions, attachments, `@mentions` → Catch up inbox, unread state,
+  typing indicators, edit and delete. Because every room has a call, there's also **"Hop in" on a task or doc**.
+
+### 3.3 References: one `refs` table
+
+- Internal links are plain URLs:
+  - `/s/<slug>/t/<KEY-42>` for tasks;
+  - `/s/<slug>/p/<pageId>` for pages;
+  - the existing room and message routes.
+- They're stored as ordinary markdown links in messages, so they still read correctly in old clients and in
+  plain text.
+- The `refs` table holds `source → target` rows. It's written at write time the way `messages.send` already
+  parses `@name`:
+  - message send and edit;
+  - doc persistence (§5.4);
+  - task description pages.
+- `refs` powers:
+  - **live chips** in chat (`PNG-42 · In progress · Ada`);
+  - the **"Referenced in"** panel on tasks and pages;
+  - backlinks;
+  - "mentioned in #design" activity.
+- Chips are hydrated server-side in `MessageView.links`, so a status change reruns the visible message page
+  through normal reactivity. This means no per-chip subscription and stays well under the 1,024 live queries
+  per socket. A chip shows only what the reader can see: a restricted task renders as "Private task".
+
+```rust
+/// Polymorphic keys as short strings ("m:<id>", "t:<id>", "p:<id>", "r:<id>"), encoded and decoded by a typed
+/// `RefKey` enum in Rust. Two indexes instead of one per source and target kind.
+#[table(name = "refs")]
+#[index(by_source = [source])]                // diffed and replaced when the source is edited or flushed
+#[index(by_target = [target])]                // "Referenced in", backlinks, chip hydration
+pub struct Ref { pub space: Option<Id<Space>>, pub source: String, pub target: String }
+```
+
+### 3.4 Notices: inbox items that aren't messages
+
+`Mention.message` is a required `Id<Message>`, and it's a hot table. Instead of migrating it, add a small
+`notices` table:
+
+- **Kinds:** `Assigned`, `DueSoon`, `MentionedInPage`, `WatchedChanged`.
+- The Catch up inbox merges `mentions` and `notices`.
+- Comments on tasks and docs are messages, so they already produce `Mention` rows.
+- Older desktop apps read `inbox.list`, so its shape doesn't change. New clients call a new `inbox.feed`
+  query. `inbox.count` stays message-only, and a new `inbox.feedCount` covers both.
+
+```rust
+/// At most one pending notice per (user, kind, subject): repeats update `actor` and the time instead of
+/// inserting. Items are rechecked for access when hydrated, as inbox::list does.
+#[table(name = "notices")]
+#[index(by_user_done = [user, done])]
+#[index(by_user_task = [user, task])]
+#[index(by_user_page = [user, page])]
+#[aggregate(pending_notices, group = [user, done])]
+pub struct Notice { pub user: Id<User>, pub kind: NoticeKind, pub actor: Option<Id<User>>, pub space: Id<Space>,
+                    pub task: Option<Id<Task>>, pub page: Option<Id<Page>>, pub done: bool }
+```
+
+### 3.5 Live channel: `/live` WebSocket
+
+- The SFU data channel only reaches people in a call, so co-editing and board presence need their own channel.
+- `/live` is a new route mounted through `app_routes`, like `/rtc`. It carries:
+  - Yjs sync and awareness for docs (cursors, selections, who's here);
+  - presence-only topics for boards (who's viewing, which card someone has open, drag ghosts).
+- Nothing on this socket writes to the DB except the debounced doc flush (§5.4).
+- The CRDT logic lives in a new library crate, **`crates/pingo-live`**. Like `pingo-sfu`, the server stays thin
+  and the logic is testable without network.
+
+---
+
+## 4. Tasks
+
+### 4.1 Data model (proposed)
+
+```rust
+/// Per-space settings and the task-number counter; one small row, written once per task creation.
+#[table(name = "task_settings")] #[index(by_space = [space])]
+pub struct TaskSettings { pub space: Id<Space>, pub prefix: String /* "ACME" */, pub next_number: u32 }
+
+/// Workflow is per space in v1. Category drives "done" semantics, burn-down later, and My work.
+#[table(name = "task_statuses")] #[index(by_space_rank = [space, rank])]
+pub struct TaskStatus { pub space: Id<Space>, pub name: String, pub category: StatusCategory /* Todo|Doing|Done|Canceled */,
+                        pub color: String, pub rank: String }
+
+#[table(name = "tasks")]
+#[index(by_space_number = [space, number])]
+#[index(by_space_status_rank = [space, archived, restricted, status, rank])]   // open columns, ordered by hand
+#[index(by_space_status_done = [space, archived, restricted, status, done_at])] // Done/Canceled columns, newest first
+#[index(by_room_status_rank = [room, archived, restricted, status, rank])]      // a room's Board tab
+#[index(by_parent = [parent])]
+#[search_index(search_title, search = title, filter = [space])]
+#[aggregate(tasks_per_status, group = [space, archived, restricted, status])]  // counts without reading cards
+pub struct Task {
+    pub space: Id<Space>, pub number: u32, pub title: String /* ≤ 200 */,
+    pub status: Id<TaskStatus>, pub rank: String /* fractional index */,
+    pub done_at: Option<f64>,            // set on entering a Done/Canceled status; those columns sort by it
+    pub restricted: bool,                // private, or homed in a private room (§3.1)
+    pub room: Option<Id<Room>>, pub parent: Option<Id<Task>>,
+    pub priority: Priority /* None|Low|Medium|High|Urgent */, pub due: Option<f64>, pub labels: Vec<String>,
+    pub created_by: Id<User>, pub source_message: Option<Id<Message>>,
+    pub page: Option<Id<Page>>,          // description: a full doc (§5), created on first edit
+    pub discussion: Option<Id<Room>>,    // §3.2
+    pub private: bool, pub participants: Vec<Id<User>>, pub archived: bool,
+}
+
+/// Join table: Vec fields can't be indexed. Powers "My work" and the assignee filter.
+#[table(name = "task_assignees")] #[index(by_user_open = [user, open])] #[index(by_task = [task])]
+pub struct TaskAssignee { pub task: Id<Task>, pub user: Id<User>, pub space: Id<Space>, pub open: bool }
+
+/// Saved views: a board or list over a filter. Room tabs are views with `room` set.
+#[table(name = "task_views")] #[index(by_space = [space])] #[index(by_room = [room])]
+pub struct TaskView { pub space: Id<Space>, pub room: Option<Id<Room>>, pub owner: Option<Id<User>> /* None = shared */,
+                      pub name: String, pub layout: ViewLayout /* Board|List|Calendar */, pub filter: TaskFilter,
+                      pub group_by: GroupBy /* Status|Assignee|Priority|None */ }
+
+/// History for the activity log and undo. Append-only, never read by the board query.
+#[table(name = "task_events")] #[index(by_task = [task])]
+pub struct TaskEvent { pub task: Id<Task>, pub actor: Id<User>, pub change: TaskChange }
+```
+
+**Why it looks like this:**
+
+- **Fractional string ranks** (`"a0"`, `"a0V"`, …) instead of `i32 position`. A drag writes one row, never
+  renumbers a column, and two people dropping at once don't collide. One shared helper serves tasks, pages and
+  views, in Rust and TS, with the same tests on both sides.
+- **No hot-row split.** The task row is small (title plus scalar fields). The large part, the description,
+  lives in a page and the board query never reads it. A drag patches `status` and `rank` on a row of about
+  300 bytes.
+- **One subscription per column (to be confirmed by the W0 board spike).** A subscribed query reruns in full
+  when anything it read changes, so a single `tasks.board` query would rerun the whole board on every card
+  write. The proposal is `tasks.column(view, status)`: one subscription per column, 4–8 per board, far below
+  the 1,024 limit. A move then reruns only the two columns it touches. Each column reads `take(200)` plus the
+  aggregate count, and more cards page in on scroll. The spike measures both shapes on a 500-card board.
+- **Done doesn't grow forever.** Archived cards are outside the board's index prefix. Done and Canceled
+  columns read `by_space_status_done` newest first with `take(50)` and a "Show older" link, so they show what
+  was finished recently, not the 200 lowest ranks.
+- **The key is per space** (`ACME-42`), taken from `task_settings` in the same mutation. The single writer
+  makes it race-free.
+
+### 4.2 Functions (proposed)
+
+| Module | Function | Kind | Notes |
+|---|---|---|---|
+| tasks | `column` | query | `view` or `{space, room?, filter}`, plus `status` → `TaskCard[]` plus a readability-safe count |
+| tasks | `list` | query, paginated | List layout, same filter |
+| tasks | `get` | query | `space, number` → `TaskDetail` (assignees, subtasks, refs, events tail, discussion id) |
+| tasks | `mine` | query | Open tasks assigned to me across spaces, grouped by status category |
+| tasks | `create` | mutation | `space, title, status?, room?, parent?, assignees?, due?, priority?, labels?, sourceMessage?` → `{ id, key }` (`EDIT_WORK`, rate-limited) |
+| tasks | `update` | mutation | Patch of scalar fields; skips no-op writes; writes `task_events` and notices |
+| tasks | `move` | mutation | `task, status, before?, after?` → computes the rank between neighbours |
+| tasks | `moveMany` | mutation | Bulk move or edit for multi-select (≤ 100) |
+| tasks | `assign` | mutation | `task, user, on` |
+| tasks | `archive` / `restore` | mutation | Soft delete, for undo |
+| tasks | `search` | query | FTS on title plus exact key match (`ACME-42`) |
+| workflow | `statuses` / `setStatuses` | query / mutation | `MANAGE_WORK` to change |
+| views | `list` / `save` / `remove` | query / mutation | Personal views need only `EDIT_WORK` |
+
+Shapes are listed with optimistic updates in mind: `TaskCard` is flat, so `withOptimisticUpdate` can move it
+between columns locally.
+
+### 4.3 The board, made fluid
+
+- **Quick-add everywhere.**
+  - `C` anywhere, the palette's "New task", or typing at the bottom of a column.
+  - Inline syntax: `Fix login @ada !high due:fri #bug`. Tokens become chips as you type, using the composer's
+    suggestion engine.
+- **Peek, don't navigate.** A task opens in the right panel (the slot Thread and Members use), so the board or
+  chat stays visible. `Shift+Enter` or the expand button opens it full-width at `/s/<slug>/t/ACME-42`.
+- **Inline everything.** Click a field to edit it. Keyboard shortcuts:
+  - `S` status, `A` assign, `P` priority, `D` due date, `L` labels;
+  - `J` / `K` move the selection;
+  - `Alt+←/→` move the card between columns, `Alt+↑/↓` move it within a column.
+- **Drag with intent.** Optimistic drop, `animate:flip` for every card that shifts, and multi-select with
+  Shift/Ctrl followed by a drag or bulk shortcut. You can drop onto a room in the sidebar to re-home a card, or
+  onto a person to assign them.
+- **Live presence** over `/live`: avatars on cards others have open, and a faint ghost of a card someone is
+  dragging.
+- **Group by** status (default), assignee or priority, with a toggle between Board and List.
+- **Subtasks** are tasks with `parent`. A checklist in a task's description converts to subtasks with one action.
+
+---
+
+## 5. Docs
+
+### 5.1 Data model (proposed)
+
+```rust
+/// Tree metadata only, so the sidebar tree query never reads content.
+#[table(name = "pages")]
+#[index(by_space_parent_rank = [space, parent, rank])]
+#[index(by_room = [room])]
+pub struct Page {
+    pub space: Id<Space>, pub parent: Option<Id<Page>>, pub rank: String,
+    pub room: Option<Id<Room>>,          // shows in that room's Docs tab and inherits its access when private
+    pub title: String, pub icon: Option<String>, pub cover: Option<Id<StoredFile>>,
+    pub task: Option<Id<Task>>,          // set when this page is a task's description (hidden from the tree)
+    pub discussion: Option<Id<Room>>,
+    pub private: bool, pub participants: Vec<Id<User>>,
+    pub created_by: Id<User>, pub archived: bool,
+}
+
+/// The CRDT state. Inline snapshot only while small (≤ 48 KiB raw, about 64 KiB in base64, the RxFerrix
+/// warning size); bigger snapshots go to file storage. Read only by the /live hub, never by a subscription.
+#[table(name = "page_content")] #[index(by_page = [page])]
+pub struct PageContent { pub page: Id<Page>, pub snapshot: Option<Bytes>, pub snapshot_file: Option<Id<StoredFile>>,
+                         pub seq: u64, pub updated_at: f64 }
+
+/// Yjs updates appended between snapshots; compacted into page_content every ~100 rows or on last disconnect.
+#[table(name = "page_updates")] #[index(by_page_seq = [page, seq])]
+pub struct PageUpdate { pub page: Id<Page>, pub seq: u64, pub update: Bytes, pub authors: Vec<Id<User>> }
+
+/// Plain-text projection for search; rewritten on flush only when the text changed.
+#[table(name = "page_text")] #[search_index(search_text, search = text, filter = [space])]
+pub struct PageText { pub page: Id<Page>, pub space: Id<Space>, pub text: String /* truncated to 32 KiB */ }
+
+/// Named or periodic versions for history and restore (snapshot in file storage).
+#[table(name = "page_versions")] #[index(by_page = [page])]
+pub struct PageVersion { pub page: Id<Page>, pub file: Id<StoredFile>, pub authors: Vec<Id<User>>, pub label: Option<String> }
+```
+
+### 5.2 Editor
+
+- **TipTap (ProseMirror) + `y-prosemirror`**, loaded as a lazy chunk. Chat stays on the current markdown
+  composer, and the chat bundle doesn't grow.
+- **Blocks:** paragraph, headings, bulleted, numbered and to-do lists, toggle, quote, callout, code (with
+  highlighting), table, divider, and image or file (existing storage upload).
+- **Pingo embeds:**
+  - a task chip;
+  - a **live task list or board view** (the Board component rendered inline, filtered);
+  - a message quote (links to the message);
+  - a page link;
+  - a room link;
+  - `@person`;
+  - a date.
+- **The same suggestion vocabulary as chat:** `@` people, `#` tasks, `[[` pages, `:` emoji, `/` commands. A
+  shared `logic/suggest.ts` serves both the composer and the editor.
+- **Block handles:** drag to reorder, plus a menu for turn into, duplicate, copy link and **convert to task**.
+- **Markdown shortcuts and paste:** markdown, HTML and Notion exports paste cleanly.
+
+### 5.3 Pages UI
+
+- **Sidebar:** a collapsible **Docs** tree per space (drag to nest and reorder, fractional `rank`), plus
+  "Recent" and "Favorites".
+- **Room header:** Chat · Board · Docs tabs.
+  - Docs lists pages homed in the room.
+  - Board is a `task_view` with `room` set.
+- **A page shows:** title, icon, cover and editor, plus a right rail with outline, "Referenced in" (from
+  `refs`) and comments (the discussion thread).
+- **Templates** are pages in a space-level Templates folder. "New from template" copies the snapshot.
+
+### 5.4 Co-editing and persistence (`pingo-live`)
+
+```text
+browser/desktop ──WSS /live──► LiveHub (pingo-live, in pingo-server)
+  y-sync + awareness            per open doc: tokio task holding a yrs::Doc in memory
+                                 ├─ relays updates and awareness to the doc's other sockets (never the DB)
+                                 ├─ flush: at most once per 10 s per doc while dirty, and on last disconnect/shutdown
+                                 │    → app.mutation::<docs::persist>(page, merged_update, text, refs, mentions)
+                                 │      (internal mutation: append page_updates, diff refs, upsert page_text only
+                                 │       if the text changed, write MentionedInPage notices for new mentions)
+                                 └─ compaction: every ~100 updates → internal action docs::compact
+                                      (ctx.storage.store for big snapshots, then a mutation swaps the pointer
+                                       and deletes the folded updates)
+```
+
+- **Auth:** the same pattern as `/rtc`. A `live.connect` mutation returns a short-lived signed token (like
+  `voice.join` does), and the socket verifies it. Joining a doc or board topic then runs the internal query
+  `docs::access` through the app (as `media.rs` already calls `app.query`). Access is rechecked on every flush,
+  and the doc is dropped from the socket when access is revoked. Read-only users get sync without write.
+- **Write rate:** at most one DB write per active doc every 10 s, however many people type. That meets
+  PLAN.md's "about one update per 10 s per user" rule even for a lone editor. The rows written
+  (`page_updates`) aren't read by any subscription, so a flush reruns nothing unless the doc's text or refs
+  changed.
+- **Size:** inline snapshots stop at 48 KiB raw, and anything bigger lives in file storage, so documents stay
+  under the 64 KiB warning. `ctx.storage.store` only exists on actions (checked in RxFerrix's `CONTRACT.md`),
+  so compaction is an internal action. Images are always files.
+- **Text, refs and mentions are extracted in Rust with `yrs`** inside `pingo-live`, outside the mutation, so the
+  mutation stays fast and does no I/O.
+- **Restart safety:** up to 10 s of edits live only in the hub's memory between flushes. Clients keep their
+  local Yjs state and resync on reconnect, so those edits merge back after a crash or a `--takeover`, and the
+  hub flushes on graceful shutdown. The spike checks this with a kill test.
+- **Fallback if the spike fails:** block rows (one `page_blocks` row per block, last writer wins per block,
+  synced by reactive queries), with typing debounced into a block save every 2 s and `/live` used only for
+  cursors. Less magical, but still within the rules.
+
+---
+
+## 6. Integration map
+
+| Where | What it does | Built on |
+|---|---|---|
+| **Message actions** | "Create task" prefills the title from the message and sets `source_message`; the message gets a chip back to the task | `tasks.create`, refs |
+| **Composer** | `/task …` quick-add; `#` suggests tasks, `[[` suggests pages; pasted internal URLs become chips | suggest.ts, refs |
+| **Chat rendering** | Live chips for tasks and pages (status, assignee, title) | `MessageView.links` |
+| **Room header** | Chat · Board · Docs tabs; the call stays in the pill while you switch. DMs have no space, so they get no tabs | `task_views.room`, `pages.room` |
+| **DMs** | "Create task" from a DM message asks for a space (defaulting to the last one used). The chip back in the DM and the task's "Referenced in" entry show only to people who can read the DM | refs readability |
+| **Task / doc discussion** | Comments are a thread; `@mentions` go to Catch up; **Hop in** starts a call on that task or doc | Discussion rooms |
+| **Calls** | "Meeting notes" in the Call Pill and Stage creates a page under the room, dated, with attendees taken from `voice_states`, and posts a chip in the room chat | pages, refs |
+| **Calls, later** | "Follow presenter": in a call, others' views follow the presenter's open doc or board (needs a new `DataMsg::Follow` in `pingo-proto`) | SFU data channel |
+| **Docs** | `[ ]` line → "convert to task" (keeps a live chip in place); embed live board views; `@` mentions notify | refs, notices |
+| **Catch up inbox** | Assigned to you, due tomorrow, mentioned in a page, a watched task changed; plus the existing mentions | `notices` + `mentions` |
+| **Command palette** | Jump to a task by key or title, or a page by title; "New task", "New page", "My work" | `tasks.search`, `docs.search` |
+| **Search** | One `search.all(space, text)` over messages, tasks and pages, readability-filtered | FTS indexes |
+| **Sidebar** | "My work" entry with an open-count badge next to Catch up; Docs tree | `tasks.mine`, aggregates |
+| **Members / profile card** | "Working on" shows the person's tasks in Doing | `task_assignees` |
+| **Notifier** | Desktop notifications for notices, respecting DND | `notices` |
+| **Room activity (optional)** | Coalesced lines in the home room, such as "Ada moved 3 tasks to Done"; a per-room setting, off by default | `task_events`, scheduled job |
+
+---
+
+## 7. Routing and UI structure
+
+`App.svelte` routes by hand today (`/s/<slug>/r/<id>`, `/catch-up`, `/settings`). It gains:
+
+- `/s/<slug>/r/<id>/board` and `/s/<slug>/r/<id>/docs`, for the room tabs;
+- `/s/<slug>/t/<KEY-N>`, a full task view (also opened as a peek in the right panel);
+- `/s/<slug>/p/<pageId>`, a page;
+- `/s/<slug>/work`, the space board (default view) and saved views (`?view=<id>`);
+- `/my-work`.
+
+`view` grows from `'chat' | 'inbox' | 'settings'` to include `'board' | 'page' | 'mywork'`. App.svelte is already
+856 lines, so the first web step extracts routing into `lib/logic/router.svelte.ts` before adding routes.
+
+New components:
+
+- `Board.svelte`, `TaskCard.svelte`, `TaskPanel.svelte`, `QuickAdd.svelte`;
+- `PageView.svelte`, `Editor.svelte` (lazy), `DocTree.svelte`;
+- `LinkChip.svelte`, `ReferencedIn.svelte`.
+
+---
+
+## 8. Roadmap
+
+Sizing assumes the same 2–3 engineers as PLAN.md. W1 and W2 run in parallel, and they ship together as one
+release.
+
+### W0: spikes (1–2 weeks). Each gives a yes or no answer.
+
+- [ ] **Co-editing spike:**
+  - Setup: `pingo-live` with `yrs` behind `/live`, and TipTap + Yjs in the browser *and* in the Tauri webview
+    (WebKitGTK). Three clients edit one page.
+  - Kill the server mid-edit and restart it: no lost text.
+  - Measure DB writes per second and flush latency.
+  - Check that the hub can run the internal compaction action from route context (`app.run_action`), and
+    that a snapshot round-trips through file storage.
+  - **Yes** → CRDT. **No** → block-rows fallback (§5.4).
+- [ ] **Board spike:** 500 cards with optimistic `move` and two clients moving at once. Compare one board query
+  with one query per column. Measure rerun time, bytes sent per move, and drag frame rate.
+- [ ] **Bundle check:** editor chunk ≤ 250 KB gzip, lazy-loaded; the chat route bundle unchanged.
+- [ ] **Clickable prototype** (mock backend) of five journeys:
+  - message → task;
+  - board drag;
+  - task peek and comment;
+  - new page with a task embed;
+  - meeting notes from a call.
+
+  Hallway test with five people, as PLAN.md §6 does.
+
+### W1: tasks MVP (3–4 weeks, backend + web)
+
+- `task_settings`, `task_statuses`, `tasks`, `task_assignees`, `task_views`, `task_events`.
+- The `Perm` bits and the `0001_work_perms` migration.
+- Board and List layouts, quick-add, the peek panel, inline edit, drag and keyboard moves, multi-select, and
+  undo.
+- Room Board tab, space work view, My work.
+- Discussion rooms (§3.2) for task comments.
+- `refs` + `MessageView.links` chips; "Create task" from a message; `/task` in the composer.
+- `TestApp` tests for every permission path: private tasks, discussion-room access, cross-space isolation, and
+  the migration on a v0.1.7 data copy.
+- Mock backend and seed parity, so demo mode shows a populated board.
+
+**Exit:** the team runs its own Pingo work on it for a week. The fluid criteria in §1 for tasks are measured
+and met.
+
+### W2: docs engine and pages (4–5 weeks, in parallel: live + web)
+
+- `pingo-live` crate (hub, flush policy, `yrs` text/refs/mentions extraction), `/live` route, and `docs::persist`.
+- `pages`, `page_content`, `page_updates`, `page_text`, and compaction.
+- `DocTree`, `PageView`, the lazy `Editor` with the block set and suggestions from §5.2, and cursors and presence.
+- Task descriptions as pages (`Task.page`).
+- Board presence over `/live`.
+
+**Exit:** three people co-edit a 20-page spec for a week with no lost edits, including across a server
+`--takeover` restart. Editor criteria in §1 met.
+
+### W3: integration (3 weeks)
+
+- `notices`, `inbox.feed`, `inbox.feedCount`, and DueSoon scheduling (`scheduler.run_at` due − 24 h, rescheduled
+  when `due` changes).
+- Doc embeds: task chips, live board views and message quotes. `[ ]` → task. `@` in docs notifies.
+- "Referenced in" panels and backlinks.
+- Meeting notes from the Call Pill and Stage.
+- `search.all`, plus palette entries for tasks and pages.
+- Members "Working on" card; Notifier for notices.
+
+**Exit:** each row of the §6 integration map works end to end in demo mode and against a real server.
+
+### W4: power features (later, pick by demand)
+
+- Custom fields (`task_fields` + `task_values` tables) and a calendar layout.
+- Inline doc comments anchored with Yjs relative positions.
+- Version history UI and restore.
+- Templates gallery.
+- Simple automations, such as "when moved to Done, post in room" or "when created in #bugs, label bug".
+- Import from Jira CSV and Notion markdown (as a workflow, batched per RxFerrix limits); export pages to
+  markdown.
+- Read-only public share links for pages.
+- Follow presenter (`DataMsg::Follow`).
+- Optional coalesced room activity lines.
+
+### Thin v1 = W1 + W2 + W3. Non-goals for v1
+
+- Sprints, story points, burndown and velocity charts.
+- Gantt charts and dependency graphs.
+- Arbitrary Notion-style databases (a task is a row, not "a page with any properties"; see decision 2).
+- Offline editing beyond what Yjs gives during a short disconnect.
+- Boards across several spaces.
+- Guest editing.
+- Doc E2EE.
+
+---
+
+## 9. Compatibility and contracts
+
+- **Data migrations.**
+  - New tables need none.
+  - `Room` gains optional `subjectTask`, `subjectPage` and `subjectSpace` fields and the `Discussion` variant of `RoomKind`.
+  - `MessageView` gains an optional `links`.
+  - The only data migration is `0001_work_perms` on `roles`. Test it against a v0.1.7 data copy with
+    `cargo run -- check --dir`.
+- **Older desktop apps** (they ship their own UI):
+  - `rooms.list` never returns discussion rooms.
+  - `inbox.list` and `inbox.count` keep their shape and their message-only content.
+  - `MessageView.links` is optional and ignored by old UIs, which still render the markdown link.
+  - The one leak: a mention inside a discussion room shows up in an old app's inbox with `room.kind ==
+    "discussion"`. Today's `Inbox.svelte` only special-cases `'dm'` and otherwise shows the room name, so it
+    renders without crashing, but clicking it would navigate to a room the old app can't open. Filter
+    discussion mentions out of `inbox.list` and serve them only through `inbox.feed`.
+  - With that, no `MIN_PROTOCOL` bump is needed. `PROTOCOL` goes up when `/live` ships, so new desktop apps can
+    tell whether a server has tasks and docs, and hide the tabs against older servers.
+- **Contracts updated per phase, on every side that uses them:**
+  - `docs/API.md`: tables, shapes, functions, error codes (`invalid_title`, `too_large`, `stale_rank`).
+  - `pingo-proto`: `live.rs` frame types (W2) and `DataMsg::Follow` (W4).
+  - The mock backend.
+- **Ownership** (AGENTS.md areas):
+
+  | Area | Owner |
+  |---|---|
+  | `pingo-server` tables, functions, migration | backend |
+  | New `crates/pingo-live` crate and the `/live` mount | new **live** owner |
+  | `apps/web` UI | web |
+  | Root `Cargo.toml` (`yrs`), `pingo-proto`, `docs/API.md` | shared, minimal edits, mentioned in reports |
+
+---
+
+## 10. Risks
+
+| Risk | Likelihood / impact | Mitigation |
+|---|---|---|
+| CRDT persistence bugs: lost edits, doc bloat from tombstones | Medium / High | W0 spike with a kill test; compaction tests in `pingo-live`; periodic version snapshots in file storage as a safety net; block-rows fallback |
+| `/live` adds a second long-lived socket per client | Low / Medium | One socket multiplexes every open doc and board topic; it connects lazily, only when a page or board is open |
+| A big board makes column reruns expensive | Medium / Medium | One subscription per column, `take(200)`, Done columns capped at 50, aggregate counts, no description reads; measured in the W0 board spike |
+| Restricted-task filtering leaks or costs too much | Medium / Medium | Separate restricted index range so public reads don't filter; `TestApp` tests for counts, chips, search and notices as a non-participant |
+| Chip hydration widens the read set of `messages.list` | Low / Medium | Only messages that contain internal links read targets, at most 10 links per message; task writes are rare compared with messages |
+| The editor bloats the bundle, or WebKitGTK quirks break ProseMirror | Medium / Medium | Lazy chunk with a budget check in CI; the W0 spike runs in the Tauri webview |
+| Feature creep toward full Jira or Notion | High / Medium | Non-goals list in §8; every W4 item needs a user asking for it |
+| The single writer is contended by imports | Low / Medium | Imports run as batched workflows; per-doc flushes are at most one every 10 s |
+
+---
+
+## 11. Decisions to confirm before W0
+
+1. **Scope: space-level objects with an optional home room** (Board and Docs tabs on rooms), rather than
+   boards that belong to one room or a separate "Projects" layer.
+   *Recommended*, because it keeps work findable across a space while giving every room a natural place for it.
+2. **A task is a row with an optional description page**, rather than "everything is a page with properties"
+   (Notion databases).
+   *Recommended*, because it keeps board queries narrow and the model simple, and embeds give most of the
+   Notion feel. Revisit in W4 if custom fields aren't enough.
+3. **Co-editing depth: a real CRDT (Yjs + `yrs`) with live cursors**, gated by the W0 spike, with block-level
+   last-writer-wins as the fallback.
+   *Recommended*: Notion-like editing without CRDT feels broken when two people type in the same paragraph.
+4. **Comments are Pingo threads in hidden discussion rooms**, rather than a separate comments table.
+   *Recommended*, because it brings mentions, reactions, files, unread state and calls for free.
+5. **Naming in the UI:** "Board" and "Docs" tabs, with "Work" for the space-level area and "My work" for the
+   personal view. Cheap to change, but worth settling before the prototype.
