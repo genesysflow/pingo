@@ -133,6 +133,20 @@ test('boards and tasks on the real server: create, drag, task from a message, ch
       alice.getByRole('complementary', { name: `Task ${key}` }).getByRole('textbox', { name: 'Task title' }),
     ).toHaveValue('We should add screenshots.');
     await expect(alice).toHaveURL(new RegExp(`/t/${key}$`));
+
+    // The palette finds tasks; Members shows what someone is working on (tasks in a doing column).
+    await alice.getByRole('button', { name: 'Close task' }).click();
+    await alice.keyboard.press('Control+k');
+    await alice.getByRole('combobox').fill('launch post');
+    await alice.getByRole('option', { name: /-1 Draft the launch post/ }).click();
+    const first = alice.getByRole('complementary', { name: /^Task [A-Z0-9]+-1$/ });
+    await first.getByRole('combobox', { name: 'Assignee' }).selectOption({ label: 'WorkAlice' });
+    await alice.getByRole('button', { name: 'Close task' }).click();
+    await bob.getByRole('button', { name: 'Show members' }).click();
+    await bob.getByRole('button', { name: 'What WorkAlice is working on' }).click();
+    await expect(bob.getByRole('group', { name: 'WorkAlice is working on' })).toContainText(
+      'Draft the launch post',
+    );
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

@@ -622,6 +622,18 @@ export class WorkMock {
           )
           .filter((t) => this.boards.some((b) => b._id === t.board && !b.archived))
           .map((t) => this.hit(t));
+      case 'tasks:workingOn':
+        return this.tasks
+          .filter(
+            (t) =>
+              !t.archived &&
+              t.space === a.space &&
+              t.assignees.includes(a.user as string) &&
+              this.column(t.status).category === 'doing',
+          )
+          .filter((t) => this.boards.some((b) => b._id === t.board && !b.archived && this.readable(b)))
+          .slice(0, 10)
+          .map((t) => this.hit(t));
       case 'tasks:search': {
         const q = String(a.text ?? '')
           .trim()

@@ -51,6 +51,7 @@ for (const theme of ['light', 'dark'])
       page
         .getByRole('complementary', { name: 'Members', exact: true })
         .getByRole('button', { name: /Jules Laurent/ })
+        .first()
         .click(),
     );
     await page.goto('/s/fieldwork/r/build');

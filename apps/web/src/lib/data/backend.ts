@@ -142,6 +142,12 @@ export class MockBackend {
             .filter((m) => m.threadRoot === a.root)
             .sort((x, y) => x._creationTime - y._creationTime),
         };
+      case 'search:all':
+        return {
+          messages: this.queryRaw('messages:search', a),
+          tasks: this.work?.query('tasks:search', a) ?? [],
+          pages: this.work?.query('docs:search', a) ?? [],
+        };
       case 'messages:search': {
         const roomIds = new Set(s.rooms.filter((r) => r.space === a.space).map((r) => r._id));
         return str(a, 'text').trim()

@@ -506,3 +506,33 @@ test('Catch up shows work notices: assigned, due soon and a page mention, each o
   await expect(notices).toHaveCount(2);
   await expect(badge).toHaveText(String(before - 1));
 });
+
+test('the palette finds tasks and pages, and Members shows what someone is working on', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('release');
+  await expect(page.getByRole('option', { name: /Release notes for 0\.1\.8/ })).toBeVisible();
+  await page.getByRole('option', { name: /Release checklist/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Page title' })).toHaveValue('Release checklist');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('Release notes');
+  await page.getByRole('option', { name: /Release notes for 0\.1\.8/ }).click();
+  await expect(
+    page.getByRole('complementary', { name: /^Task FW-/ }).getByRole('textbox', { name: 'Task title' }),
+  ).toHaveValue('Release notes for 0.1.8');
+  await page.getByRole('button', { name: 'Close task' }).click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('My work');
+  await page.getByRole('combobox').press('Enter');
+  await expect(page.getByRole('heading', { name: 'My work', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'design-studio', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Show members' }).click();
+  await page.getByRole('button', { name: 'What Sofia Reyes is working on' }).click();
+  const working = page.getByRole('group', { name: 'Sofia Reyes is working on' });
+  await expect(working).toContainText('Softer palette for empty states');
+  await working.getByRole('button', { name: /Softer palette/ }).click();
+  await expect(
+    page.getByRole('complementary', { name: /^Task FW-/ }).getByRole('textbox', { name: 'Task title' }),
+  ).toHaveValue('Softer palette for empty states');
+});

@@ -327,6 +327,12 @@
     if (name === 'sound') sound = true;
     if (name === 'inbox') catchUp();
     if (name === 'shortcuts') shortcutSheet = true;
+    if (name === 'mywork') goWork({ kind: 'mywork' });
+    if (name.startsWith('page:')) goWork({ kind: 'page', id: name.slice(5) });
+    if (name.startsWith('task:')) {
+      if (view !== 'chat') navigate(roomId);
+      workUi.peek = name.slice(5);
+    }
   }
   function keyboard(e: KeyboardEvent) {
     const typing =

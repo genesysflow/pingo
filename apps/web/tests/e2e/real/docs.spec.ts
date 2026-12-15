@@ -78,6 +78,17 @@ test('docs on the real server: two live editors, reload, subpage link, delete re
     ).toBeVisible();
     await expect(prose(bob)).toContainText('Details');
 
+    // The palette finds pages by title; Bob jumps there and back.
+    await bob.keyboard.press('Control+k');
+    await bob.getByRole('combobox').fill('Details');
+    await bob.getByRole('option', { name: /Details/ }).click();
+    await expect(bob.getByRole('textbox', { name: 'Page title' })).toHaveValue('Details');
+    await bob
+      .getByRole('navigation', { name: 'Breadcrumbs' })
+      .getByRole('button', { name: /Launch plan/ })
+      .click();
+    await expect(bob.getByRole('textbox', { name: 'Page title' })).toHaveValue('Launch plan');
+
     // Deleting the page closes Bob's editor with the removed state.
     await alice.getByRole('button', { name: '✕ Delete page' }).click();
     await expect(bob.getByRole('heading', { name: 'This page was removed' })).toBeVisible();

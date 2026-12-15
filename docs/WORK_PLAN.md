@@ -609,7 +609,8 @@ named test, ✗ not built, – cut):
 |---|---|---|---|
 | Message actions | ✓ | ✓ | `e2e/work.spec.ts` journeys; `real/work.spec.ts` |
 | Composer: `/task`, `#` | ✓ | ✓ | same two specs |
-| Composer: `[[` pages, pasted page URLs as chips | ✗ | ✗ | |
+| Composer: pasted page URLs as chips | ✓ | ✓ | any page link in a message becomes a chip (`MessageView.pages`) |
+| Composer: `[[` pages | ✗ | ✗ | |
 | Chat rendering: task chips | ✓ | ✓ | same two specs |
 | Chat rendering: page chips | ✓ | ✓ | `MessageView.pages`; mock journeys and `real/docs.spec.ts` (meeting notes) |
 | Room header tabs | ✓ | ✓ | `real/work.spec.ts`, `real/docs.spec.ts` |
@@ -620,10 +621,10 @@ named test, ✗ not built, – cut):
 | Docs: `[ ]` → task, board embeds | ✓ | not checked | mock `Notion-style docs` spec |
 | Docs: `@` notifies | ✓ (menu; demo has nobody else to notify) | ✓ | `real/docs.spec.ts`: a mention reaches Bob's Catch up after the 10 s save |
 | Catch up: notices | ✓ | ✓ | mock `Catch up shows work notices`; `real/work.spec.ts` (assigned); due soon in `notices_tests.rs` only |
-| Command palette: tasks, pages | ✗ | ✗ | |
-| `search.all` | ✗ | ✗ | |
+| Command palette: tasks, pages | ✓ | ✓ | mock `the palette finds tasks and pages`; `real/work.spec.ts` (task), `real/docs.spec.ts` (page); plus "My work" and "New page" actions ("New task" isn't one) |
+| `search.all` | ✓ | ✓ | the palette's query; access per kind in `work_tests.rs` |
 | Sidebar: My work, Docs tree | ✓ | ✓ | the open-count badge isn't built |
-| Members: "Working on" | ✗ | ✗ | |
+| Members: "Working on" | ✓ | ✓ | a toggle per member in the Members panel (there's no profile card); mock spec and `real/work.spec.ts` |
 | Notifier for notices | ✓ | not checked | alerts and chimes like messages, and Do not disturb now holds all alerts; no e2e drives background notifications |
 | Room activity lines | – | – | optional, cut |
 | Message-quote embeds in docs | – | – | cut |

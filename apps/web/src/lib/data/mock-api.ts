@@ -143,6 +143,7 @@ export const api = {
     find: q<{ space: string; number: number }, string | null>('tasks:find'),
     mine: q<Empty, TaskHit[]>('tasks:mine'),
     search: q<{ space: string; text: string }, TaskHit[]>('tasks:search'),
+    workingOn: q<{ space: string; user: string }, TaskHit[]>('tasks:workingOn'),
     references: q<{ task: string }, TaskReference[]>('tasks:references'),
     chips: q<{ tasks: string[] }, TaskLink[]>('tasks:chips'),
     create: m<
@@ -234,6 +235,11 @@ export const api = {
     search: q<{ space: string; text: string }, PageHit[]>('docs:search'),
     backlinks: q<{ page: string }, PageSummary[]>('docs:backlinks'),
     taskPages: q<{ task: string }, PageSummary[]>('docs:taskPages'),
+  },
+  search: {
+    all: q<{ space: string; text: string }, { messages: MessageView[]; tasks: TaskHit[]; pages: PageHit[] }>(
+      'search:all',
+    ),
   },
   voice: {
     join: m<{ room: string }, import('../call/media').Admission>('voice:join'),

@@ -71,7 +71,7 @@ test('thread replies, autocomplete, uploads, and member DMs work', async ({ page
   await expect(page.getByRole('link', { name: /hello.txt/ })).toBeVisible();
   await page.getByRole('button', { name: 'Show members' }).click();
   const members = page.getByRole('complementary', { name: 'Members', exact: true });
-  await members.getByRole('button', { name: /Jules Laurent/ }).click();
+  await members.getByRole('button', { name: /Jules Laurent/ }).first().click();
   await expect(page.getByRole('heading', { name: 'Jules Laurent', exact: true })).toBeVisible();
 });
 
