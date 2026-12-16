@@ -1,4 +1,4 @@
-// W0 co-editing spike (docs/WORK_PLAN.md §8): two Chromium editors and one WebKitGTK 4.1 editor (Tauri's Linux
+// W0 co-editing spike: two Chromium editors and one WebKitGTK 4.1 editor (Tauri's Linux
 // engine) co-edit a page over /live. The server is killed with SIGKILL mid-session, everyone keeps typing,
 // the server restarts on the same data, and no edit may be lost.
 import { expect, test, type Page } from '@playwright/test';

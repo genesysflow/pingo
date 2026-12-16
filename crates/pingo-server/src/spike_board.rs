@@ -1,5 +1,5 @@
 //! W0 spike (feature `work-spike`): a 500-card board, to compare one subscription per board with one per
-//! column (docs/WORK_PLAN.md §4.1) and to try optimistic moves. Not part of the shipped API.
+//! column and to try optimistic moves. Not part of the shipped API.
 use crate::model::*;
 use crate::rank::between;
 use rxferrix::auth::User;

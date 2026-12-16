@@ -1,4 +1,4 @@
-// Work journeys from docs/WORK_PLAN.md §8, multiple boards and Notion-style docs, end to end on the mock
+// Work journeys, multiple boards and Notion-style docs, end to end on the mock
 // backend. Boards and tasks go through the same API calls as the real server; docs are the W0 prototype.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { outlineExport, tinyPng } from './outline-fixture';

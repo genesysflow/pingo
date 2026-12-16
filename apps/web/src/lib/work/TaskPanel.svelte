@@ -1,6 +1,6 @@
 <script lang="ts">
   // Task peek: inline fields, the description (a page of its own, co-edited like any page), "Referenced in",
-  // activity, and comments in the task's discussion room (docs/WORK_PLAN.md §3.2), so the composer, mentions,
+  // activity, and comments in the task's discussion room, so the composer, mentions,
   // reactions and calls come for free.
   import { api, errorMessage, useMutation, usePaginatedQuery, useQuery, type Priority } from '../data';
   import Avatar from '../components/Avatar.svelte';
@@ -188,7 +188,7 @@
       error = errorMessage(e);
     }
   }
-  /** S, A, P, D, L: jump to status, assignee, priority, due date or labels (work plan §4.3). */
+  /** S, A, P, D, L: jump to status, assignee, priority, due date or labels. */
   const fieldKeys: Record<string, string> = {
     s: 'Status',
     a: 'Assignee',

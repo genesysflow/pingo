@@ -14,11 +14,10 @@ Every function requires a signed-in user unless noted, and that user must be adm
 ## Tables (see PLAN.md §4.1)
 
 `spaces`, `space_members`, `roles`, `rooms`, `messages`, `reactions`, `read_states`, `typing`, `presence`,
-`voice_states`, `mentions`, `invites`, `profiles`, and for work (docs/WORK_PLAN.md §4): `boards`, `task_statuses`
+`voice_states`, `mentions`, `invites`, `profiles`, and for work: `boards`, `task_statuses`
 (board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `task_views`, `refs`,
-and for docs (§5): `pages` (the tree only), `page_snapshots`, `page_updates`, `page_text` (content, never read by a
-subscription except search), and `notices` (inbox items that aren't messages, WORK_PLAN §3.4). GitHub (WORK_PLAN
-"GitHub"): `github_installs`, `github_pending`, `github_settings`, `task_prs`, `github_heads`, `board_github`.
+and for docs: `pages` (the tree only), `page_snapshots`, `page_updates`, `page_text` (content, never read by a
+subscription except search), and `notices` (inbox items that aren't messages). GitHub: `github_installs`, `github_pending`, `github_settings`, `task_prs`, `github_heads`, `board_github`.
 
 - `RoomKind` = `"chat" | "lounge" | "stage" | "dm" | "discussion"`. A discussion room holds a task's comments: it has
   `space: null`, `subjectTask` and `subjectSpace`, never shows in `rooms.list`, and anyone who can read the task

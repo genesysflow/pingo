@@ -1,5 +1,5 @@
 <script lang="ts">
-  // My work: open tasks assigned to me, grouped by when they're due (docs/WORK_PLAN.md §3.4). One query
+  // My work: open tasks assigned to me, grouped by when they're due. One query
   // across spaces; the toggle only filters what's already loaded.
   import Icon from '../components/Icon.svelte';
   import { api, useQuery, type Priority, type TaskHit } from '../data';

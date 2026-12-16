@@ -1,6 +1,6 @@
 //! GitHub: a GitHub App the server's operator registers, connected to spaces by their admins. Its webhooks link
 //! pull requests to tasks by key (`FW-12` in the branch, title or body), move tasks as PRs open and merge, and
-//! track which environments a merged PR has reached (docs/WORK_PLAN.md, "GitHub").
+//! track which environments a merged PR has reached.
 //!
 //! - Credentials live in the Environment (dashboard or `env set`), with the process environment as a fallback
 //!   for Docker, like `PINGO_MEDIA_SECRET`. Code can't write them, so there's no one-click app manifest flow.

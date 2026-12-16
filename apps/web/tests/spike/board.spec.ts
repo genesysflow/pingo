@@ -1,4 +1,4 @@
-// W0 board spike (docs/WORK_PLAN.md §8): a 500-card board in two browsers. Measures first render, drag frame
+// W0 board spike: a 500-card board in two browsers. Measures first render, drag frame
 // times, optimistic paint, and how fast a move shows up for the other person, with five column queries
 // versus one board query. Concurrent moves must leave both screens identical.
 import { expect, test, type Page } from '@playwright/test';

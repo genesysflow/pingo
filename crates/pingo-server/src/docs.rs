@@ -1,5 +1,4 @@
-//! Page content: Yjs documents co-edited over `/live` (`crates/pingo-live`) and stored here
-//! (docs/WORK_PLAN.md §5.4).
+//! Page content: Yjs documents co-edited over `/live` (`crates/pingo-live`) and stored here.
 //!
 //! The hub keeps open documents in memory and calls `persist` at most once per document per flush interval,
 //! so typing never turns into a write per keystroke. Updates pile up as rows and get folded into a snapshot

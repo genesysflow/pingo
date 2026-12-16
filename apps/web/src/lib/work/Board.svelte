@@ -325,7 +325,7 @@
     t instanceof HTMLSelectElement ||
     (t instanceof HTMLElement && !!t.closest('[contenteditable="true"]'));
   function windowKey(e: KeyboardEvent) {
-    // `C`: a new task in the board's intake column (or its first open one), as in §4.3 of the work plan.
+    // `C`: a new task in the board's intake column (or its first open one).
     if (
       e.key === 'c' &&
       !e.ctrlKey &&

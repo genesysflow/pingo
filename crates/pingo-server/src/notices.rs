@@ -1,4 +1,4 @@
-//! Inbox items that aren't messages (WORK_PLAN §3.4): being assigned a task, a task falling due, being
+//! Inbox items that aren't messages: being assigned a task, a task falling due, being
 //! mentioned in a page. `mentions` stays message-only (old apps read it through `inbox.list`), so these live
 //! in their own small table. At most one pending notice per (user, kind, subject): a repeat refreshes the
 //! row instead of adding one. Items are rechecked for access when listed, so losing access hides them

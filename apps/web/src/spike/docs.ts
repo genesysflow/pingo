@@ -1,4 +1,4 @@
-// W0 spike: TipTap + Yjs over Pingo's /live socket. Not part of the app; see docs/WORK_PLAN.md §5.
+// W0 spike: TipTap + Yjs over Pingo's /live socket. Not part of the app.
 // The editor is loaded lazily, the way the app would load it, so its chunk can be measured on its own.
 export {};
 const params = new URLSearchParams(location.search);

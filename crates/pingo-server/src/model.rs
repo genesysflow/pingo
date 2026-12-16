@@ -12,7 +12,7 @@ pub enum RoomKind {
     Lounge,
     Stage,
     Dm,
-    /// Comments on a task: a hidden room with no space (docs/WORK_PLAN.md §3.2).
+    /// Comments on a task: a hidden room with no space.
     Discussion,
 }
 #[object]

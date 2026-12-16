@@ -1,4 +1,4 @@
-//! Tasks: small rows on a board, ordered by fractional rank within a column (docs/WORK_PLAN.md §4).
+//! Tasks: small rows on a board, ordered by fractional rank within a column.
 //!
 //! The board reads one subscription per column, so a move reruns only the two columns it touches.
 use crate::boards::{self, Board, Readable, StatusCategory, TaskStatus, require_board};

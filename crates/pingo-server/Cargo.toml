@@ -27,7 +27,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "for
 pingo-live = { workspace = true }
 
 [features]
-# W0 spike for the board (docs/WORK_PLAN.md); off in normal builds.
+# W0 spike for the board; off in normal builds.
 work-spike = []
 
 [dev-dependencies]

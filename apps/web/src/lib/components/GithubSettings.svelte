@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Settings → GitHub: connect the server's GitHub App to this space, and name the space's environments
-  // (docs/WORK_PLAN.md, "GitHub"). Connecting goes through GitHub's sign-in, so only installations the admin's
+  // Settings → GitHub: connect the server's GitHub App to this space, and name the space's environments.
+  // Connecting goes through GitHub's sign-in, so only installations the admin's
   // own GitHub account can reach are offered.
   import { api, errorMessage, useMutation, useQuery, type EnvRule } from '../data';
   import Icon from './Icon.svelte';

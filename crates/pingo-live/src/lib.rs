@@ -1,5 +1,5 @@
 //! Live documents for Pingo: Yjs sync and cursors over `/live`, kept in memory and flushed to storage at a
-//! bounded rate. See `docs/WORK_PLAN.md` §3.5 and §5.4.
+//! bounded rate.
 
 pub mod hub;
 pub mod text;

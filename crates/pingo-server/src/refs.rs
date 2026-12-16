@@ -1,4 +1,4 @@
-//! References between things (docs/WORK_PLAN.md §3.3): a message linking a task, a task created from a
+//! References between things: a message linking a task, a task created from a
 //! message. Written when the source is written, read for chips under messages and "Referenced in".
 //!
 //! Keys are short strings (`m:<id>`, `t:<id>`, `p:<id>` for pages, `b:<id>` for boards, `u:<id>` for people
