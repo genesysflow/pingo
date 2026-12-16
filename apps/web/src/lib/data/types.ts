@@ -121,7 +121,8 @@ export interface NoticeView {
   space: { _id: string; name: string };
   task?: { _id: string; key: string; title: string };
   due?: number;
-  page?: { _id: string; title: string; icon?: string };
+  /** `task` is set when the page is a task's description: the item opens the task. */
+  page?: { _id: string; title: string; icon?: string; task?: string };
   /** When it last happened. */
   at: number;
   done: boolean;
@@ -211,6 +212,8 @@ export interface TaskDetail extends TaskCard {
   archived: boolean;
   canEdit: boolean;
   discussion?: string;
+  /** The description page, once someone started one. */
+  page?: string;
   events: TaskEventView[];
 }
 export interface TaskHit extends TaskCard {
@@ -248,6 +251,8 @@ export interface PageSummary {
   icon?: string;
   cover?: string;
   room?: string;
+  /** Set on a task's description page: links to it open the task. */
+  task?: string;
 }
 export interface PageInfo extends PageSummary {
   createdBy: string;

@@ -579,7 +579,7 @@ week-long co-editing trial is still to run.
   +0.9 kB against W1; the editor chunk (TipTap, Yjs, y-websocket) loads with the first page, 549 kB (176 kB
   gzip).
 - Deviations and cuts: one socket per open document instead of one multiplexed socket (a page view opens one
-  document at a time). Not built: board presence over `/live`, task descriptions as pages, page discussions,
+  document at a time). Not built: board presence over `/live`, task descriptions as pages (built later, see W4), page discussions,
   `@` mentions in pages (built in W3), version history, and the page chip under a message (built in W3). The server has `pages.moveTo`, `setRoom` and `restore`, but the
   UI doesn't use them yet: no drag to reorder or nest in the tree, no re-homing a page, and "Delete page"
   removes the page and its subpages at once, with no confirmation or undo. No role editor exists yet, so read-only pages can't be reached
@@ -713,6 +713,32 @@ an Outline export: the JSON zip (keeps the most), the Markdown zip, one collecti
   from `/api/storage/` after a reload and whose attachment downloads byte for byte). Full suites: `bun run test`
   113, mock e2e 32/32, real e2e 16/16. Main chunk 429.60 kB (142.06 kB gzip); the importer chunk is 31.6 kB
   (12.8 kB gzip); the editor chunk 554 kB (178 kB gzip).
+
+**Task descriptions (2026-12-16, branch `work/w1`, not pushed):** the W2 cut "task descriptions as pages",
+asked for after testing the peek.
+- Server: `Page.task` and `Task.page`. `tasks.description` makes the page on first use (EDIT_WORK, not for an
+  archived task), like `tasks.discussion`. The page keeps the task's title (renames follow) so search, mentions
+  and "Referenced in" name it, and `PageSummary.task` / `NoticePage.task` tell the client to open the task.
+  `by_space_tree` gained `task`, so the tree, `last_sibling` and the import's 1000-page count read only real
+  pages and descriptions never use up the cap. Access defers to the task in `pages::readable` and
+  `Readable::page`, so `pages.get`, `/live` tickets and the hub's rechecks, search, backlinks and mention notices
+  follow the task's board wherever it moves. Tree operations on a description are `task_description`.
+- Web: a Description section in the task peek. "Add a description…" makes the page, and the editor (and its
+  `/live` socket) only loads once there is one. It's `PageView` in a compact `description` mode: no title,
+  cover or breadcrumbs, the block grip without the `+`, menus kept inside the panel, `[[` pages made at the top
+  level in the board's room, new tasks on the task's board. The peek is 420 px wide (was 380). A description
+  opened on its own (palette, search, a link) shows its task instead, and Catch up says "Open task". Also fixed:
+  the editor never started when its module was cached and resolved before the page metadata arrived.
+- Not built: a description's history or templates; converting a description checklist into subtasks.
+  Pre-existing and left alone: a flush with several authors credits its first author, so a mention typed by
+  the second one doesn't notify the first.
+- Verified: `cargo test -p pingo-server` 94 (adds
+  `a_task_description_is_a_hidden_page_readable_as_the_task_is`: idempotent create, hidden from the tree,
+  title follows, tree operations refused, access, ticket and search lost when the task moves to a private
+  room's board), clippy clean; `bun run check` clean, `bun run test` 113; mock e2e 33/33 (adds the seeded
+  description, chip and "Referenced in", writing one with the slash menu, kept after closing, not in the tree);
+  real e2e: the docs, work and inbox specs 8/8, including a new two-browser test (live co-editing, a mention
+  whose Catch up item opens the task, kept on reload).
 
 ### Thin v1 = W1 + W2 + W3. Non-goals for v1
 

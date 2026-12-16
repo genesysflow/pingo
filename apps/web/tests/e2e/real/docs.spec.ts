@@ -363,3 +363,73 @@ test('images and files in a page: uploaded from the slash menu, seen by another 
     await Promise.all(contexts.map((c) => c.close()));
   }
 });
+
+test('a task description on the real server: co-edited live, kept on reload, a mention opens the task', async ({
+  browser,
+}) => {
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  const [alice, bob] = await Promise.all(contexts.map((context) => context.newPage()));
+  const errors: string[] = [];
+  for (const page of [alice, bob]) page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await signup(alice, 'DescAlice');
+    await signup(bob, 'DescBob');
+    await createSpace(alice);
+    await accept(bob, await invite(alice));
+
+    await alice.getByRole('tab', { name: 'Board' }).click();
+    await alice.getByRole('button', { name: 'Create a board' }).click();
+    const board = alice.getByRole('region', { name: 'Board', exact: true });
+    await board.getByRole('region', { name: 'To do' }).getByRole('button', { name: 'Add task' }).click();
+    await alice.keyboard.type('Write the launch post');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.press('Escape');
+    await board.getByRole('button', { name: /-1 Write the launch post/ }).click();
+    const panel = (page: Page) => page.getByRole('complementary', { name: /^Task [A-Z0-9]+-1$/ });
+    const desc = (page: Page) => panel(page).getByRole('region', { name: 'Description' });
+    await desc(alice).getByRole('button', { name: 'Add a description…' }).click();
+    await expect(prose(alice)).toBeFocused();
+    await alice.keyboard.type('Draft by Friday');
+
+    // Bob opens the same task and sees the text live; his edit reaches Alice.
+    await bob.getByRole('tab', { name: 'Board' }).click();
+    await bob
+      .getByRole('region', { name: 'Board', exact: true })
+      .getByRole('button', { name: /-1 Write the launch post/ })
+      .click();
+    await expect(prose(bob)).toContainText('Draft by Friday');
+    await prose(bob).click();
+    await bob.keyboard.press('Control+End');
+    await bob.keyboard.press('Enter');
+    await bob.keyboard.type('Screenshots from Bob');
+    await expect(prose(alice)).toContainText('Screenshots from Bob');
+
+    // It isn't a page in the tree.
+    await expect(docsNav(alice)).not.toContainText('Write the launch post');
+
+    // Alice mentions Bob; his Catch up item opens the task, not a page.
+    await prose(alice).press('Control+End');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.type('Over to @Desc');
+    const people = alice.getByRole('listbox', { name: 'People' });
+    await expect(people).toBeVisible();
+    await people.getByRole('option', { name: /DescBob/ }).click();
+    await expect(prose(bob).locator('.mention-chip')).toHaveText('@DescBob');
+    await bob.getByRole('button', { name: 'Inbox', exact: true }).first().click();
+    const mentioned = bob.locator('.inbox-card.notice').filter({ hasText: 'DescAlice mentioned you in' });
+    // Pages are saved at most every 10 s.
+    await expect(mentioned).toContainText('Write the launch post', { timeout: 25_000 });
+    await mentioned.getByRole('button', { name: 'Open task' }).click();
+    await expect(panel(bob)).toBeVisible();
+    await expect(prose(bob)).toContainText('Over to @DescBob');
+
+    // A reload comes back with both edits.
+    await alice.reload();
+    await board.getByRole('button', { name: /-1 Write the launch post/ }).click();
+    await expect(prose(alice)).toContainText('Draft by Friday');
+    await expect(prose(alice)).toContainText('Screenshots from Bob');
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});

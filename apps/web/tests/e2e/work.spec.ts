@@ -637,3 +637,51 @@ test('images and files in a page: dropped in, or picked from the slash menu', as
   await expect.poll(blocks).toEqual(['p', 'page-image', 'page-file', 'is-empty']);
   expect(errors).toEqual([]);
 });
+
+test('task descriptions: written in the peek with the page editor, kept, and out of the Docs tree', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/s/fieldwork/b/b-design');
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+
+  // A seeded description opens with the task, chips and checklists included.
+  await board.getByRole('button', { name: /^FW-1 / }).click();
+  let panel = page.getByRole('complementary', { name: 'Task FW-1' });
+  let description = panel.getByRole('region', { name: 'Description' });
+  await expect(description.getByRole('textbox', { name: 'Page content' })).toContainText(
+    'Warm them up without adding noise',
+  );
+  await expect(description.locator('.task-chip')).toContainText('FW-7');
+  // The task it mentions lists it under "Referenced in", as its task.
+  await description.locator('.task-chip').click();
+  panel = page.getByRole('complementary', { name: 'Task FW-7' });
+  const refs = panel.getByRole('region', { name: 'Referenced in' });
+  await expect(refs).toContainText('Softer palette for empty states');
+  await expect(refs).toContainText('Task description');
+
+  // A task without one offers to start it; the editor takes the focus and the slash menu works.
+  await board.getByRole('button', { name: /^FW-2 / }).click();
+  panel = page.getByRole('complementary', { name: 'Task FW-2' });
+  description = panel.getByRole('region', { name: 'Description' });
+  await description.getByRole('button', { name: 'Add a description…' }).click();
+  const prose = description.getByRole('textbox', { name: 'Page content' });
+  await expect(prose).toBeFocused();
+  await page.keyboard.type('/todo');
+  await expect(page.getByRole('listbox', { name: 'Blocks' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Sketch the chair animation');
+  await expect(prose.locator('ul[data-type="taskList"]')).toContainText('Sketch the chair animation');
+
+  // Closing and reopening keeps it, and it never shows up as a page in the tree.
+  await panel.getByRole('button', { name: 'Close task' }).click();
+  await board.getByRole('button', { name: /^FW-2 / }).click();
+  await expect(
+    page.getByRole('complementary', { name: 'Task FW-2' }).getByRole('textbox', { name: 'Page content' }),
+  ).toContainText('Sketch the chair animation');
+  await expect(docsNav(page)).toContainText('Team handbook');
+  await expect(docsNav(page)).not.toContainText('Make joining a call');
+  await expect(docsNav(page)).not.toContainText('Softer palette');
+  expect(errors).toEqual([]);
+});

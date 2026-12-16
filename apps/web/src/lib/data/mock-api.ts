@@ -200,6 +200,7 @@ export const api = {
     archive: m<{ task: string }, null>('tasks:archive'),
     restore: m<{ task: string }, null>('tasks:restore'),
     discussion: m<{ task: string }, string>('tasks:discussion'),
+    description: m<{ task: string }, string>('tasks:description'),
   },
   views: {
     list: q<{ board: string }, ViewInfo[]>('views:list'),

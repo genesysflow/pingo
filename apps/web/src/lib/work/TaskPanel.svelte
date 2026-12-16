@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Task peek: inline fields, "Referenced in", activity, and comments in the task's discussion room
-  // (docs/WORK_PLAN.md §3.2), so the composer, mentions, reactions and calls come for free.
+  // Task peek: inline fields, the description (a page of its own, co-edited like any page), "Referenced in",
+  // activity, and comments in the task's discussion room (docs/WORK_PLAN.md §3.2), so the composer, mentions,
+  // reactions and calls come for free.
   import { api, errorMessage, useMutation, usePaginatedQuery, useQuery, type Priority } from '../data';
   import Avatar from '../components/Avatar.svelte';
   import Composer from '../components/Composer.svelte';
@@ -28,7 +29,23 @@
     assign = useMutation(api.tasks.assign),
     archive = useMutation(api.tasks.archive),
     restore = useMutation(api.tasks.restore),
-    openDiscussion = useMutation(api.tasks.discussion);
+    openDiscussion = useMutation(api.tasks.discussion),
+    makeDescription = useMutation(api.tasks.description);
+  // Like the discussion, the description page is made when someone starts writing, not on every peek, and
+  // the editor (and its /live socket) only loads once there is one.
+  let madePage = $state<string | null>(null),
+    writeNow = $state(false);
+  const descPage = $derived(task?.page ?? madePage);
+  const pageView = () => import('./PageView.svelte');
+  async function startDescription() {
+    writeNow = true;
+    try {
+      madePage = await makeDescription({ task: id });
+    } catch (e) {
+      writeNow = false;
+      error = errorMessage(e);
+    }
+  }
   // The discussion room is made on the first comment (or call), not on every peek.
   let made = $state<string | null>(null);
   const room = $derived(task?.discussion ?? made);
@@ -275,6 +292,17 @@
             >{/if}
         </dd>
       </dl>
+      <section class="task-description" aria-label="Description">
+        <h3>Description</h3>
+        {#if descPage}{#await pageView() then P}{#key descPage}<P.default
+                space={task.space}
+                id={descPage}
+                description={{ board: task.board, room: task.boardRoom, focus: writeNow }}
+              />{/key}{/await}{:else if task.canEdit && !task.archived}<button
+            class="start-description"
+            onclick={startDescription}>Add a description…</button
+          >{:else}<p class="muted empty">No description.</p>{/if}
+      </section>
       {#if refs.data?.length || pages.data?.length}<section class="task-refs" aria-label="Referenced in">
           <h3>Referenced in</h3>
           {#each refs.data ?? [] as r (r.message._id)}<button
@@ -289,10 +317,13 @@
                 <span class="muted">{r.message.body.slice(0, 90)}</span></span
               ></button
             >{/each}
-          {#each pages.data ?? [] as p (p._id)}<button
+          {#each pages.data ?? [] as p (p._id)}{@const other = p.task}<button
               class="ref"
-              onclick={() => workNav.go({ kind: 'page', id: p._id })}
-              ><Icon name="page" size={14} /><span><strong>{p.title || 'Untitled'}</strong></span></button
+              onclick={() => (other ? (workUi.peek = other) : workNav.go({ kind: 'page', id: p._id }))}
+              ><Icon name={other ? 'task' : 'page'} size={14} /><span
+                ><strong>{p.title || 'Untitled'}</strong>{#if other}<span class="muted">Task description</span
+                  >{/if}</span
+              ></button
             >{/each}
         </section>{/if}
       <section class="task-comments" aria-label="Comments">
@@ -383,7 +414,7 @@
     font-size: 13px;
   }
   .task-panel {
-    width: 380px;
+    width: 420px;
   }
   .heading-actions {
     display: flex;
@@ -492,6 +523,25 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .task-description {
+    padding: 10px 0 8px;
+    border-top: 1px solid var(--border);
+  }
+  .start-description {
+    display: block;
+    width: calc(100% - 36px);
+    margin: 0 18px;
+    padding: 8px 10px;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    text-align: left;
+    font-size: 13px;
+    color: var(--faint);
+  }
+  .start-description:hover {
+    border-color: var(--border-strong, var(--border));
+    color: var(--muted);
   }
   .task-comments {
     padding-top: 10px;

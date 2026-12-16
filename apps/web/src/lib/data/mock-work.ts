@@ -58,6 +58,8 @@ interface Task {
   createdAt: number;
   sourceMessage?: string;
   discussion?: string;
+  /** The description page, once someone started one. */
+  page?: string;
   archived: boolean;
   events: TaskEventView[];
 }
@@ -220,7 +222,7 @@ export class WorkMock {
     if (n.page) {
       const p = this.pages.find((p) => p._id === n.page);
       if (!p || p.archived || !this.pageReadable(p)) return null;
-      page = { _id: p._id, title: p.title, icon: p.icon };
+      page = { _id: p._id, title: p.title, icon: p.icon, task: p.task };
     }
     const actor = n.actor ? this.host.person(n.actor) : undefined;
     return {
@@ -284,6 +286,16 @@ export class WorkMock {
         '<h2>Why this order</h2><p>Work and docs first: every team asks for them, and they make chat stickier.</p>',
       ['b:b-roadmap'],
     );
+    // A task's description: a page of its own, never in the tree.
+    page(
+      { _id: 'p-t1-desc', title: 'Softer palette for empty states', task: 't1' },
+      '<p>Empty rooms, boards and inboxes read as cold. Warm them up without adding noise.</p>' +
+        '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Audit every empty state</p></li>' +
+        '<li data-type="taskItem" data-checked="false"><p>Two palette options for review</p></li></ul>' +
+        `<p>Builds on ${chip('task', 't7', 'FW-7')}.</p>`,
+      ['t:t7'],
+    );
+    this.task('t1').page = 'p-t1-desc';
     for (const p of this.pages) this.pageText[p._id] = String(this.initial[p._id]).replace(/<[^>]+>/g, ' ');
   }
 
@@ -612,6 +624,7 @@ export class WorkMock {
           archived: t.archived,
           canEdit: true,
           discussion: t.discussion,
+          page: t.page,
           events: [...t.events],
         } satisfies TaskDetail;
       }
@@ -689,7 +702,7 @@ export class WorkMock {
       }
       case 'pages:tree':
         return this.pages
-          .filter((p) => p.space === a.space && !p.archived && this.pageReadable(p))
+          .filter((p) => p.space === a.space && !p.archived && !p.task && this.pageReadable(p))
           .sort((x, y) => (x.parent ?? '').localeCompare(y.parent ?? '') || byRank(x, y))
           .map((p) => this.pageSummary(p));
       case 'pages:get': {
@@ -730,9 +743,13 @@ export class WorkMock {
           .map((p) => this.pageSummary(p));
       }
       case 'docs:taskPages': {
-        const key = `t:${this.task(a.task as string)._id}`;
+        const t = this.task(a.task as string);
+        const key = `t:${t._id}`;
         return this.pages
-          .filter((p) => !p.archived && this.pageReadable(p) && this.pageRefs[p._id]?.includes(key))
+          .filter(
+            (p) =>
+              p._id !== t.page && !p.archived && this.pageReadable(p) && this.pageRefs[p._id]?.includes(key),
+          )
           .map((p) => this.pageSummary(p));
       }
       case 'views:list':
@@ -921,6 +938,8 @@ export class WorkMock {
           if (!title || title.length > 200) fail('Task titles have 1–200 characters');
           if (title !== t.title) this.log(t, 'title', title);
           t.title = title;
+          const desc = this.pages.find((p) => p._id === t.page);
+          if (desc) desc.title = title.slice(0, 120);
         }
         if (a.priority && a.priority !== t.priority) {
           t.priority = a.priority as Priority;
@@ -1034,6 +1053,23 @@ export class WorkMock {
         t.archived = archived;
         this.log(t, archived ? 'archived' : 'restored');
         return null;
+      }
+      case 'tasks:description': {
+        const t = this.task(a.task as string);
+        if (t.archived) fail('Restore the task to edit it');
+        if (!t.page || !this.pages.some((p) => p._id === t.page)) {
+          t.page = `p-${crypto.randomUUID().slice(0, 8)}`;
+          this.pages.push({
+            _id: t.page,
+            space: t.space,
+            rank: 'a0',
+            title: t.title.slice(0, 120),
+            task: t._id,
+            createdBy: this.host.me,
+            archived: false,
+          });
+        }
+        return t.page;
       }
       case 'tasks:discussion': {
         const t = this.task(a.task as string);

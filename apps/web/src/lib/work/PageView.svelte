@@ -2,7 +2,8 @@
   // A page, Notion style: cover, icon, breadcrumbs, a toolbar-free editor with `/`, `#` and `[[` menus, a hover
   // block handle (drag, turn into, convert to task) and a bubble menu on selection. Metadata comes from
   // `pages.*`; the content is a Yjs document over /live (demo mode keeps it in memory).
-  import { getAllContexts, onDestroy, onMount } from 'svelte';
+  // With `description` it's a task's description inside the task panel: only the editor, compact.
+  import { getAllContexts, onDestroy, onMount, untrack } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import { api, errorMessage, isDemo, useMutation, useQuery, type TaskLink } from '../data';
   import { backend } from '../data/hooks.svelte';
@@ -12,7 +13,10 @@
   import type { LiveStatus, MenuState, PageEditor } from './editor.svelte';
   import { uploadPageFile, type PageFile } from './files';
 
-  let { space, id }: { space: string; id: string } = $props();
+  /** A task's description: the task's board (where new tasks from it go), its room (where `[[` pages go,
+   *  since a description has no subpages), and whether to take the focus at once. */
+  type Description = { board: string; room?: string; focus?: boolean };
+  let { space, id, description }: { space: string; id: string; description?: Description } = $props();
   const info = useQuery(api.pages.get, () => ({ page: id }));
   const page = $derived(info.data);
   const tree = useQuery(api.pages.tree, () => ({ space }));
@@ -27,7 +31,7 @@
       out.unshift(p);
     return out;
   });
-  const backlinks = useQuery(api.docs.backlinks, () => ({ page: id }));
+  const backlinks = useQuery(api.docs.backlinks, () => (description ? 'skip' : { page: id }));
   const members = useQuery(api.spaces.members, () => ({ space }));
   const rooms = useQuery(api.rooms.list, () => ({ space }));
   const me = useQuery(api.profiles.me);
@@ -124,6 +128,7 @@
     const list = boards.data;
     if (!list) throw new Error('Boards are still loading. Try again in a moment.');
     return (
+      description?.board ??
       (page?.room ? list.find((b) => b.room === page.room)?._id : undefined) ??
       list.find((b) => b._id === workUi.lastBoard)?._id ??
       list[0]?._id ??
@@ -131,7 +136,8 @@
     );
   }
   const targetBoardName = $derived(
-    (page?.room ? boards.data?.find((b) => b.room === page.room) : undefined)?.name ??
+    (description ? boards.data?.find((b) => b._id === description.board)?.name : undefined) ??
+      (page?.room ? boards.data?.find((b) => b.room === page.room) : undefined)?.name ??
       boards.data?.find((b) => b._id === workUi.lastBoard)?.name ??
       boards.data?.[0]?.name ??
       'a new board',
@@ -154,7 +160,7 @@
   }
   function pageChip(title: string, go = false) {
     const pending = pageWork.pendingId(title);
-    void create({ space, parent: id, title })
+    void create(description ? { space, room: description.room, title } : { space, parent: id, title })
       .then((made) => {
         ed?.patchRef(pending, { id: made, label: '' });
         if (go) workNav.go({ kind: 'page', id: made });
@@ -361,7 +367,12 @@
     if (!menu || !ed || !wrap) return null;
     const c = ed.coords(menu.from),
       box = wrap.getBoundingClientRect();
-    return { left: c.left - box.left, top: c.bottom - box.top + 6 };
+    const left = c.left - box.left;
+    // In the narrow task panel the menu stays inside the panel instead of running off its edge.
+    return {
+      left: description ? Math.max(0, Math.min(left, box.width - 280)) : left,
+      top: c.bottom - box.top + 6,
+    };
   });
 
   function onMenu(s: MenuState | null) {
@@ -397,47 +408,58 @@
   /** Where the body should take focus once it can (it may still be loading or syncing). A soft request (on
    *  opening) gives way if the user has meanwhile started typing somewhere else. */
   let focusWanted: { where: 'start' | 'end'; soft: boolean } | null = null;
+  // The editor starts once both its (lazy) module and its element exist. Either can come first: the element
+  // appears with the page's metadata, and a cached module can resolve before that.
+  let editorModule = $state.raw<typeof import('./editor.svelte') | null>(null);
   onMount(() => {
-    let dead = false;
-    import('./editor.svelte')
-      .then(({ startPageEditor }) => {
-        if (dead || !host) return;
-        const origin = serverOrigin().replace(/^http/, 'ws');
-        ed = startPageEditor({
-          element: host,
-          page: id,
-          source: isDemo
-            ? { kind: 'local', initial: backend.work?.initial[id] }
-            : { kind: 'live', url: `${origin}/live`, ticket: () => connect({ page: id }) },
-          seed: pageWork.takeSeed(id),
-          links: pageWork.takeLinks(id),
-          user: { name: me.data?.name ?? 'Someone', color: me.data?.color ?? '#8064cc' },
-          context,
-          chips: { task: (t) => chipMap.get(t), page: (p) => byId.get(p) },
-          onTasks: (ids) => (taskIds = ids),
-          onContent: isDemo
-            ? (refs, text) => {
-                if (!backend.work) return;
-                backend.work.pageRefs[id] = refs;
-                backend.work.pageText[id] = text;
-              }
-            : undefined,
-          onStatus: (s) => (status = s),
-          onMenu,
-          onMenuKey,
-          onBubble: (at) => (bubble = at),
-          onFiles: (files, at) => void addFiles(files, at),
-        });
-        if (focusWanted) focusBody(focusWanted.where, focusWanted.soft);
-      })
-      .catch((e) => (loadError = String(e)));
-    return () => (dead = true);
+    import('./editor.svelte').then((m) => (editorModule = m)).catch((e) => (loadError = String(e)));
+  });
+  $effect(() => {
+    if (!editorModule || !host || ed) return;
+    const { startPageEditor } = editorModule;
+    const element = host;
+    untrack(() => {
+      const origin = serverOrigin().replace(/^http/, 'ws');
+      ed = startPageEditor({
+        element,
+        page: id,
+        source: isDemo
+          ? { kind: 'local', initial: backend.work?.initial[id] }
+          : { kind: 'live', url: `${origin}/live`, ticket: () => connect({ page: id }) },
+        seed: pageWork.takeSeed(id),
+        links: pageWork.takeLinks(id),
+        user: { name: me.data?.name ?? 'Someone', color: me.data?.color ?? '#8064cc' },
+        context,
+        chips: { task: (t) => chipMap.get(t), page: (p) => byId.get(p) },
+        onTasks: (ids) => (taskIds = ids),
+        onContent: isDemo
+          ? (refs, text) => {
+              if (!backend.work) return;
+              backend.work.pageRefs[id] = refs;
+              backend.work.pageText[id] = text;
+            }
+          : undefined,
+        onStatus: (s) => (status = s),
+        onMenu,
+        onMenuKey,
+        onBubble: (at) => (bubble = at),
+        onFiles: (files, at) => void addFiles(files, at),
+      });
+      if (focusWanted) focusBody(focusWanted.where, focusWanted.soft);
+    });
   });
   // First focus, once the page is known (it may arrive after mount): an untitled page asks for its title,
   // anything else for its body. Never steal focus from the title while someone is still typing it.
   let placed = false;
   $effect(() => {
-    if (placed || !page || !titleInput) return;
+    if (placed || !page) return;
+    if (description) {
+      // A description opens quietly inside the task panel, unless someone just asked to write one.
+      placed = true;
+      if (description.focus) focusBody('end');
+      return;
+    }
+    if (!titleInput) return;
     placed = true;
     if (!page.title && page.canEdit) titleInput.focus();
     else focusBody('end', true);
@@ -504,6 +526,15 @@
       say(e);
     }
   }
+  // A description opened on its own (a search hit, a notice, a link) shows as its task instead.
+  $effect(() => {
+    const task = page?.task;
+    if (task && !description)
+      untrack(() => {
+        workNav.go(null);
+        workUi.peek = task;
+      });
+  });
   const statusText: Partial<Record<LiveStatus, string>> = {
     connecting: 'Connecting…',
     offline: 'Offline: your changes will sync when the connection is back',
@@ -519,7 +550,144 @@
     }
   }}
 />
-{#if status === 'gone' || (info.error && !page)}<div class="empty-state">
+{#snippet bubbleBar()}
+  {#if bubble && ed && editable}<div
+      class="bubble"
+      style:left="{bubble.left}px"
+      style:top="{bubble.top - 44}px"
+      role="toolbar"
+      aria-label="Format"
+    >
+      {#each [['bold', 'B', 'Bold'], ['italic', 'I', 'Italic'], ['strike', 'S', 'Strikethrough'], ['code', '<>', 'Code']] as [mark, glyph, label]}<button
+          aria-label={label}
+          class:active={ed.editor.isActive(mark)}
+          onmousedown={(e) => {
+            e.preventDefault();
+            ed!.editor.chain().focus().toggleMark(mark).run();
+          }}>{glyph}</button
+        >{/each}<span class="sep"></span><button
+        aria-label="Turn into task"
+        onmousedown={(e) => {
+          e.preventDefault();
+          const { from, to } = ed!.editor.state.selection;
+          const text = ed!.editor.state.doc.textBetween(from, to, ' ').trim();
+          if (!text) return;
+          ed!.editor
+            .chain()
+            .focus()
+            .insertContentAt({ from, to }, { type: 'taskRef', attrs: { id: taskChip(text), label: '' } })
+            .run();
+        }}>☑ Task</button
+      >
+    </div>{/if}
+{/snippet}
+{#snippet editorBody()}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="page-editor"
+    bind:this={wrap}
+    onmousemove={hover}
+    onmouseleave={() => !blockMenu && (handle = null)}
+  >
+    <div bind:this={host}></div>
+    <input
+      bind:this={filePicker}
+      class="sr-only"
+      type="file"
+      multiple
+      tabindex="-1"
+      aria-hidden="true"
+      onchange={(e) => {
+        const input = e.currentTarget;
+        void addFiles([...(input.files ?? [])], pickAt);
+        input.value = '';
+      }}
+    />
+    {#if uploading}<p class="upload-status muted" role="status">
+        Uploading {uploading} file{uploading === 1 ? '' : 's'}…
+      </p>{/if}
+    {#if !ed && !loadError}<p class="muted">Loading editor…</p>{/if}
+    {#if loadError}<p class="error">{loadError}</p>{/if}
+    {#if handle && ed}<div class="block-handle" style:top="{handle.top}px">
+        <button
+          aria-label="Add a block below"
+          title="Add a block below"
+          onclick={() => ed?.addBelow(handle!.pos)}><Icon name="plus" size={15} /></button
+        ><button
+          aria-label="Block menu"
+          title="Drag to move, click for options"
+          draggable="true"
+          ondragstart={(e) => ed?.dragBlock(handle!.pos, e)}
+          ondragend={() => (handle = null)}
+          onclick={openBlockMenu}><Icon name="grip" size={15} /></button
+        >
+      </div>{/if}
+    {#if blockMenu}<div
+        class="block-menu"
+        style:top="{blockMenu.top + 28}px"
+        role="menu"
+        aria-label="Block options"
+      >
+        {#if textual(blockMenu.kind)}<p>Turn into</p>
+          {#each textKinds as [key, label, glyph]}<button
+              role="menuitem"
+              onclick={() => blockAction((pos) => ed!.turnInto(pos, key))}
+              ><span class="glyph">{glyph}</span>{label}</button
+            >{/each}
+          <hr />
+          <button
+            role="menuitem"
+            onclick={() =>
+              blockAction((pos) => ed!.convertToTasks(pos, (title) => ({ id: taskChip(title), label: '' })))}
+            ><span class="glyph">☑</span>{blockMenu.kind.endsWith('List')
+              ? 'Convert items to tasks'
+              : 'Convert to task'}</button
+          >{/if}
+        <button role="menuitem" onclick={() => blockAction((pos) => ed!.duplicate(pos))}
+          ><span class="glyph">⧉</span>Duplicate</button
+        ><button role="menuitem" onclick={() => blockAction((pos) => ed!.move(pos, -1))}
+          ><span class="glyph">↑</span>Move up</button
+        ><button role="menuitem" onclick={() => blockAction((pos) => ed!.move(pos, 1))}
+          ><span class="glyph">↓</span>Move down</button
+        ><button role="menuitem" class="danger" onclick={() => blockAction((pos) => ed!.remove(pos))}
+          ><span class="glyph">✕</span>Delete</button
+        >
+      </div>{/if}
+    {#if menu && menuAt && (items.length || menu.kind !== 'task')}<div
+        class="inline-menu"
+        style:left="{menuAt.left}px"
+        style:top="{menuAt.top}px"
+        role="listbox"
+        aria-label={menu.kind === 'page' ? 'Pages' : menuTitle[menu.kind]}
+      >
+        <p class="menu-title">{menuTitle[menu.kind]}</p>
+        {#each items as item, i (item.key)}<button
+            role="option"
+            aria-selected={i === selected}
+            class:selected={i === selected}
+            onmousedown={(e) => {
+              e.preventDefault();
+              item.run(menu!);
+            }}
+            onmouseenter={() => (selected = i)}
+            ><span class="glyph">{item.glyph}</span><span class="label">{item.label}</span
+            >{#if item.hint}<small>{item.hint}</small>{/if}</button
+          >{:else}<p class="muted">No results</p>{/each}
+      </div>{/if}
+  </div>
+{/snippet}
+{#if description && (status === 'gone' || status === 'denied' || (info.error && !page))}<p
+    class="muted description-gone"
+  >
+    {status === 'denied' ? "You can't open this description anymore." : 'This description is gone.'}
+  </p>
+{:else if description && page}<div class="page-description">
+    {#if statusText[status]}<p class="live-status" role="status">{statusText[status]}</p>{/if}
+    {#if notice}<p class="error" role="alert">{notice}</p>{/if}
+    {@render editorBody()}
+  </div>
+  {@render bubbleBar()}
+{:else if status === 'gone' || (info.error && !page)}<div class="empty-state">
     <h2>This page was removed</h2>
     <p>It's gone from the tree, along with the pages inside it.</p>
   </div>
@@ -611,135 +779,52 @@
           </div>{/if}
         {#if notice}<p class="error" role="alert">{notice}</p>{/if}
       </div>
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="page-editor"
-        bind:this={wrap}
-        onmousemove={hover}
-        onmouseleave={() => !blockMenu && (handle = null)}
-      >
-        <div bind:this={host}></div>
-        <input
-          bind:this={filePicker}
-          class="sr-only"
-          type="file"
-          multiple
-          tabindex="-1"
-          aria-hidden="true"
-          onchange={(e) => {
-            const input = e.currentTarget;
-            void addFiles([...(input.files ?? [])], pickAt);
-            input.value = '';
-          }}
-        />
-        {#if uploading}<p class="upload-status muted" role="status">
-            Uploading {uploading} file{uploading === 1 ? '' : 's'}…
-          </p>{/if}
-        {#if !ed && !loadError}<p class="muted">Loading editor…</p>{/if}
-        {#if loadError}<p class="error">{loadError}</p>{/if}
-        {#if handle && ed}<div class="block-handle" style:top="{handle.top}px">
-            <button
-              aria-label="Add a block below"
-              title="Add a block below"
-              onclick={() => ed?.addBelow(handle!.pos)}><Icon name="plus" size={15} /></button
-            ><button
-              aria-label="Block menu"
-              title="Drag to move, click for options"
-              draggable="true"
-              ondragstart={(e) => ed?.dragBlock(handle!.pos, e)}
-              ondragend={() => (handle = null)}
-              onclick={openBlockMenu}><Icon name="grip" size={15} /></button
-            >
-          </div>{/if}
-        {#if blockMenu}<div
-            class="block-menu"
-            style:top="{blockMenu.top + 28}px"
-            role="menu"
-            aria-label="Block options"
-          >
-            {#if textual(blockMenu.kind)}<p>Turn into</p>
-              {#each textKinds as [key, label, glyph]}<button
-                  role="menuitem"
-                  onclick={() => blockAction((pos) => ed!.turnInto(pos, key))}
-                  ><span class="glyph">{glyph}</span>{label}</button
-                >{/each}
-              <hr />
-              <button
-                role="menuitem"
-                onclick={() =>
-                  blockAction((pos) =>
-                    ed!.convertToTasks(pos, (title) => ({ id: taskChip(title), label: '' })),
-                  )}
-                ><span class="glyph">☑</span>{blockMenu.kind.endsWith('List')
-                  ? 'Convert items to tasks'
-                  : 'Convert to task'}</button
-              >{/if}
-            <button role="menuitem" onclick={() => blockAction((pos) => ed!.duplicate(pos))}
-              ><span class="glyph">⧉</span>Duplicate</button
-            ><button role="menuitem" onclick={() => blockAction((pos) => ed!.move(pos, -1))}
-              ><span class="glyph">↑</span>Move up</button
-            ><button role="menuitem" onclick={() => blockAction((pos) => ed!.move(pos, 1))}
-              ><span class="glyph">↓</span>Move down</button
-            ><button role="menuitem" class="danger" onclick={() => blockAction((pos) => ed!.remove(pos))}
-              ><span class="glyph">✕</span>Delete</button
-            >
-          </div>{/if}
-        {#if menu && menuAt && (items.length || menu.kind !== 'task')}<div
-            class="inline-menu"
-            style:left="{menuAt.left}px"
-            style:top="{menuAt.top}px"
-            role="listbox"
-            aria-label={menu.kind === 'page' ? 'Pages' : menuTitle[menu.kind]}
-          >
-            <p class="menu-title">{menuTitle[menu.kind]}</p>
-            {#each items as item, i (item.key)}<button
-                role="option"
-                aria-selected={i === selected}
-                class:selected={i === selected}
-                onmousedown={(e) => {
-                  e.preventDefault();
-                  item.run(menu!);
-                }}
-                onmouseenter={() => (selected = i)}
-                ><span class="glyph">{item.glyph}</span><span class="label">{item.label}</span
-                >{#if item.hint}<small>{item.hint}</small>{/if}</button
-              >{:else}<p class="muted">No results</p>{/each}
-          </div>{/if}
-      </div>
+      {@render editorBody()}
     </div>
   </div>
-  {#if bubble && ed && editable}<div
-      class="bubble"
-      style:left="{bubble.left}px"
-      style:top="{bubble.top - 44}px"
-      role="toolbar"
-      aria-label="Format"
-    >
-      {#each [['bold', 'B', 'Bold'], ['italic', 'I', 'Italic'], ['strike', 'S', 'Strikethrough'], ['code', '<>', 'Code']] as [mark, glyph, label]}<button
-          aria-label={label}
-          class:active={ed.editor.isActive(mark)}
-          onmousedown={(e) => {
-            e.preventDefault();
-            ed!.editor.chain().focus().toggleMark(mark).run();
-          }}>{glyph}</button
-        >{/each}<span class="sep"></span><button
-        aria-label="Turn into task"
-        onmousedown={(e) => {
-          e.preventDefault();
-          const { from, to } = ed!.editor.state.selection;
-          const text = ed!.editor.state.doc.textBetween(from, to, ' ').trim();
-          if (!text) return;
-          ed!.editor
-            .chain()
-            .focus()
-            .insertContentAt({ from, to }, { type: 'taskRef', attrs: { id: taskChip(text), label: '' } })
-            .run();
-        }}>☑ Task</button
-      >
-    </div>{/if}
+  {@render bubbleBar()}
 {:else}<p class="muted loading">Loading page…</p>{/if}
 
 <style>
+  /* A task's description, inside the task panel: room on the left for the block grip only. */
+  .page-description {
+    position: relative;
+    padding: 0 18px 0 40px;
+  }
+  .page-description .live-status {
+    margin: 0 0 4px;
+  }
+  .page-description .page-editor {
+    margin-top: 0;
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+  .page-description .page-editor :global(.page-prose) {
+    min-height: 72px;
+    padding-bottom: 12px;
+  }
+  .page-description .page-editor :global(.page-prose h1) {
+    font-size: 22px;
+  }
+  .page-description .page-editor :global(.page-prose h2:not(.column-head)) {
+    font-size: 18px;
+  }
+  .page-description .page-editor :global(.page-prose h3) {
+    font-size: 16px;
+  }
+  .page-description .block-handle {
+    left: -28px;
+  }
+  .page-description .block-handle button:first-child {
+    display: none;
+  }
+  .page-description .block-menu {
+    left: -28px;
+  }
+  .description-gone {
+    padding: 0 18px;
+    font-size: 13px;
+  }
   .live-status {
     margin-left: auto;
     font-size: 12px;

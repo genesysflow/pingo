@@ -52,6 +52,7 @@
   );
   function jump(e: Entry) {
     if (e.notice?.task) openTask(e.notice.task._id);
+    else if (e.notice?.page?.task) openTask(e.notice.page.task);
     else if (e.notice?.page) openPage(e.notice.space._id, e.notice.page._id);
     else if (e.item?.task) openTask(e.item.task._id);
     else if (e.item) open(e.item.message.room, e.item.message.threadRoot);
@@ -143,7 +144,10 @@
               id={`inbox-${i}`}
               onfocus={() => (selected = i)}
               onclick={() => jump(entry)}
-              >{n.page ? 'Open page' : 'Open task'}<Icon name="arrowRight" size={14} /></button
+              >{n.page && !n.page.task ? 'Open page' : 'Open task'}<Icon
+                name="arrowRight"
+                size={14}
+              /></button
             ><button class="button small" onclick={() => finish(entry)}
               ><Icon name="check" size={14} />Done</button
             >
