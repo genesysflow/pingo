@@ -475,8 +475,12 @@
     background: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 3px 4px;
+    /* Room between the native arrow and the border; the text still lines up with the fields' column. */
+    padding: 3px 8px 3px 4px;
     margin-left: -5px;
+  }
+  select + .text-link {
+    margin-left: 8px;
   }
   select:hover,
   select:focus {
