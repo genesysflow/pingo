@@ -186,6 +186,50 @@ export interface TaskCard {
   doneAt?: number;
   /** Messages in the task's discussion (board columns and `tasks.get`; 0 elsewhere). */
   comments: number;
+  /** Linked pull requests, summed up. */
+  github?: TaskGithub;
+}
+export type PrState = 'open' | 'draft' | 'merged' | 'closed';
+export interface TaskGithub {
+  prs: number;
+  state: PrState;
+  /** The furthest environment a merged PR reached. */
+  env?: string;
+}
+export interface PrView {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  state: PrState;
+  head: string;
+  base: string;
+  author: string;
+  envs: string[];
+}
+export interface EnvRule {
+  name: string;
+  branch?: string;
+}
+export interface InstallChoice {
+  installation: number;
+  account: string;
+}
+export interface GithubStatus {
+  configured: boolean;
+  installUrl?: string;
+  installs: InstallChoice[];
+  choices: InstallChoice[];
+  returned: boolean;
+  envs: EnvRule[];
+  canManage: boolean;
+}
+export interface BoardGithubView {
+  auto: boolean;
+  review?: string;
+  done?: string;
+  connected: boolean;
+  canManage: boolean;
 }
 export interface ColumnCards {
   status: string;
@@ -193,7 +237,8 @@ export interface ColumnCards {
   count: number;
 }
 export interface TaskEventView {
-  actor: string;
+  /** Absent when GitHub did it. */
+  actor?: string;
   kind: string;
   detail: string;
   at: number;

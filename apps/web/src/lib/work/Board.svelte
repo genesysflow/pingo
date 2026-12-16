@@ -39,6 +39,19 @@
   const info = useQuery(api.boards.get, () => ({ board: id }));
   const board = $derived(info.data);
   const members = useQuery(api.spaces.members, () => (board ? { space: board.space } : 'skip'));
+  // GitHub moves for this board; the control shows once the space has a connection.
+  const gh = useQuery(api.github.boardSettings, () => (embedded ? 'skip' : { board: id }));
+  const setGithub = useMutation(api.github.setBoard);
+  function changeGithub(change: { auto?: boolean; review?: string | null; done?: string | null }) {
+    const now = gh.data;
+    if (!now) return;
+    setGithub({
+      board: id,
+      auto: change.auto ?? now.auto,
+      review: 'review' in change ? change.review : (now.review ?? null),
+      done: 'done' in change ? change.done : (now.done ?? null),
+    }).catch((err) => say(errorMessage(err)));
+  }
   const moveTask = useMutation(api.tasks.moveTask),
     createTask = useMutation(api.tasks.create),
     updateBoard = useMutation(api.boards.update),
@@ -410,7 +423,40 @@
             ><option value="">No room</option>{#each rooms as r}<option value={r._id}>#{r.name}</option
               >{/each}</select
           ></label
-        >{/if}
+        >{#if gh.data?.connected}{@const g = gh.data}<details class="board-github">
+            <summary><Icon name="github" size={14} />GitHub{g.auto ? '' : ': off'}</summary>
+            <div class="board-github-menu" role="group" aria-label="GitHub moves">
+              <label class="check"
+                ><input
+                  type="checkbox"
+                  checked={g.auto}
+                  disabled={!g.canManage}
+                  onchange={(e) => changeGithub({ auto: e.currentTarget.checked })}
+                />Move tasks as their pull requests open and merge</label
+              >
+              <label
+                >When a pull request opens<select
+                  value={g.review ?? ''}
+                  disabled={!g.canManage || !g.auto}
+                  onchange={(e) => changeGithub({ review: e.currentTarget.value || null })}
+                  ><option value="">Don't move</option>{#each board.columns as col}<option value={col._id}
+                      >{col.name}</option
+                    >{/each}</select
+                ></label
+              >
+              <label
+                >When it merges<select
+                  value={g.done ?? ''}
+                  disabled={!g.canManage || !g.auto}
+                  onchange={(e) => changeGithub({ done: e.currentTarget.value || null })}
+                  ><option value="">Don't move</option>{#each board.columns as col}<option value={col._id}
+                      >{col.name}</option
+                    >{/each}</select
+                ></label
+              >
+              <p class="muted">Tasks only move forward, never out of a closed column.</p>
+            </div>
+          </details>{/if}{/if}
     </header>
     {#if !embedded}<ViewBar {board} bind:view bind:viewId members={members.data ?? []} {say} />{/if}
     {#if !embedded && view.layout === 'list'}<TaskList
@@ -484,6 +530,11 @@
                       >{/if}
                     {#each card.labels.slice(0, 2) as label}<span class="tag">#{label}</span>{/each}
                     <span class="spacer"></span>
+                    {#if card.github}{@const g = card.github}<span
+                        class="gh {g.state}"
+                        title={`${g.prs} pull request${g.prs === 1 ? '' : 's'}, ${g.state}${g.env ? `, in ${g.env}` : ''}`}
+                        ><Icon name={g.state === 'merged' ? 'merge' : 'pr'} size={12} />{#if g.env}{g.env}{/if}</span
+                      >{/if}
                     {#if card.comments}<span class="comments" title={`${card.comments} comments`}
                         ><Icon name="thread" size={12} />{card.comments}</span
                       >{/if}
@@ -701,6 +752,60 @@
     border-radius: 6px;
     padding: 3px 4px;
   }
+  .board-github {
+    position: relative;
+    font-size: 13px;
+    color: var(--faint);
+  }
+  .board-github summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    list-style: none;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .board-github summary::-webkit-details-marker {
+    display: none;
+  }
+  .board-github-menu {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 280px;
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    background: var(--raised);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    color: var(--text);
+  }
+  .board-github-menu label {
+    display: grid;
+    gap: 4px;
+  }
+  .board-github-menu label.check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .board-github-menu select {
+    font: inherit;
+    padding: 3px 8px 3px 4px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+  }
+  .board-github-menu p {
+    margin: 0;
+    font-size: 12px;
+  }
   .work-board {
     flex: 1;
     min-height: 0;
@@ -834,6 +939,20 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
+  }
+  .gh {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11.5px;
+    color: var(--live);
+  }
+  .gh.draft,
+  .gh.closed {
+    color: var(--faint);
+  }
+  .gh.merged {
+    color: #8250df;
   }
   .comments {
     display: inline-flex;

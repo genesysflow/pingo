@@ -24,6 +24,29 @@
   const info = useQuery(api.boards.get, () => (task ? { board: task.board } : 'skip'));
   const boards = useQuery(api.boards.list, () => (task ? { space: task.space } : 'skip'));
   const members = useQuery(api.spaces.members, () => (task ? { space: task.space } : 'skip'));
+  const prs = useQuery(api.github.taskPrs, () => (id ? { task: id } : 'skip'));
+  const github = useQuery(api.github.status, () => (task ? { space: task.space } : 'skip'));
+  const prLabel = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' } as const;
+  /** A branch name GitHub links back here: the key, then the title. */
+  const branchName = (key: string, title: string) =>
+    `${key.toLowerCase()}-${title
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40)
+      .replace(/-+$/, '')}`.replace(/-$/, '');
+  let branchCopied = $state(false);
+  async function copyBranch() {
+    if (!task) return;
+    try {
+      await navigator.clipboard.writeText(branchName(task.key, task.title));
+      branchCopied = true;
+      setTimeout(() => (branchCopied = false), 1500);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
   const update = useMutation(api.tasks.update),
     moveTask = useMutation(api.tasks.moveTask),
     moveToBoard = useMutation(api.tasks.moveToBoard),
@@ -139,6 +162,14 @@
         return 'renamed it';
       case 'priority':
         return `set priority to ${detail}`;
+      case 'pr':
+        return `linked ${detail}`;
+      case 'prMerged':
+        return `saw ${detail} merge`;
+      case 'env':
+        return `saw it reach ${detail}`;
+      case 'envGone':
+        return `saw it leave ${detail}`;
       default:
         return kind;
     }
@@ -320,6 +351,34 @@
             onclick={startDescription}>Add a description…</button
           >{:else}<p class="muted empty">No description.</p>{/if}
       </section>
+      {#if prs.data?.length || github.data?.installs.length}<section class="task-prs" aria-label="Pull requests">
+          <h3>
+            Pull requests<button
+              class="text-link copy-branch"
+              title="A branch with the task's key links its pull request here"
+              onclick={copyBranch}
+              ><Icon name={branchCopied ? 'check' : 'copy'} size={12} />{branchCopied
+                ? 'Copied'
+                : 'Copy branch name'}</button
+            >
+          </h3>
+          {#each prs.data ?? [] as p (`${p.repo}#${p.number}`)}<a
+              class="ref pr"
+              href={p.url}
+              target="_blank"
+              rel="noreferrer"
+              ><span class="pr-icon {p.state}"><Icon name={p.state === 'merged' ? 'merge' : 'pr'} size={14} /></span
+              ><span
+                ><strong>{p.title}</strong><span class="muted"
+                  >{p.repo.split('/').pop()}#{p.number} · {prLabel[p.state]} · {p.head}</span
+                ></span
+              >{#if p.envs.length}<span class="envs"
+                  >{#each p.envs as env}<span class="env">{env}</span>{/each}</span
+                >{/if}</a
+            >{:else}<p class="muted empty">
+              Put {task.key} in a branch or pull request title to link it here.
+            </p>{/each}
+        </section>{/if}
       {#if refs.data?.length || pages.data?.length}<section class="task-refs" aria-label="Referenced in">
           <h3>Referenced in</h3>
           {#each refs.data ?? [] as r (r.message._id)}<button
@@ -355,7 +414,9 @@
           <h3>Activity</h3>
           <ul>
             {#each task.events.slice(0, 8) as e}<li>
-                <strong>{person(e.actor)?.name.split(' ')[0] ?? 'Someone'}</strong>
+                <strong
+                  >{e.actor ? (person(e.actor)?.name.split(' ')[0] ?? 'Someone') : 'GitHub'}</strong
+                >
                 {describe(e.kind, e.detail)} <span class="muted">{ago(e.at)}</span>
               </li>{/each}
           </ul>
@@ -403,6 +464,9 @@
   }
   .task-activity {
     padding: 4px 18px 10px;
+  }
+  .task-activity h3 {
+    padding-left: 0;
   }
   .task-activity ul {
     list-style: none;
@@ -544,6 +608,57 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .task-prs {
+    padding: 10px 0 6px;
+    border-top: 1px solid var(--border);
+  }
+  .task-prs h3 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .copy-branch {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .pr {
+    text-decoration: none;
+    align-items: center;
+  }
+  .pr > span:nth-child(2) {
+    flex: 1;
+  }
+  .pr-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--live);
+  }
+  .pr-icon.draft,
+  .pr-icon.closed {
+    color: var(--faint);
+  }
+  .pr-icon.merged {
+    color: #8250df;
+  }
+  .envs {
+    display: flex;
+    flex-direction: row !important;
+    gap: 4px;
+    flex: none;
+  }
+  .env {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--hover);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
   }
   .task-description {
     padding: 10px 0 8px;

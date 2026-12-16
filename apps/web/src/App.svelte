@@ -6,6 +6,7 @@
     useQuery,
     useMutation,
     useAuth,
+    useAction,
     type RoomSummary,
     type PresenceStatus,
     isDemo,
@@ -86,6 +87,31 @@
   // The server's registration policy can keep a signed-in account out until it is invited or verified.
   const access = useQuery(api.access.status);
   const admitted = $derived(auth.isAuthenticated && access.data?.admission === 'admitted');
+  // Back from GitHub's sign-in ("Connect GitHub" in settings): the server put the code in the fragment.
+  // Read and clear it before anything else looks at the URL, then finish as the signed-in user.
+  let githubReturn = $state(
+    (() => {
+      const h = new URLSearchParams(location.hash.slice(1));
+      const code = h.get('githubCode'),
+        state = h.get('githubState');
+      if (!code && !h.get('github')) return null;
+      history.replaceState(history.state, '', location.pathname + location.search);
+      return code && state ? { code, state } : 'cancelled';
+    })(),
+  );
+  const connectGithub = useAction(api.github.connect);
+  $effect(() => {
+    const r = githubReturn;
+    if (!r || !admitted) return;
+    githubReturn = null;
+    if (typeof r === 'string') return notice('GitHub wasn’t connected.');
+    connectGithub(r)
+      .then((s) => {
+        space = s;
+        settings('GitHub');
+      })
+      .catch((e) => notice(errorMessage(e)));
+  });
   const spaces = useQuery(api.spaces.list, () => (admitted ? {} : 'skip')),
     rooms = useQuery(api.rooms.list, () => (admitted && space ? { space } : 'skip')),
     me = useQuery(api.profiles.me),

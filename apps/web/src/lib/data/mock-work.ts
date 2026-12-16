@@ -25,6 +25,10 @@ import type {
   NoticeView,
   PageLink,
   Profile,
+  GithubStatus,
+  PrView,
+  TaskGithub,
+  EnvRule,
 } from './types';
 
 type Args = Record<string, unknown>;
@@ -99,6 +103,12 @@ interface Notice {
 }
 
 const DAY = 86_400_000;
+interface GithubSpace {
+  installs: { installation: number; account: string }[];
+  choices: { installation: number; account: string }[];
+  returned: boolean;
+  envs: EnvRule[];
+}
 const closed = (c: StatusCategory) => c === 'done' || c === 'canceled';
 const byRank = <T extends { rank: string }>(a: T, b: T) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
 const fail = (message: string): never => {
@@ -112,6 +122,10 @@ export class WorkMock {
   refs: Ref[] = [];
   prefixes: Record<string, string> = { fieldwork: 'FW' };
   counters: Record<string, number> = {};
+  /** GitHub per space, PRs per task, automation per board (no entry: on, with the defaults). */
+  github: Record<string, GithubSpace> = {};
+  prs: Record<string, PrView[]> = {};
+  boardGithub: Record<string, { auto: boolean; review?: string; done?: string }> = {};
   /** Saved views; `shared: false` ones belong to the demo user. */
   views: ViewInfo[] = [
     {
@@ -397,6 +411,37 @@ export class WorkMock {
       });
     });
     this.counters.fieldwork = rows.length + 1;
+    this.github.fieldwork = {
+      installs: [{ installation: 1, account: 'fieldwork-studio' }],
+      choices: [],
+      returned: false,
+      envs: [{ name: 'Staging', branch: 'main' }, { name: 'Production' }],
+    };
+    const pr = (n: number, title: string, head: string, state: PrView['state'], envs: string[] = []): PrView => ({
+      repo: 'fieldwork-studio/pingo',
+      number: n,
+      title,
+      url: `https://github.com/fieldwork-studio/pingo/pull/${n}`,
+      state,
+      head,
+      base: 'main',
+      author: 'leo-codes',
+      envs,
+    });
+    this.prs.t9 = [pr(128, 'FW-9: heading typeface', 'fw-9-heading-typeface', 'open')];
+    this.prs.t14 = [
+      pr(131, 'Task descriptions in the peek (FW-14)', 'fw-14-descriptions', 'draft'),
+      pr(121, 'FW-14: boards and tasks', 'fw-14-boards', 'merged', ['Staging']),
+    ];
+    this.prs.t12 = [pr(97, 'Desktop auto-update (FW-12)', 'fw-12-auto-update', 'merged', ['Staging', 'Production'])];
+    const gh = (id: string, kind: string, detail: string, ago: number) =>
+      this.task(id).events.push({ kind, detail, at: now - ago });
+    gh('t9', 'status', 'Review', 2 * 3_600_000);
+    gh('t9', 'pr', 'fieldwork-studio/pingo#128', 2 * 3_600_000);
+    gh('t14', 'env', 'Staging', 5 * 3_600_000);
+    gh('t14', 'prMerged', 'fieldwork-studio/pingo#121', DAY);
+    gh('t12', 'env', 'Production', DAY);
+    gh('t12', 'env', 'Staging', 2 * DAY);
   }
 
   // Lookups
@@ -482,7 +527,31 @@ export class WorkMock {
       assignees: [...t.assignees],
       doneAt: t.doneAt,
       comments: t.discussion ? this.host.messages.filter((m) => m.room === t.discussion).length : 0,
+      github: this.githubSummary(t),
     };
+  }
+  /** As the server's card summary: any open PR shows as open, else draft, merged, closed. */
+  private githubSummary(t: Task): TaskGithub | undefined {
+    const rows = this.prs[t._id] ?? [];
+    if (!rows.length) return undefined;
+    const state = (['open', 'draft', 'merged'] as const).find((s) => rows.some((r) => r.state === s)) ?? 'closed';
+    const order = this.github[t.space]?.envs.map((e) => e.name) ?? [];
+    const reached = rows.filter((r) => r.state === 'merged').flatMap((r) => r.envs);
+    const env = [...reached].sort((a, b) => order.indexOf(b) - order.indexOf(a))[0];
+    return { prs: rows.length, state, env };
+  }
+  private githubOf(space: string): GithubSpace {
+    return (this.github[space] ??= { installs: [], choices: [], returned: false, envs: [] });
+  }
+  private boardAutomation(board: string) {
+    const cols = this.columnsOf(board);
+    return (
+      this.boardGithub[board] ?? {
+        auto: true,
+        review: cols.find((c) => c.name.toLowerCase().includes('review'))?._id,
+        done: cols.find((c) => c.category === 'done')?._id,
+      }
+    );
   }
   private summary(b: Board): BoardSummary {
     return { _id: b._id, space: b.space, name: b.name, icon: b.icon, room: b.room, rank: b.rank };
@@ -627,6 +696,24 @@ export class WorkMock {
           page: t.page,
           events: [...t.events],
         } satisfies TaskDetail;
+      }
+      case 'github:status': {
+        const g = this.githubOf(a.space as string);
+        return {
+          configured: true,
+          installUrl: 'https://github.com/apps/pingo/installations/new',
+          installs: [...g.installs],
+          choices: g.choices.filter((c) => !g.installs.some((i) => i.installation === c.installation)),
+          returned: g.returned,
+          envs: g.envs.map((e) => ({ ...e })),
+          canManage: true,
+        } satisfies GithubStatus;
+      }
+      case 'github:taskPrs':
+        return [...(this.prs[a.task as string] ?? [])].sort((x, y) => y.number - x.number);
+      case 'github:boardSettings': {
+        const b = this.board(a.board as string);
+        return { ...this.boardAutomation(b._id), connected: this.githubOf(b.space).installs.length > 0, canManage: true };
       }
       case 'tasks:find':
         return this.tasks.find((t) => t.space === a.space && t.number === a.number)?._id ?? null;
@@ -1054,6 +1141,40 @@ export class WorkMock {
         this.log(t, archived ? 'archived' : 'restored');
         return null;
       }
+      case 'github:authorize': {
+        // No GitHub in the demo: come straight back with one installation to pick.
+        const g = this.githubOf(a.space as string);
+        g.returned = true;
+        g.choices = [{ installation: 2, account: 'you' }];
+        return '';
+      }
+      case 'github:link': {
+        const g = this.githubOf(a.space as string);
+        const c = g.choices.find((c) => c.installation === a.installation) ?? fail("Your GitHub account can't reach that installation");
+        if (!g.installs.some((i) => i.installation === c.installation)) g.installs.push({ ...c });
+        return null;
+      }
+      case 'github:unlink': {
+        const g = this.githubOf(a.space as string);
+        g.installs = g.installs.filter((i) => i.installation !== a.installation);
+        return null;
+      }
+      case 'github:setEnvs': {
+        const envs = (a.envs as EnvRule[])
+          .map((e) => ({ name: e.name.trim(), branch: e.branch?.trim().replace(/^refs\/heads\//, '') || undefined }))
+          .filter((e) => e.name);
+        if (new Set(envs.map((e) => e.name.toLowerCase())).size !== envs.length)
+          return fail('Each environment needs its own name');
+        this.githubOf(a.space as string).envs = envs;
+        return null;
+      }
+      case 'github:setBoard':
+        this.boardGithub[a.board as string] = {
+          auto: a.auto as boolean,
+          review: (a.review as string | null) ?? undefined,
+          done: (a.done as string | null) ?? undefined,
+        };
+        return null;
       case 'tasks:description': {
         const t = this.task(a.task as string);
         if (t.archived) fail('Restore the task to edit it');

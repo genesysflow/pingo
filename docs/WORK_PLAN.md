@@ -757,6 +757,46 @@ asked for after testing the peek.
   button, bare `#`, a page by `#`, Copy link pasted from a task and a page), real e2e chat, work and docs specs
   9/9.
 
+**GitHub (2026-12-16, branch `work/w1`, not pushed):** asked for so a task shows its pull requests and which
+environment it reached. Decided with the user: a GitHub App; environments from both a branch mapping and GitHub
+Deployments; tasks move as PRs open and merge, per board and switchable off. `crates/pingo-server/src/github.rs`.
+- Setup: each server registers its own GitHub App (docs/SELF_HOSTING.md "GitHub"); its credentials live in the
+  Environment. Space admins (Manage space) connect in Settings → GitHub. GitHub doesn't vouch for the
+  installation id in its setup redirect, so Connect GitHub signs the admin in with GitHub (signed `state`) and
+  offers the installations their GitHub account can reach. The redirect only bounces `code` and `state` to the
+  app in the URL fragment; the app finishes with `github.connect` as the signed-in user, so someone else's
+  browser can't complete another admin's attempt.
+- Webhooks (`/github/webhook`) are checked (HMAC over the raw body, constant time) in an action; mutations do no
+  network I/O. `pull_request`: keys (`PREFIX-n`, any case, on word boundaries, ≤ 20) in the head branch, title
+  and body link tasks, only in spaces the installation is connected to; one `task_prs` row per task and PR;
+  `Task.github` keeps a card summary (count, state, furthest environment) so columns read no PR rows. Activity
+  gets actor-less events (`TaskEventView.actor` is optional now; the UI says "GitHub").
+- Moves, on a PR changing state: an open PR moves the task to the board's review column (default: the first
+  column named like "review"); when nothing is open or draft and one merged, to its Done column (default: the
+  first Done column). Only forward, never out of a closed column, never an archived task. `github.setBoard`
+  turns it off or picks other columns.
+- Environments, in promotion order per space. A branch maps pushes to an environment; otherwise a successful
+  deployment to an environment of that name counts (unlisted ones, like per-PR previews, are ignored). The
+  `track` action asks GitHub's compare API which merged PRs (newest 50 per repo) the new head contains: one call
+  when it moved forward from the last head, one per PR otherwise, so rollbacks take PRs out again. A merge
+  rechecks against each environment's current head and can only add; heads carry the delivery's arrival time so
+  an older delivery finishing late can't move one back. Disconnecting (or uninstalling) removes the links and
+  badges in batches.
+- UI: a PR badge on cards (state, environment), "Pull requests" in the peek with environment pills and "Copy
+  branch name" (`fw-12-title-words`), a GitHub control in the board header, Settings → GitHub (install link,
+  Connect, accounts, environments editor). Demo mode has seeded PRs and environments.
+- Not built: GitHub issues, commit links, check status, PR reviews; repositories aren't chosen per board (an
+  installation's repos all count); no retry when GitHub's API fails during tracking (the next push or
+  deployment catches up).
+- Verified: `cargo test -p pingo-server` 105 (adds 10 in `github_tests.rs`: GitHub's documented signature vector,
+  key matching, connecting only as the person who started it, forged state, links scoped to connected spaces,
+  moves and board settings, environments from pushes and deployments with a rollback, a merge and its push in
+  either order, a stale move ignored, disconnecting; against signed fixture payloads and a local fake GitHub
+  API with RS256 checked on a PKCS#1 key), clippy clean; `bun run check` clean, `bun run test` 113; mock e2e
+  35/35 (adds the GitHub journey); real e2e chat, docs, inbox, work and a new GitHub spec 11/11 (Connect GitHub
+  through a fake GitHub sign-in in the browser, then signed webhooks link the task and move it to Done). Not
+  tried against github.com.
+
 ### Thin v1 = W1 + W2 + W3. Non-goals for v1
 
 - Sprints, story points, burndown and velocity charts.

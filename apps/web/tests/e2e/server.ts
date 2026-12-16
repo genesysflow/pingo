@@ -18,6 +18,14 @@ const env = {
   PINGO_PUBLIC_IPS: mediaIp,
   PINGO_UDP_PORT: '0',
   PINGO_APP_URL: production ? origin : `http://127.0.0.1:${webPort}`,
+  // A GitHub App pointed at the fake GitHub that real/github.spec.ts serves; never the real one.
+  PINGO_GITHUB_APP_SLUG: 'pingo-e2e',
+  PINGO_GITHUB_CLIENT_ID: 'Iv1.e2e',
+  PINGO_GITHUB_CLIENT_SECRET: 'e2e-client-secret',
+  PINGO_GITHUB_PRIVATE_KEY: 'unused: no installation token is needed in the browser tests',
+  PINGO_GITHUB_WEBHOOK_SECRET: 'e2e-webhook-secret',
+  PINGO_GITHUB_URL: `http://127.0.0.1:${process.env.PINGO_E2E_GITHUB_PORT ?? '8097'}`,
+  PINGO_GITHUB_API_URL: `http://127.0.0.1:${process.env.PINGO_E2E_GITHUB_PORT ?? '8097'}`,
   ...(production ? { PINGO_WEB_DIR: resolve(root, 'apps/web/dist') } : {}),
 };
 const backend = spawn(

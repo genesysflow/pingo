@@ -759,3 +759,58 @@ test('referencing work in chat: `#` for tasks and pages, the # button, and Copy 
   await page.keyboard.press('Control+V');
   await expect(input).toHaveValue('[Team handbook](/s/fieldwork/p/p-handbook) ');
 });
+
+test('GitHub: pull requests and environments on cards and in the peek, board moves, connecting in settings', async ({
+  page,
+  context,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/s/fieldwork/b/b-design');
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+
+  // The card shows an open PR; the peek lists it, and GitHub's moves in the activity.
+  const card = board.getByRole('button', { name: /^FW-9 / });
+  await expect(card.locator('.gh.open')).toBeVisible();
+  await card.click();
+  const panel = page.getByRole('complementary', { name: 'Task FW-9' });
+  const prs = panel.getByRole('region', { name: 'Pull requests' });
+  await expect(prs.getByRole('link', { name: /FW-9: heading typeface/ })).toHaveAttribute(
+    'href',
+    'https://github.com/fieldwork-studio/pingo/pull/128',
+  );
+  await expect(prs).toContainText('pingo#128 · Open · fw-9-heading-typeface');
+  await expect(panel.getByRole('region', { name: 'Activity' })).toContainText('GitHub moved it to Review');
+  await prs.getByRole('button', { name: 'Copy branch name' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('fw-9-pick-a-typeface-for-headings');
+
+  // A shipped task: merged, in Production (the furthest environment), on its card too.
+  await page.goto('/s/fieldwork/b/b-release');
+  const release = page.getByRole('region', { name: 'Board', exact: true });
+  await expect(release.getByRole('button', { name: /^FW-12 / }).locator('.gh.merged')).toHaveText('Production');
+  await release.getByRole('button', { name: /^FW-12 / }).click();
+  await expect(
+    page.getByRole('complementary', { name: 'Task FW-12' }).getByRole('region', { name: 'Pull requests' }),
+  ).toContainText('StagingProduction');
+
+  // The board's moves can be turned off.
+  await release.getByText('GitHub', { exact: true }).click();
+  const moves = page.getByRole('group', { name: 'GitHub moves' });
+  await expect(moves.getByRole('combobox', { name: 'When it merges' })).toHaveValue('b-release-shipped');
+  await moves.getByRole('checkbox', { name: /Move tasks/ }).uncheck();
+  await expect(release.getByText('GitHub: off')).toBeVisible();
+
+  // Settings → GitHub: connect another account, add an environment.
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  await page.getByRole('button', { name: 'GitHub', exact: true }).click();
+  await expect(page.getByText('fieldwork-studio')).toBeVisible();
+  await page.getByRole('button', { name: 'Connect GitHub' }).click();
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.locator('.install-row')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Add environment' }).click();
+  await page.getByRole('textbox', { name: 'Environment name' }).last().fill('Preview');
+  await page.getByRole('button', { name: 'Save environments' }).click();
+  await expect(page.getByRole('button', { name: 'Saved' })).toBeVisible();
+  expect(errors).toEqual([]);
+});

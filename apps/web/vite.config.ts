@@ -33,6 +33,9 @@ export default defineConfig({
     '/api': { target: backend, ws: true },
     '/rtc': { target: backend, ws: true },
     '/live': { target: backend, ws: true },
+    // GitHub's sign-in redirect and webhooks (crates/pingo-server/src/github.rs).
+    '/github/callback': { target: backend },
+    '/github/webhook': { target: backend },
   } },
   test: { include: ['tests/**/*.test.ts'] },
 });

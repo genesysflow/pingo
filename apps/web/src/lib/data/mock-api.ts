@@ -33,6 +33,10 @@ import type {
   PageInfo,
   PageHit,
   LiveTicket,
+  GithubStatus,
+  EnvRule,
+  PrView,
+  BoardGithubView,
 } from './types';
 const q = <A, R>(path: string) => makeFunctionReference<'query', A, R>('query', path);
 const m = <A, R = void>(path: string) => makeFunctionReference<'mutation', A, R>('mutation', path);
@@ -201,6 +205,19 @@ export const api = {
     restore: m<{ task: string }, null>('tasks:restore'),
     discussion: m<{ task: string }, string>('tasks:discussion'),
     description: m<{ task: string }, string>('tasks:description'),
+  },
+  github: {
+    status: q<{ space: string }, GithubStatus>('github:status'),
+    authorize: m<{ space: string }, string>('github:authorize'),
+    connect: a<{ code: string; state: string }, string>('github:connect'),
+    link: m<{ space: string; installation: number }, null>('github:link'),
+    unlink: m<{ space: string; installation: number }, null>('github:unlink'),
+    setEnvs: m<{ space: string; envs: EnvRule[] }, null>('github:setEnvs'),
+    taskPrs: q<{ task: string }, PrView[]>('github:taskPrs'),
+    boardSettings: q<{ board: string }, BoardGithubView>('github:boardSettings'),
+    setBoard: m<{ board: string; auto: boolean; review?: string | null; done?: string | null }, null>(
+      'github:setBoard',
+    ),
   },
   views: {
     list: q<{ board: string }, ViewInfo[]>('views:list'),

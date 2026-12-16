@@ -78,6 +78,9 @@
     SquareCheckBig,
     NotebookPen,
     List,
+    GitPullRequest,
+    GitMerge,
+    Copy,
   } from '@lucide/svelte';
   const icons = {
     hash: Hash,
@@ -159,6 +162,9 @@
     task: SquareCheckBig,
     notes: NotebookPen,
     list: List,
+    pr: GitPullRequest,
+    merge: GitMerge,
+    copy: Copy,
   };
   let {
     name,

@@ -161,6 +161,46 @@ invites, turn off **Sign-ups** in the dashboard's **Settings**.
 A typo in `.env` (say `PINGO_REGISTRATION=closed`) stops the container at startup instead of leaving the server
 open. A typo in the dashboard locks everyone out with "Registration is misconfigured" until you fix it.
 
+## GitHub
+
+Spaces can connect GitHub so tasks show their pull requests, move when a PR opens and merges, and show which
+environment a merged PR reached. Each server registers its own GitHub App once; space admins then connect it in
+Settings → GitHub.
+
+1. On GitHub: Settings → Developer settings → GitHub Apps → New GitHub App (under your organization if the app
+   should belong to it).
+   - Callback URL: `PINGO_URL/github/callback`. Leave "Request user authorization (OAuth) during installation"
+     off; Pingo asks for it when an admin clicks Connect GitHub.
+   - Webhook URL: `PINGO_URL/github/webhook`, with a long random secret (`openssl rand -hex 32`).
+   - Repository permissions: Pull requests, Contents and Deployments, all read-only (Metadata comes with them).
+   - Subscribe to events: Pull request, Push, Deployment status.
+2. Generate a private key (a `.pem` file) and a client secret on the app's page.
+3. Give Pingo the app's details, in the dashboard's Environment (`/_/`, no restart) or the server's environment:
+
+| Variable | What it is |
+|---|---|
+| `PINGO_GITHUB_APP_SLUG` | The app's URL name, as in `github.com/apps/<slug>` |
+| `PINGO_GITHUB_CLIENT_ID` | The app's client ID (`Iv1.…` or `Iv23…`) |
+| `PINGO_GITHUB_CLIENT_SECRET` | A client secret |
+| `PINGO_GITHUB_PRIVATE_KEY` | The whole `.pem` file. In a single-line value, write line breaks as `\n` |
+| `PINGO_GITHUB_WEBHOOK_SECRET` | The webhook secret from step 1 |
+| `PINGO_GITHUB_API_URL`, `PINGO_GITHUB_URL` | Only for GitHub Enterprise Server: its API and web addresses |
+
+Then, in a space: Settings → GitHub → Install on GitHub (pick the repositories), and Connect GitHub. Connecting
+signs the admin in with GitHub and offers the installations that their GitHub account can reach: anyone with
+access to one repository of an installation can connect all of it, so install the app only on the repositories
+a space should see.
+
+Keys match in the branch name, PR title and description, ignoring case (`fw-12-login` links `FW-12`), and only in
+spaces the installation is connected to. Environments are listed per space: one with a branch (Staging ← `main`)
+moves on every push to it, one without (Production) moves when a GitHub deployment to an environment of that
+name succeeds. Deployments to environments the space doesn't list, such as per-PR previews, are ignored. Pingo
+checks which merged PRs an environment contains with GitHub's compare API, the newest 50 merged PRs per
+repository at most.
+
+To try it on a laptop, GitHub needs to reach the webhook URL: use a tunnel you trust, or skip webhooks and test
+the rest.
+
 ## Calls behind NAT and firewalls
 
 Calls need UDP between browsers and `PINGO_PUBLIC_IPS:PINGO_UDP_PORT`:
