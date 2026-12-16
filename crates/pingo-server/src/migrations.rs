@@ -1,6 +1,7 @@
 //! Data migrations. They run once per database, in name order, in the background after startup
 //! (`RXFERRIX_MIGRATE`, set by default in `main`).
 use crate::model::{Perm, Role};
+use crate::pages::Page;
 use rxferrix::prelude::*;
 use serde_json::Value;
 
@@ -23,9 +24,30 @@ fn grant_work(doc: &Value) -> Option<Value> {
         .then(|| json!({ "perms": (perms | Perm::EDIT_WORK).bits() }))
 }
 
+/// Pages stored before task descriptions have no `task` key. Indexes key a missing field apart from `null`, so
+/// without this they'd drop out of `by_space_tree`, which the tree reads with `task == None`.
+#[migration(table = Page, name = "0002_page_task")]
+pub async fn page_task(_ctx: &MutationCtx, doc: Value) -> Result<Option<Value>> {
+    Ok(no_task(&doc))
+}
+
+fn no_task(doc: &Value) -> Option<Value> {
+    doc.get("task").is_none().then(|| json!({ "task": null }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_without_a_task_key_get_a_null_one() {
+        assert_eq!(
+            no_task(&json!({ "title": "Old" })),
+            Some(json!({ "task": null }))
+        );
+        assert_eq!(no_task(&json!({ "title": "New", "task": null })), None);
+        assert_eq!(no_task(&json!({ "title": "Desc", "task": "t1" })), None);
+    }
 
     #[test]
     fn grants_edit_work_only_to_everyone_roles_that_can_send() {
