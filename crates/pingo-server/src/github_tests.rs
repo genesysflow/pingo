@@ -230,6 +230,8 @@ async fn deliver_raw(f: &Fixture, event: &str, signature: &str, body: Vec<u8>) -
 }
 
 struct Pr<'a> {
+    /// The repository the head branch is in: `acme/app`, or a fork.
+    from: &'a str,
     number: u32,
     branch: &'a str,
     title: &'a str,
@@ -247,12 +249,13 @@ fn pr(p: Pr, installation: i64) -> Value {
             "html_url": format!("https://github.com/acme/app/pull/{}", p.number),
             "merged": p.merged.is_some(), "merged_at": p.merged.map(|_| "2026-12-16T10:00:00Z"),
             "merge_commit_sha": p.merged,
-            "head": { "ref": p.branch }, "base": { "ref": "main" }, "user": { "login": "octo" },
+            "head": { "ref": p.branch, "repo": { "full_name": p.from } }, "base": { "ref": "main" }, "user": { "login": "octo" },
         }
     })
 }
 fn open_pr<'a>(number: u32, branch: &'a str, title: &'a str) -> Pr<'a> {
     Pr {
+        from: "acme/app",
         number,
         branch,
         title,
@@ -678,6 +681,19 @@ async fn prs_link_tasks_by_key_and_move_them_forward() {
     )
     .await;
     assert_eq!(detail(&f, ids[0]).await.status_name, "In progress");
+
+    // A PR from a fork links TEA-2 but doesn't move it: anyone can open one on a public repo.
+    f.t.as_user(f.ann)
+        .mutation::<tasks::moveTask>((ids[1], b.columns[0].id, None, None))
+        .await
+        .unwrap();
+    let from_fork = Pr {
+        from: "stranger/app",
+        ..open_pr(9, "tea-2", "Drive-by")
+    };
+    deliver(&f, "pull_request", pr(from_fork, 7)).await;
+    assert_eq!(prs(&f, ids[1]).await.len(), 1);
+    assert_eq!(detail(&f, ids[1]).await.status_name, "To do");
 }
 
 #[tokio::test]
@@ -901,6 +917,16 @@ async fn merged_prs_follow_branches_and_deployments_into_environments() {
         Some("Production")
     );
 
+    // Staging follows main only: a late deployment of an older sha to "staging" doesn't move it.
+    deliver(
+        &f,
+        "deployment_status",
+        deployed("staging", "c1", "success"),
+    )
+    .await;
+    f.t.run_due_jobs().await.unwrap();
+    assert_eq!(envs(&f, ids[0]).await, ["Staging", "Production"]);
+
     // A rollback to before the merge takes it out again.
     deliver(
         &f,
@@ -917,6 +943,35 @@ async fn merged_prs_follow_branches_and_deployments_into_environments() {
             .iter()
             .any(|e| e.kind == "envGone" && e.detail == "Production")
     );
+
+    // Renaming Staging drops it from the card and the peek until something reaches the new name.
+    f.t.as_user(f.ann)
+        .mutation::<github::setEnvs>((
+            f.space,
+            vec![EnvRule {
+                name: "QA".into(),
+                branch: Some("main".into()),
+            }],
+        ))
+        .await
+        .unwrap();
+    assert!(envs(&f, ids[0]).await.is_empty());
+    assert_eq!(detail(&f, ids[0]).await.card.github.unwrap().env, None);
+}
+
+#[tokio::test]
+async fn big_deliveries_are_accepted() {
+    let f = fixture().await;
+    configure(&f).await;
+    connect(&f).await;
+    // A push with many commits: about 2 MB of JSON.
+    let commits: Vec<Value> = (0..4000)
+        .map(|i| json!({ "id": format!("{i:040}"), "message": "x".repeat(400) }))
+        .collect();
+    let mut payload = push("c3", "experiment");
+    payload["commits"] = json!(commits);
+    assert!(serde_json::to_vec(&payload).unwrap().len() > 1_800_000);
+    assert_eq!(deliver(&f, "push", payload).await, StatusCode::OK);
 }
 
 #[tokio::test]

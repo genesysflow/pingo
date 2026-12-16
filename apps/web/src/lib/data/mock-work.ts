@@ -536,7 +536,7 @@ export class WorkMock {
     if (!rows.length) return undefined;
     const state = (['open', 'draft', 'merged'] as const).find((s) => rows.some((r) => r.state === s)) ?? 'closed';
     const order = this.github[t.space]?.envs.map((e) => e.name) ?? [];
-    const reached = rows.filter((r) => r.state === 'merged').flatMap((r) => r.envs);
+    const reached = rows.filter((r) => r.state === 'merged').flatMap((r) => r.envs.filter((e) => order.includes(e)));
     const env = [...reached].sort((a, b) => order.indexOf(b) - order.indexOf(a))[0];
     return { prs: rows.length, state, env };
   }

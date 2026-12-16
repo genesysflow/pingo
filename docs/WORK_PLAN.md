@@ -773,10 +773,12 @@ Deployments; tasks move as PRs open and merge, per board and switchable off. `cr
   gets actor-less events (`TaskEventView.actor` is optional now; the UI says "GitHub").
 - Moves, on a PR changing state: an open PR moves the task to the board's review column (default: the first
   column named like "review"); when nothing is open or draft and one merged, to its Done column (default: the
-  first Done column). Only forward, never out of a closed column, never an archived task. `github.setBoard`
+  first Done column). Only forward, never out of a closed column, never an archived task, never for a PR from a
+  fork (it still links). `github.setBoard`
   turns it off or picks other columns.
 - Environments, in promotion order per space. A branch maps pushes to an environment; otherwise a successful
-  deployment to an environment of that name counts (unlisted ones, like per-PR previews, are ignored). The
+  deployment to an environment of that name counts (unlisted ones, like per-PR previews, are ignored, and so are
+  deployments to a branch-mapped one). Renamed or removed environments drop off cards and the peek. The
   `track` action asks GitHub's compare API which merged PRs (newest 50 per repo) the new head contains: one call
   when it moved forward from the last head, one per PR otherwise, so rollbacks take PRs out again. A merge
   rechecks against each environment's current head and can only add; heads carry the delivery's arrival time so
@@ -788,10 +790,10 @@ Deployments; tasks move as PRs open and merge, per board and switchable off. `cr
 - Not built: GitHub issues, commit links, check status, PR reviews; repositories aren't chosen per board (an
   installation's repos all count); no retry when GitHub's API fails during tracking (the next push or
   deployment catches up).
-- Verified: `cargo test -p pingo-server` 105 (adds 10 in `github_tests.rs`: GitHub's documented signature vector,
+- Verified: `cargo test -p pingo-server` 106 (adds 11 in `github_tests.rs`: GitHub's documented signature vector,
   key matching, connecting only as the person who started it, forged state, links scoped to connected spaces,
   moves and board settings, environments from pushes and deployments with a rollback, a merge and its push in
-  either order, a stale move ignored, disconnecting; against signed fixture payloads and a local fake GitHub
+  either order, a stale move ignored, fork PRs, a renamed environment, a 2 MB delivery, disconnecting; against signed fixture payloads and a local fake GitHub
   API with RS256 checked on a PKCS#1 key), clippy clean; `bun run check` clean, `bun run test` 113; mock e2e
   35/35 (adds the GitHub journey); real e2e chat, docs, inbox, work and a new GitHub spec 11/11 (Connect GitHub
   through a fake GitHub sign-in in the browser, then signed webhooks link the task and move it to Done). Not

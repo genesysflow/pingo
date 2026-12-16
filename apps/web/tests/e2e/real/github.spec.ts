@@ -59,7 +59,7 @@ const pr = (branch: string, state: 'open' | 'closed', merged: string | null) => 
     merged_at: merged ? '2026-12-16T10:00:00Z' : null,
     merge_commit_sha: merged,
     html_url: 'https://github.com/e2e-org/app/pull/7',
-    head: { ref: branch },
+    head: { ref: branch, repo: { full_name: 'e2e-org/app' } },
     base: { ref: 'main' },
     user: { login: 'octo' },
   },

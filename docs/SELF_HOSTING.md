@@ -192,9 +192,10 @@ access to one repository of an installation can connect all of it, so install th
 a space should see.
 
 Keys match in the branch name, PR title and description, ignoring case (`fw-12-login` links `FW-12`), and only in
-spaces the installation is connected to. Environments are listed per space: one with a branch (Staging ← `main`)
-moves on every push to it, one without (Production) moves when a GitHub deployment to an environment of that
-name succeeds. Deployments to environments the space doesn't list, such as per-PR previews, are ignored. Pingo
+spaces the installation is connected to. A pull request from a fork links its tasks but never moves them, since anyone can open
+one on a public repository. Environments are listed per space: one with a branch (Staging ← `main`)
+moves on every push to it and ignores deployments, one without (Production) moves when a GitHub deployment to
+an environment of that name succeeds. Renaming or removing an environment takes it off the cards. Deployments to environments the space doesn't list, such as per-PR previews, are ignored. Pingo
 checks which merged PRs an environment contains with GitHub's compare API, the newest 50 merged PRs per
 repository at most.
 

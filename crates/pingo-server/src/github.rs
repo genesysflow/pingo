@@ -223,6 +223,9 @@ pub struct PrInfo {
     #[ts(optional)]
     pub merge_sha: Option<String>,
     pub author: String,
+    /// Opened from another repository (or one since deleted): anyone can do that on a public repo, so it links
+    /// but doesn't move tasks.
+    pub fork: bool,
 }
 
 // ── Configuration ──────────────────────────────────────────────────────────────────────────────────────────
@@ -367,23 +370,27 @@ pub fn pr_info(payload: &Value) -> Option<PrInfo> {
             .then(|| s(pr, "merge_commit_sha"))
             .filter(|m| !m.is_empty()),
         author: pr.get("user").map(|u| s(u, "login")).unwrap_or_default(),
+        fork: pr
+            .get("head")
+            .and_then(|h| h.get("repo"))
+            .and_then(|r| r.get("full_name"))
+            .and_then(Value::as_str)
+            != payload
+                .get("repository")
+                .and_then(|r| r.get("full_name"))
+                .and_then(Value::as_str),
     })
 }
 
-/// The furthest environment among the merged PRs: by the space's order, else the one reached last.
+/// The furthest environment among the merged PRs, by the space's order.
 fn furthest_env(order: &[EnvRule], rows: &[&TaskPr]) -> Option<String> {
-    let mut best: Option<(usize, String)> = None;
-    let mut last_unknown: Option<String> = None;
-    for r in rows.iter().filter(|r| r.merged) {
-        for e in &r.envs {
-            match order.iter().position(|o| o.name.eq_ignore_ascii_case(e)) {
-                Some(i) if best.as_ref().is_none_or(|(b, _)| i > *b) => best = Some((i, e.clone())),
-                Some(_) => {}
-                None => last_unknown = Some(e.clone()),
-            }
-        }
-    }
-    best.map(|(_, e)| e).or(last_unknown)
+    // Environments since removed from the space's list don't count.
+    rows.iter()
+        .filter(|r| r.merged)
+        .flat_map(|r| &r.envs)
+        .filter_map(|e| order.iter().position(|o| o.name.eq_ignore_ascii_case(e)))
+        .max()
+        .map(|i| order[i].name.clone())
 }
 
 /// The card's summary: any open PR shows as open (a draft only if nothing is open), else merged, else closed.
@@ -676,10 +683,37 @@ pub async fn setEnvs(ctx: &MutationCtx, space: Id<Space>, envs: Vec<EnvRule>) ->
     }
     match settings(&ctx.db, space).await? {
         Some(s) if s.envs == clean => {}
-        Some(s) => ctx.db.patch(s.id, json!({ "envs": clean })).await?,
-        None => {
-            ctx.db.insert(GithubSettings { space, envs: clean }).await?;
+        Some(s) => {
+            ctx.db.patch(s.id, json!({ "envs": clean })).await?;
+            resummarize(ctx, space, &clean).await?;
         }
+        None => {
+            ctx.db
+                .insert(GithubSettings {
+                    space,
+                    envs: clean.clone(),
+                })
+                .await?;
+            resummarize(ctx, space, &clean).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Card summaries follow a changed environment list (renamed or removed ones drop off). Bounded: the PR rows of
+/// a space are few compared with its tasks, and a write only happens where the summary changed.
+async fn resummarize(ctx: &MutationCtx, space: Id<Space>, order: &[EnvRule]) -> Result<()> {
+    let rows = ctx
+        .db
+        .query::<TaskPr>()
+        .with_index(TaskPr::by_space_installation, |q| {
+            q.eq(TaskPr::space, space)
+        })
+        .take(2000)
+        .await?;
+    let tasks: HashSet<Id<Task>> = rows.iter().map(|r| r.task).collect();
+    for t in tasks {
+        refresh_task(ctx, t, order).await?;
     }
     Ok(())
 }
@@ -692,6 +726,8 @@ pub async fn taskPrs(ctx: &QueryCtx, task: Id<Task>) -> Result<Vec<PrView>> {
     tasks::require_task(&ctx.db, task, user, Perm::VIEW).await?;
     let mut rows = rows_of_task(&ctx.db, task).await?;
     rows.sort_by(|a, b| a.repo.cmp(&b.repo).then(b.number.cmp(&a.number)));
+    let order = env_order(&ctx.db, tasks::get_task(&ctx.db, task).await?.space).await?;
+    let listed = |e: &String| order.iter().any(|o| o.name.eq_ignore_ascii_case(e));
     Ok(rows
         .iter()
         .map(|r| PrView {
@@ -703,7 +739,7 @@ pub async fn taskPrs(ctx: &QueryCtx, task: Id<Task>) -> Result<Vec<PrView>> {
             head: r.head.clone(),
             base: r.base.clone(),
             author: r.author.clone(),
-            envs: r.envs.clone(),
+            envs: r.envs.iter().filter(|e| listed(e)).cloned().collect(),
         })
         .collect())
 }
@@ -969,7 +1005,7 @@ pub async fn pull_request(ctx: &MutationCtx, installation: i64, pr: PrInfo) -> R
             }
             refresh_task(ctx, t.id, &order).await?;
             // Only on a change of state, so edits to a merged PR don't undo someone's manual move.
-            if was != Some(pr.state) {
+            if was != Some(pr.state) && !pr.fork {
                 automate(ctx, t.id).await?;
             }
         }
@@ -1077,7 +1113,9 @@ pub async fn moved(
             .into_iter()
             .filter(|e| match (&branch, &env) {
                 (Some(b), _) => e.branch.as_deref() == Some(b.as_str()),
-                (None, Some(name)) => e.name.eq_ignore_ascii_case(name),
+                // A branch-mapped environment follows its branch only: a late deployment of an older sha
+                // would move it back.
+                (None, Some(name)) => e.branch.is_none() && e.name.eq_ignore_ascii_case(name),
                 _ => false,
             })
             .map(|e| e.name)
