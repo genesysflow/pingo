@@ -347,7 +347,8 @@
       e.preventDefault();
       shortcutSheet = !shortcutSheet;
     }
-    if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) {
+    // Something inside already used this Escape (an editor menu closing): it isn't for the panels.
+    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"]')) {
       workUi.peek = null;
       thread = null;
       members = false;

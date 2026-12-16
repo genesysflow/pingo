@@ -250,7 +250,7 @@
       {
         key: 'page',
         label: 'Page',
-        hint: 'A new page inside this one',
+        hint: description ? 'A new page in Docs' : 'A new page inside this one',
         glyph: '📄',
         words: 'subpage doc',
         run: (s) => ed!.insertPage(s, pageChip('', true), ''),
@@ -375,6 +375,11 @@
     };
   });
 
+  // In the task panel the menu can open near the panel's bottom edge: scroll it into view.
+  let menuEl = $state<HTMLDivElement>();
+  $effect(() => {
+    if (description && menuEl && menuAt) menuEl.scrollIntoView({ block: 'nearest' });
+  });
   function onMenu(s: MenuState | null) {
     if (!s || !menu || s.kind !== menu.kind || s.query !== menu.query) {
       selected = 0;
@@ -655,6 +660,7 @@
       </div>{/if}
     {#if menu && menuAt && (items.length || menu.kind !== 'task')}<div
         class="inline-menu"
+        bind:this={menuEl}
         style:left="{menuAt.left}px"
         style:top="{menuAt.top}px"
         role="listbox"

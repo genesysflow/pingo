@@ -668,6 +668,13 @@ test('task descriptions: written in the peek with the page editor, kept, and out
   await description.getByRole('button', { name: 'Add a description…' }).click();
   const prose = description.getByRole('textbox', { name: 'Page content' });
   await expect(prose).toBeFocused();
+  // Escape closes the menu, not the panel.
+  await page.keyboard.type('/');
+  await expect(page.getByRole('listbox', { name: 'Blocks' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox', { name: 'Blocks' })).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Backspace');
   await page.keyboard.type('/todo');
   await expect(page.getByRole('listbox', { name: 'Blocks' })).toBeVisible();
   await page.keyboard.press('Enter');
@@ -683,5 +690,14 @@ test('task descriptions: written in the peek with the page editor, kept, and out
   await expect(docsNav(page)).toContainText('Team handbook');
   await expect(docsNav(page)).not.toContainText('Make joining a call');
   await expect(docsNav(page)).not.toContainText('Softer palette');
+
+  // Opened on its own (a link, a search hit), a description shows as its task; the palette lists the task once.
+  await page.goto('/s/fieldwork/p/p-t1-desc');
+  await expect(page.getByRole('complementary', { name: 'Task FW-1' })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('Softer palette');
+  const dialog = page.getByRole('dialog', { name: 'Search' });
+  await expect(dialog.getByRole('option', { name: /FW-1 Softer palette/ })).toBeVisible();
+  await expect(dialog.getByText('Softer palette for empty states', { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });

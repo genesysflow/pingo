@@ -720,23 +720,27 @@ asked for after testing the peek.
   archived task), like `tasks.discussion`. The page keeps the task's title (renames follow) so search, mentions
   and "Referenced in" name it, and `PageSummary.task` / `NoticePage.task` tell the client to open the task.
   `by_space_tree` gained `task`, so the tree, `last_sibling` and the import's 1000-page count read only real
-  pages and descriptions never use up the cap. Access defers to the task in `pages::readable` and
+  pages and descriptions never use up the cap; migration `0002_page_task` gives older pages `task: null`, since an
+  index keys a missing field apart from `null`. Access defers to the task in `pages::readable` and
   `Readable::page`, so `pages.get`, `/live` tickets and the hub's rechecks, search, backlinks and mention notices
   follow the task's board wherever it moves. Tree operations on a description are `task_description`.
 - Web: a Description section in the task peek. "Add a description…" makes the page, and the editor (and its
   `/live` socket) only loads once there is one. It's `PageView` in a compact `description` mode: no title,
   cover or breadcrumbs, the block grip without the `+`, menus kept inside the panel, `[[` pages made at the top
   level in the board's room, new tasks on the task's board. The peek is 420 px wide (was 380). A description
-  opened on its own (palette, search, a link) shows its task instead, and Catch up says "Open task". Also fixed:
-  the editor never started when its module was cached and resolved before the page metadata arrived.
+  opened on its own (search, a link) shows its task instead, the palette lists a matching description as its task
+  (or not at all when the task is listed), and Catch up says "Open task". The slash menu scrolls into view near
+  the panel's bottom. Also fixed: the editor never started when its module was cached and resolved before the
+  page metadata arrived, and Escape that closed an editor menu also closed the task panel.
 - Not built: a description's history or templates; converting a description checklist into subtasks.
   Pre-existing and left alone: a flush with several authors credits its first author, so a mention typed by
   the second one doesn't notify the first.
-- Verified: `cargo test -p pingo-server` 94 (adds
+- Verified: `cargo test -p pingo-server` 95 (adds the migration's test and
   `a_task_description_is_a_hidden_page_readable_as_the_task_is`: idempotent create, hidden from the tree,
   title follows, tree operations refused, access, ticket and search lost when the task moves to a private
   room's board), clippy clean; `bun run check` clean, `bun run test` 113; mock e2e 33/33 (adds the seeded
-  description, chip and "Referenced in", writing one with the slash menu, kept after closing, not in the tree);
+  description, chip and "Referenced in", writing one with the slash menu, Escape, kept after closing, not in the
+  tree, a direct link opening the task, the palette listing it once);
   real e2e: the docs, work and inbox specs 8/8, including a new two-browser test (live co-editing, a mention
   whose Catch up item opens the task, kept on reload).
 

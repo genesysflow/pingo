@@ -91,12 +91,26 @@
       icon: 'task' as const,
       run: () => action(`task:${t._id}`),
     })),
-    ...found.pages.slice(0, 6).map((p) => ({
-      title: p.page.title || 'Untitled',
-      detail: 'Page',
-      icon: 'page' as const,
-      run: () => action(`page:${p.page._id}`),
-    })),
+    // A task's description matches as its task: skipped when the task is listed already.
+    ...found.pages
+      .filter((p) => !p.page.task || !found.tasks.slice(0, 6).some((t) => t._id === p.page.task))
+      .slice(0, 6)
+      .map((p) => {
+        const task = p.page.task;
+        return task
+          ? {
+              title: p.page.title || 'Untitled',
+              detail: 'Task description',
+              icon: 'task' as const,
+              run: () => action(`task:${task}`),
+            }
+          : {
+              title: p.page.title || 'Untitled',
+              detail: 'Page',
+              icon: 'page' as const,
+              run: () => action(`page:${p.page._id}`),
+            };
+      }),
     ...found.messages.slice(0, 8).map((m) => ({
       title: m.body.slice(0, 100),
       detail: `${m.author.name} · message`,
