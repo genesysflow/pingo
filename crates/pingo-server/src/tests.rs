@@ -2372,6 +2372,8 @@ async fn subscribed_queries_recheck_policy_and_membership_after_each_change() {
 
 #[path = "docs_tests.rs"]
 mod docs;
+#[path = "github_tests.rs"]
+mod github;
 #[path = "imports_tests.rs"]
 mod imports;
 #[path = "notices_tests.rs"]

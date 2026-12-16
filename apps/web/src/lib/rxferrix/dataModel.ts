@@ -4,6 +4,7 @@ import type { Id as GenericId } from "@rxferrix/client";
 
 /** Every table, mapped to the type of its documents (without the system fields). */
 export type DataModel = {
+  "board_github": { board: Id<"boards">, auto: boolean, review: Id<"task_statuses"> | null, done: Id<"task_statuses"> | null, };
   "boards": {
     space: Id<"spaces">,
     name: string,
@@ -17,6 +18,17 @@ export type DataModel = {
     archived: boolean,
   };
   "dm_members": { user: Id<"_users">, room: Id<"rooms">, };
+  "github_heads": {
+    space: Id<"spaces">,
+    repo: string,
+    env: string,
+    sha: string,
+    /** When the delivery that moved it arrived, so an older one finishing late can't move it back. */
+    at: number,
+  };
+  "github_installs": { space: Id<"spaces">, installation: number, account: string, createdBy: Id<"_users">, };
+  "github_pending": { user: Id<"_users">, space: Id<"spaces">, choices: Array<InstallChoice>, expires: number, };
+  "github_settings": { space: Id<"spaces">, envs: Array<EnvRule>, };
   "invites": { space: Id<"spaces">, code: string, uses: number, maxUses: number | null, expiresAt: number | null, };
   "meeting_notes": {
     room: Id<"rooms">,
@@ -104,7 +116,31 @@ export type DataModel = {
     open: boolean,
   };
   "task_counters": { space: Id<"spaces">, nextNumber: number, };
-  "task_events": { task: Id<"tasks">, actor: Id<"_users">, kind: string, detail: string, };
+  "task_events": {
+    task: Id<"tasks">,
+    /** `None` for what an integration did (GitHub moving a task), not a person. */
+    actor: Id<"_users"> | null,
+    kind: string,
+    detail: string,
+  };
+  "task_prs": {
+    task: Id<"tasks">,
+    space: Id<"spaces">,
+    /** The connection that linked it: disconnecting removes its links. */
+    installation: number,
+    repo: string,
+    number: number,
+    title: string,
+    url: string,
+    state: PrState,
+    merged: boolean,
+    head: string,
+    base: string,
+    mergeSha: string | null,
+    author: string,
+    /** Environments its merge commit is in, in the order it reached them. */
+    envs: Array<string>,
+  };
   "task_settings": { space: Id<"spaces">, prefix: string, };
   "task_statuses": { board: Id<"boards">, name: string, category: StatusCategory, rank: string, };
   "task_views": {
@@ -144,6 +180,8 @@ export type DataModel = {
     archived: boolean,
     /** The description: a page kept out of the tree, created on the first `tasks.description` call. */
     page: Id<"pages"> | null,
+    /** Linked pull requests, summed up for the card (`github.rs` keeps it current). */
+    github: TaskGithub | null,
   };
   "typing": { room: Id<"rooms">, user: Id<"_users">, expiresAt: number, };
   "voice_states": { room: Id<"rooms">, user: Id<"_users">, muted: boolean, deafened: boolean, sharingScreen: boolean, video: boolean, joinedAt: number, updatedAt: number, };
@@ -186,6 +224,15 @@ export type AudioProfile = "voice" | "studio";
 
 export type Author = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, };
 
+export type BoardGithubView = {
+  auto: boolean,
+  review?: Id<"task_statuses">,
+  done?: Id<"task_statuses">,
+  /** The space has a GitHub connection, so the settings matter. */
+  connected: boolean,
+  canManage: boolean,
+};
+
 export type BoardInfo = {
   intake?: Id<"task_statuses">,
   columns: Array<ColumnInfo>,
@@ -215,6 +262,22 @@ export type Created = { id: Id<"tasks">, key: string, };
 
 export type DmSummary = { room: Id<"rooms">, other: Member, unread: number, lastMessageAt: number, };
 
+export type EnvRule = { name: string, branch?: string, };
+
+export type GithubStatus = {
+  /** The server's operator registered the GitHub App. */
+  configured: boolean,
+  /** Where to install the app on an org or account. */
+  installUrl?: string,
+  installs: Array<InstallChoice>,
+  /** After "Connect GitHub": the caller's installations not connected yet. */
+  choices: Array<InstallChoice>,
+  /** A "Connect GitHub" round trip came back for this caller (choices may be empty). */
+  returned: boolean,
+  envs: Array<EnvRule>,
+  canManage: boolean,
+};
+
 export type IceServer = { urls: Array<string>, username: string, credential: string, };
 
 export type InboxItem = { _id: Id<"mentions">, kind: InboxKind, message: MessageView, room: InboxRoom, space?: InboxSpace, task?: InboxTask, done: boolean, };
@@ -227,6 +290,8 @@ export type InboxSpace = { _id: Id<"spaces">, name: string, };
 
 /** The task a discussion item comments on. */
 export type InboxTask = { _id: Id<"tasks">, key: string, title: string, };
+
+export type InstallChoice = { installation: number, account: string, };
 
 export type JoinResult = {
   token: string,
@@ -351,6 +416,10 @@ export type PaginationResult<T> = {
   continueCursor: string,
 };
 
+export type PrState = "open" | "draft" | "merged" | "closed";
+
+export type PrView = { repo: string, number: number, title: string, url: string, state: PrState, head: string, base: string, author: string, envs: Array<string>, };
+
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
 export type Preview = { spaceName: string, accent: string, memberCount: number, };
@@ -397,6 +466,7 @@ export type TaskCard = {
   doneAt?: number,
   /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
   comments: number,
+  github?: TaskGithub,
 };
 
 export type TaskDetail = {
@@ -431,9 +501,19 @@ export type TaskDetail = {
   doneAt?: number,
   /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
   comments: number,
+  github?: TaskGithub,
 };
 
-export type TaskEventView = { actor: Id<"_users">, kind: string, detail: string, at: number, };
+export type TaskEventView = {
+  /** Absent when an integration did it (GitHub). */
+  actor?: Id<"_users">,
+  kind: string,
+  detail: string,
+  at: number,
+};
+
+/** What a card shows, kept on the task row so board columns read no PR rows. */
+export type TaskGithub = { prs: number, state: PrState, env?: string, };
 
 /** A task in My work or search results: the card plus where it lives. */
 export type TaskHit = {
@@ -456,6 +536,7 @@ export type TaskHit = {
   doneAt?: number,
   /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
   comments: number,
+  github?: TaskGithub,
 };
 
 /** A task chip under a message. Tasks the reader can't see show as "Private task". */

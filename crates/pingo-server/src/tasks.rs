@@ -66,6 +66,8 @@ pub struct Task {
     pub archived: bool,
     /// The description: a page kept out of the tree, created on the first `tasks.description` call.
     pub page: Option<Id<crate::pages::Page>>,
+    /// Linked pull requests, summed up for the card (`github.rs` keeps it current).
+    pub github: Option<crate::github::TaskGithub>,
 }
 
 /// Join table: `Vec` fields can't be indexed. Powers My work.
@@ -85,7 +87,8 @@ pub struct TaskAssignee {
 #[index(by_task = [task])]
 pub struct TaskEvent {
     pub task: Id<Task>,
-    pub actor: Id<User>,
+    /// `None` for what an integration did (GitHub moving a task), not a person.
+    pub actor: Option<Id<User>>,
     pub kind: String,
     pub detail: String,
 }
@@ -113,6 +116,9 @@ pub struct TaskCard {
     pub done_at: Option<f64>,
     /// Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere).
     pub comments: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub github: Option<crate::github::TaskGithub>,
 }
 
 #[object]
@@ -127,7 +133,10 @@ pub struct ColumnCards {
 #[object]
 #[derive(Clone, Debug)]
 pub struct TaskEventView {
-    pub actor: Id<User>,
+    /// Absent when an integration did it (GitHub).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub actor: Option<Id<User>>,
     pub kind: String,
     pub detail: String,
     pub at: f64,
@@ -248,6 +257,7 @@ fn card(t: &Doc<Task>, prefix: &str) -> TaskCard {
         assignees: t.assignees.clone(),
         done_at: t.done_at,
         comments: 0,
+        github: t.github.clone(),
     }
 }
 
@@ -293,6 +303,16 @@ fn valid_labels(labels: Vec<String>) -> Result<Vec<String>> {
         return Err(user_error("too_large", "A task has at most 10 labels"));
     }
     Ok(out)
+}
+
+/// The space's task with that number (`FW-12` is 12), archived or not.
+pub async fn by_number(db: &QueryDb, space: Id<Space>, number: u32) -> Result<Option<Doc<Task>>> {
+    db.query::<Task>()
+        .with_index(Task::by_space_number, |q| {
+            q.eq(Task::space, space).eq(Task::number, number)
+        })
+        .first()
+        .await
 }
 
 pub async fn get_task(db: &QueryDb, task: Id<Task>) -> Result<Doc<Task>> {
@@ -380,6 +400,17 @@ async fn log(
     ctx: &MutationCtx,
     task: Id<Task>,
     actor: Id<User>,
+    kind: &str,
+    detail: String,
+) -> Result<()> {
+    log_as(ctx, task, Some(actor), kind, detail).await
+}
+
+/// History with no person behind it when `actor` is `None` (GitHub).
+pub(crate) async fn log_as(
+    ctx: &MutationCtx,
+    task: Id<Task>,
+    actor: Option<Id<User>>,
     kind: &str,
     detail: String,
 ) -> Result<()> {
@@ -642,6 +673,7 @@ pub async fn create(
             discussion: None,
             archived: false,
             page: None,
+            github: None,
         })
         .await?;
     for a in assignees {
@@ -824,6 +856,26 @@ async fn place(
     to: &Doc<TaskStatus>,
     rank: String,
 ) -> Result<()> {
+    place_as(ctx, t, Some(user), to, rank).await
+}
+
+/// An integration's move (GitHub): to the column's edge, as a person's move to another column lands.
+pub(crate) async fn move_as_integration(
+    ctx: &MutationCtx,
+    t: &Doc<Task>,
+    to: &Doc<TaskStatus>,
+) -> Result<()> {
+    let rank = edge_rank(&ctx.db, t.board, to).await?;
+    place_as(ctx, t, None, to, rank).await
+}
+
+async fn place_as(
+    ctx: &MutationCtx,
+    t: &Doc<Task>,
+    user: Option<Id<User>>,
+    to: &Doc<TaskStatus>,
+    rank: String,
+) -> Result<()> {
     if t.status == to.id && t.rank == rank {
         return Ok(());
     }
@@ -838,7 +890,7 @@ async fn place(
                 sync_open(ctx, t.id, !closed).await?;
             }
         }
-        log(ctx, t.id, user, "status", to.name.clone()).await?;
+        log_as(ctx, t.id, user, "status", to.name.clone()).await?;
     }
     ctx.db.patch(t.id, patch).await?;
     Ok(())

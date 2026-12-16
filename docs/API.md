@@ -17,7 +17,8 @@ Every function requires a signed-in user unless noted, and that user must be adm
 `voice_states`, `mentions`, `invites`, `profiles`, and for work (docs/WORK_PLAN.md §4): `boards`, `task_statuses`
 (board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `task_views`, `refs`,
 and for docs (§5): `pages` (the tree only), `page_snapshots`, `page_updates`, `page_text` (content, never read by a
-subscription except search), and `notices` (inbox items that aren't messages, WORK_PLAN §3.4).
+subscription except search), and `notices` (inbox items that aren't messages, WORK_PLAN §3.4). GitHub (WORK_PLAN
+"GitHub"): `github_installs`, `github_pending`, `github_settings`, `task_prs`, `github_heads`, `board_github`.
 
 - `RoomKind` = `"chat" | "lounge" | "stage" | "dm" | "discussion"`. A discussion room holds a task's comments: it has
   `space: null`, `subjectTask` and `subjectSpace`, never shows in `rooms.list`, and anyone who can read the task
@@ -74,11 +75,22 @@ PageHit        { page: PageSummary, snippet /* start of the body text */ }
 LiveTicket     { token /* 60 s, for /live/<page>?token= */, canWrite }
 TaskCard       { _id, key /* "FW-12" */, number, board, status, rank, title, priority, due?, labels: string[],
                  assignees: Id<"_users">[], doneAt?, comments: number /* discussion messages; set by
-                 tasks.column and tasks.get, 0 elsewhere */ }
+                 tasks.column and tasks.get, 0 elsewhere */, github?: TaskGithub }
+TaskGithub     { prs: number, state: PrState /* any open, else draft, else merged, else closed */,
+                 env? /* furthest environment a merged PR reached: by the space's order */ }
+PrState        "open" | "draft" | "merged" | "closed"
+PrView         { repo /* "owner/name" */, number, title, url, state: PrState, head, base, author, envs: string[] }
+EnvRule        { name, branch? /* pushes to it count as deploying to `name` */ }
+GithubStatus   { configured /* the operator set up the GitHub App */, installUrl?, installs: InstallChoice[],
+                 choices: InstallChoice[] /* after Connect GitHub: the caller's installations not connected yet */,
+                 returned: boolean, envs: EnvRule[], canManage }
+InstallChoice  { installation: number, account }
+BoardGithubView { auto, review?: Id<"task_statuses">, done?: Id<"task_statuses">, connected, canManage }
 ColumnCards    { status, cards: TaskCard[] /* ≤ 200, rank order */, count /* all open cards in the column */ }
 TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusName, category, createdBy, createdAt,
                  sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">, page?: Id<"pages"> /* description */,
-                 events: { actor, kind, detail, at }[] /* newest 20 */ }
+                 events: { actor? /* absent: GitHub did it */, kind, detail, at }[] /* newest 20; GitHub adds kinds
+                 "pr", "prMerged" (detail "owner/repo#n"), "env", "envGone" (detail: the environment) */ }
 TaskReference  { message: MessageView, room: { _id, name, kind }, created: boolean }
 ViewInfo       { _id, board, name, shared: boolean, layout: "board" | "list", group: "status" | "assignee" | "priority",
                  mine: boolean /* assigned to the viewer */, assignee?, priorities: Priority[] /* any of; [] = any */,
@@ -178,6 +190,14 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | imports | `pages` | mutation | `space, items: NewPage[] /* { title, icon?, parent?, within? } */` | `Id<"pages">[]` in item order (for importers: EDIT_WORK; ≤ 100 per call (`too_many`), the space stays ≤ 1000 pages (`too_many_pages`); each item nests under an existing `parent` page or, by `within`, an earlier item of the batch (`invalid_parent`), appended after its last sibling and taking its parent's room; titles are cut to 120 characters and an icon that isn't one emoji is dropped; ≤ 32 levels; rate-limited separately from `create`) |
 | imports | `content` | action | `page, update? /* Bytes: one Yjs update of the whole document, field "default" */, file? /* an upload of the same bytes, for documents too big to send inline */` | `null` (EDIT_WORK on the page, which must have no content yet (`not_empty`); the server reads search text and refs from the bytes and refuses what it can't decode (`invalid_update`); ≤ 16 MiB (`too_large`); an upload must be the caller's (`forbidden`). The web app converts Outline exports with the page editor's schema and calls this once per page) |
 | imports | `uploadUrls` | mutation | `space, count` | `string[]` (`count` one-use upload URLs, each good for an hour, for an import's images and attachments: EDIT_WORK; 1–50 per call (`too_many`); rate-limited to 20 calls a minute, separately from `files.generateUploadUrl`) |
+| github | `status` | query | `space` | `GithubStatus` (VIEW) |
+| github | `authorize` | mutation | `space` | the GitHub sign-in URL to open (MANAGE_SPACE; `not_configured`; replaces the caller's earlier attempt, 15 minutes) |
+| github | `connect` | action | `code, state` | `Id<"spaces">` (finishes Connect GitHub: the web app reads `#githubCode=…&githubState=…` from the URL GitHub's sign-in returns to via `/github/callback`; only the person who called `authorize` (`forbidden`); stores the installations their GitHub account can reach as `choices`; `expired`, `github`) |
+| github | `link` / `unlink` | mutation | `space, installation` | `null` (MANAGE_SPACE; `link` takes only one of the caller's `choices` (`forbidden`); `unlink` also removes the PR links it made) |
+| github | `setEnvs` | mutation | `space, envs: EnvRule[]` | `null` (MANAGE_SPACE; ≤ 10 (`too_many`), names ≤ 40 characters and unique ignoring case (`duplicate`); `refs/heads/` is dropped from branches) |
+| github | `taskPrs` | query | `task` | `PrView[]` (VIEW on the task) |
+| github | `boardSettings` | query | `board` | `BoardGithubView` (without a saved setting: on, review = the first column named like "review", done = the first Done column) |
+| github | `setBoard` | mutation | `board, auto, review?, done?` | `null` (the board's creator or MANAGE_WORK; columns of this board only; no column = don't move) |
 | search | `all` | query | `space, text` | `{ messages: MessageView[], tasks: TaskHit[], pages: PageHit[] }` (`messages.search`, `tasks.search` and `docs.search` in one call, each with its own limits and access filtering; for the palette) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
@@ -186,7 +206,12 @@ Error codes: `not_found`, `forbidden`, `invalid_name`, `name_taken`, `invalid_in
 `invite_required`, `email_not_allowed`, `email_not_verified`, `misconfigured` (an invalid registration setting),
 `invalid_title`, `too_large`, `stale_rank` (a move computed from an outdated view; refetch and retry), `not_empty`,
 `invalid_move`, `too_deep`, `too_many`, `invalid_cover`, `invalid_date`, `too_many_pages`, `invalid_parent`,
-`invalid_update`.
+`invalid_update`, `not_configured`, `expired`, `duplicate`, `github`.
+
+GitHub routes (not functions): `GET /github/callback` (GitHub's sign-in redirect; sends the browser to the app with
+`#githubCode=&githubState=`) and `POST /github/webhook` (deliveries, checked against `X-Hub-Signature-256`:
+`pull_request` links tasks named `PREFIX-n` in the head branch, title or body and moves them, `push` and
+`deployment_status` with state `success` update environments, `installation` `deleted` disconnects).
 
 ## Live documents: `/live/<page>?token=<LiveTicket.token>`
 

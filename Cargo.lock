@@ -5146,9 +5146,12 @@ name = "pingo-server"
 version = "0.1.7"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "axum",
+ "base64 0.22.1",
  "bitflags 2.13.2",
  "futures-util",
+ "hmac 0.12.1",
  "pingo-live",
  "pingo-media",
  "pingo-proto",
@@ -5156,6 +5159,7 @@ dependencies = [
  "reqwest",
  "rxferrix",
  "serde_json",
+ "sha2 0.10.9",
  "str0m",
  "tokio",
  "tokio-tungstenite 0.29.0",

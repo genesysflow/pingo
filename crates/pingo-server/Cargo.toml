@@ -18,6 +18,12 @@ bitflags = "2"
 serde_json = { workspace = true }
 tracing = { workspace = true }
 url = "2"
+# GitHub: webhook signatures, the app's RS256 token and API calls (all already in the lockfile).
+aws-lc-rs = "1"
+base64 = "0.22"
+hmac = "0.12"
+sha2 = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
 pingo-live = { workspace = true }
 
 [features]
@@ -29,5 +35,4 @@ pingo-media = { path = "../pingo-media" }
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = "0.29"
 str0m = { workspace = true }
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
 yrs = { version = "0.28", features = ["sync"] }

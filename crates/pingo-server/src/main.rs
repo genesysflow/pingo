@@ -12,6 +12,7 @@ mod dev;
 mod dms;
 mod docs;
 mod files;
+mod github;
 mod imports;
 mod inbox;
 mod invites;
@@ -45,7 +46,11 @@ use rxferrix::auth::{AuthConfig, Discord, GitHub, Google};
 
 fn mount_media(app: RxFerrix) -> rxferrix::Result<RxFerrix> {
     let media = media::Media::from_env()?;
-    let routes = media.clone().router().merge(meta::router());
+    let routes = media
+        .clone()
+        .router()
+        .merge(meta::router())
+        .merge(github::router());
     let app = docs::mount(app, routes);
     Ok(app.on_start(move |app| async move { media.start(app).await }))
 }
