@@ -586,14 +586,15 @@ pub async fn backlinks(ctx: &QueryCtx, page: Id<Page>) -> Result<Vec<PageSummary
 #[allow(non_snake_case)]
 pub async fn taskPages(ctx: &QueryCtx, task: Id<Task>) -> Result<Vec<PageSummary>> {
     let user = ctx.auth.require_user()?;
-    crate::tasks::require_task(&ctx.db, task, user, Perm::VIEW).await?;
+    let (t, _, _) = crate::tasks::require_task(&ctx.db, task, user, Perm::VIEW).await?;
     let mut readable = pages::Readable::default();
     let mut out: Vec<PageSummary> = Vec::new();
     for r in refs::sources(&ctx.db, task).await? {
         let Some(source) = r.source.strip_prefix("p:").and_then(|s| s.parse().ok()) else {
             continue;
         };
-        if out.iter().any(|p| p.id == source) {
+        // The task's own description mentioning it isn't a reference from elsewhere.
+        if t.page == Some(source) || out.iter().any(|p| p.id == source) {
             continue;
         }
         if let Some(p) = readable.page(&ctx.db, source, user).await? {

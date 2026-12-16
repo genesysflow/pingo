@@ -54,7 +54,9 @@ pub async fn pages(
         .db
         .query::<Page>()
         .with_index(Page::by_space_tree, |q| {
-            q.eq(Page::space, space).eq(Page::archived, false)
+            q.eq(Page::space, space)
+                .eq(Page::archived, false)
+                .eq(Page::task, None)
         })
         .take(tree::MAX_PAGES + 1)
         .await?
@@ -124,6 +126,7 @@ pub async fn pages(
                 cover: None,
                 created_by: user,
                 archived: false,
+                task: None,
             })
             .await?;
         if !title.is_empty() {
@@ -268,6 +271,12 @@ pub async fn seed(
 ) -> Result<()> {
     let user = ctx.auth.require_user()?;
     let (p, _) = tree::require_page(&ctx.db, page, user, Perm::EDIT_WORK).await?;
+    if p.task.is_some() {
+        return Err(user_error(
+            "task_description",
+            "Import into a page, not a task's description",
+        ));
+    }
     let written = ctx
         .db
         .query::<PageUpdate>()

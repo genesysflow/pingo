@@ -171,6 +171,10 @@ pub struct NoticePage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub icon: Option<String>,
+    /// Set when the page is a task's description: the notice opens the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task: Option<Id<Task>>,
 }
 
 #[object]
@@ -247,6 +251,7 @@ pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<Noti
                 id,
                 title: p.title.clone(),
                 icon: p.icon.clone(),
+                task: p.task,
             });
         }
         let actor = match n.actor {

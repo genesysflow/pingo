@@ -52,6 +52,8 @@ export type DataModel = {
     cover: string | null,
     createdBy: Id<"_users">,
     archived: boolean,
+    /** Set when this page is the task's description: hidden from the tree, readable as the task is. */
+    task: Id<"tasks"> | null,
   };
   "presence": {
     user: Id<"_users">,
@@ -140,6 +142,8 @@ export type DataModel = {
     /** Comments: a hidden discussion room, created on the first `tasks.discussion` call. */
     discussion: Id<"rooms"> | null,
     archived: boolean,
+    /** The description: a page kept out of the tree, created on the first `tasks.description` call. */
+    page: Id<"pages"> | null,
   };
   "typing": { room: Id<"rooms">, user: Id<"_users">, expiresAt: number, };
   "voice_states": { room: Id<"rooms">, user: Id<"_users">, muted: boolean, deafened: boolean, sharingScreen: boolean, video: boolean, joinedAt: number, updatedAt: number, };
@@ -277,7 +281,13 @@ export type NewPage = {
 
 export type NoticeKind = "assigned" | "dueSoon" | "mentionedInPage";
 
-export type NoticePage = { _id: Id<"pages">, title: string, icon?: string, };
+export type NoticePage = {
+  _id: Id<"pages">,
+  title: string,
+  icon?: string,
+  /** Set when the page is a task's description: the notice opens the task. */
+  task?: Id<"tasks">,
+};
 
 export type NoticeView = { _id: Id<"notices">, kind: NoticeKind, actor?: Author, space: InboxSpace, task?: InboxTask, due?: number, page?: NoticePage, at: number, done: boolean, };
 
@@ -301,12 +311,25 @@ export type PageInfo = {
   icon?: string,
   cover?: string,
   room?: Id<"rooms">,
+  /** The task this page describes: links to it open the task instead. */
+  task?: Id<"tasks">,
 };
 
 /** A page chip under a message. Pages the reader can't open show as "Private page". */
 export type PageLink = { page: Id<"pages">, private: boolean, title?: string, icon?: string, };
 
-export type PageSummary = { _id: Id<"pages">, space: Id<"spaces">, parent?: Id<"pages">, rank: string, title: string, icon?: string, cover?: string, room?: Id<"rooms">, };
+export type PageSummary = {
+  _id: Id<"pages">,
+  space: Id<"spaces">,
+  parent?: Id<"pages">,
+  rank: string,
+  title: string,
+  icon?: string,
+  cover?: string,
+  room?: Id<"rooms">,
+  /** The task this page describes: links to it open the task instead. */
+  task?: Id<"tasks">,
+};
 
 /** Which page to read. Usually received from the client as a query argument named `paginationOpts`. */
 export type PaginationOpts = {
@@ -390,6 +413,8 @@ export type TaskDetail = {
   archived: boolean,
   canEdit: boolean,
   discussion?: Id<"rooms">,
+  /** The description page, once someone started one. */
+  page?: Id<"pages">,
   /** Newest first, at most 20. */
   events: Array<TaskEventView>,
   _id: Id<"tasks">,

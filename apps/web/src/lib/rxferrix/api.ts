@@ -177,6 +177,11 @@ export const api = {
     /** The board's column for one open subscription: up to 200 cards in rank order, plus the full count. */
     column: makeFunctionReference<"query", { board: Id<"boards">, status: Id<"task_statuses">, }, ColumnCards>("query", "tasks:column"),
     create: makeFunctionReference<"mutation", { board: Id<"boards">, title: string, status?: Id<"task_statuses"> | null, assignees?: Array<Id<"_users">> | null, priority?: Priority | null, due?: number | null, labels?: Array<string> | null, parent?: Id<"tasks"> | null, sourceMessage?: Id<"messages"> | null, }, Created>("mutation", "tasks:create"),
+    /**
+     * The task's description page, created on first use, for the editor to open over `/live`. Writing a
+     * description needs `EDIT_WORK`; reading one goes through the page, with the task's access.
+     */
+    description: makeFunctionReference<"mutation", { task: Id<"tasks">, }, Id<"pages">>("mutation", "tasks:description"),
     /** The task's discussion room, created on first use. Commenting needs `SEND` in the space. */
     discussion: makeFunctionReference<"mutation", { task: Id<"tasks">, }, Id<"rooms">>("mutation", "tasks:discussion"),
     find: makeFunctionReference<"query", { space: Id<"spaces">, number: number, }, Id<"tasks"> | null>("query", "tasks:find"),

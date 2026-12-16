@@ -920,3 +920,116 @@ async fn page_links_in_messages_become_chips_that_hide_private_pages() {
     let after = room_messages(&f, f.ann, f.room).await;
     assert!(after.iter().find(|m| m.id == id).unwrap().pages.is_none());
 }
+
+#[tokio::test]
+async fn a_task_description_is_a_hidden_page_readable_as_the_task_is() {
+    let f = fixture().await;
+    let secret = private_room(&f).await;
+    let open =
+        f.t.as_user(f.ann)
+            .mutation::<crate::boards::create>((f.space, "Open".into(), None, None))
+            .await
+            .unwrap();
+    let closed =
+        f.t.as_user(f.ann)
+            .mutation::<crate::boards::create>((f.space, "Closed".into(), None, Some(secret)))
+            .await
+            .unwrap();
+    let task = new_task(&f, open, "Ship it").await;
+    page(&f, f.bob, None, None, "Handbook").await;
+    let fr = &f;
+    let describe = move |who: Id<User>| async move {
+        fr.t.as_user(who)
+            .mutation::<crate::tasks::description>((task.id,))
+            .await
+    };
+    let desc = describe(f.bob).await.unwrap();
+    // Made once: a second call (or a second person) gets the same page.
+    assert_eq!(describe(f.ann).await.unwrap(), desc);
+    let detail =
+        f.t.as_user(f.bob)
+            .query::<crate::tasks::get>((task.id,))
+            .await
+            .unwrap();
+    assert_eq!(detail.page, Some(desc));
+    // It carries the task's title and never shows in the tree.
+    let got = info(&f, f.bob, desc).await;
+    assert_eq!(got.page.task, Some(task.id));
+    assert_eq!(got.page.title, "Ship it");
+    assert_eq!(tree(&f, f.bob).await, ["Handbook"]);
+    // A rename follows the task.
+    f.t.as_user(f.ann)
+        .mutation::<crate::tasks::update>((
+            task.id,
+            Some("Ship it now".into()),
+            None,
+            None,
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(info(&f, f.bob, desc).await.page.title, "Ship it now");
+
+    // Tree operations don't apply to it.
+    let err = move_to(&f, f.bob, desc, None).await.unwrap_err();
+    assert_eq!(code(err), "task_description");
+    let err =
+        f.t.as_user(f.ann)
+            .mutation::<pages::remove>((desc,))
+            .await
+            .unwrap_err();
+    assert_eq!(code(err), "task_description");
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<pages::create>((f.space, Some(desc), None, "Sub".into(), None))
+            .await
+            .unwrap_err();
+    assert_eq!(code(err), "task_description");
+
+    // Its access is the task's: once the task moves to a board in a private room, Bob loses the page,
+    // its live ticket, and search hits in it.
+    f.t.app()
+        .mutation::<docs::append>((
+            desc.to_string(),
+            Some(Bytes::from(vec![0u8, 0])),
+            None,
+            "codename heron".to_string(),
+            vec![],
+            vec![],
+        ))
+        .await
+        .unwrap();
+    let hits = move |who: Id<User>| async move {
+        fr.t.as_user(who)
+            .query::<docs::search>((fr.space, "heron".into()))
+            .await
+    };
+    assert_eq!(hits(f.bob).await.unwrap()[0].page.task, Some(task.id));
+    let access = move |who: Id<User>| async move {
+        fr.t.app()
+            .query::<docs::access>((desc.to_string(), who.to_string()))
+            .await
+    };
+    assert_eq!(access(f.bob).await.unwrap(), "write");
+    f.t.as_user(f.ann)
+        .mutation::<crate::tasks::moveToBoard>((task.id, closed))
+        .await
+        .unwrap();
+    assert_eq!(access(f.bob).await.unwrap(), "none");
+    assert_eq!(access(f.ann).await.unwrap(), "write");
+    assert!(hits(f.bob).await.unwrap().is_empty());
+    assert_eq!(hits(f.ann).await.unwrap().len(), 1);
+    let err =
+        f.t.as_user(f.bob)
+            .query::<pages::get>((desc,))
+            .await
+            .unwrap_err();
+    assert_eq!(code(err), "forbidden");
+    let err =
+        f.t.as_user(f.bob)
+            .mutation::<docs::connect>((desc,))
+            .await
+            .unwrap_err();
+    assert_eq!(code(err), "forbidden");
+}

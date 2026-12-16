@@ -4,11 +4,15 @@
 //! Access follows the home room, as boards do: a page homed in a private room is readable only by people
 //! who can open that room. A subpage copies its parent's room when it's created or moved, so a page is never
 //! more visible than the page it sits under, and the tree needs no walk up the ancestors to decide.
+//!
+//! A task's description is a page too (`task` set), so it gets the editor, `/live`, search and refs for free.
+//! It never shows in the tree, and its access is the task's: it follows the task's board, wherever that moves.
 // `by_space_tree` covers an `Option` column, and the generated index type trips this lint.
 #![allow(clippy::type_complexity)]
 use crate::boards::{check_home, room_allows};
 use crate::model::*;
 use crate::rank::between;
+use crate::tasks::{Task, require_task};
 use rxferrix::QueryDb;
 use rxferrix::auth::User;
 use rxferrix::prelude::*;
@@ -16,7 +20,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 #[table(name = "pages")]
-#[index(by_space_tree = [space, archived, parent, rank])]
+#[index(by_space_tree = [space, archived, task, parent, rank])]
 #[index(by_parent = [parent])]
 #[index(by_room = [room])]
 pub struct Page {
@@ -31,6 +35,8 @@ pub struct Page {
     pub cover: Option<String>,
     pub created_by: Id<User>,
     pub archived: bool,
+    /// Set when this page is the task's description: hidden from the tree, readable as the task is.
+    pub task: Option<Id<Task>>,
 }
 
 pub const COVERS: [&str; 5] = ["sunset", "sky", "mint", "rose", "ocean"];
@@ -59,6 +65,10 @@ pub struct PageSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub room: Option<Id<Room>>,
+    /// The task this page describes: links to it open the task instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task: Option<Id<Task>>,
 }
 
 #[object]
@@ -83,6 +93,7 @@ pub fn summary(p: &Doc<Page>) -> PageSummary {
         icon: p.icon.clone(),
         cover: p.cover.clone(),
         room: p.room,
+        task: p.task,
     }
 }
 
@@ -139,11 +150,25 @@ pub async fn require_page(
 }
 
 async fn readable(db: &QueryDb, p: &Doc<Page>, user: Id<User>, needed: Perm) -> Result<Perm> {
+    if let Some(task) = p.task {
+        return Ok(require_task(db, task, user, needed).await?.2);
+    }
     let perms = require_perm(db, p.space, user, needed | Perm::VIEW).await?;
     if !room_allows(db, p.room, user).await? {
         return Err(user_error("forbidden", "This page is private"));
     }
     Ok(perms)
+}
+
+/// A task's description lives and dies with the task: it can't be moved, re-homed, removed or nested under.
+fn not_description(p: &Doc<Page>) -> Result<()> {
+    match p.task {
+        Some(_) => Err(user_error(
+            "task_description",
+            "That's a task's description; change the task instead",
+        )),
+        None => Ok(()),
+    }
 }
 
 fn may_manage(p: &Doc<Page>, user: Id<User>, perms: Perm) -> bool {
@@ -153,6 +178,7 @@ fn may_manage(p: &Doc<Page>, user: Id<User>, perms: Perm) -> bool {
 /// Re-homing and removal: the creator or `MANAGE_WORK`.
 async fn require_manage(db: &QueryDb, page: Id<Page>, user: Id<User>) -> Result<Doc<Page>> {
     let (p, perms) = require_page(db, page, user, Perm::EDIT_WORK).await?;
+    not_description(&p)?;
     if !may_manage(&p, user, perms) {
         return Err(user_error(
             "forbidden",
@@ -176,6 +202,10 @@ impl Readable {
         let Some(p) = db.get(page).await?.filter(|p| !p.archived) else {
             return Ok(None);
         };
+        if let Some(task) = p.task {
+            let ok = require_task(db, task, user, Perm::VIEW).await.is_ok();
+            return Ok(ok.then_some(p));
+        }
         if require_perm(db, p.space, user, Perm::VIEW).await.is_err() {
             return Ok(None);
         }
@@ -245,6 +275,7 @@ pub(crate) async fn last_sibling(
         .with_index(Page::by_space_tree, |q| {
             q.eq(Page::space, space)
                 .eq(Page::archived, false)
+                .eq(Page::task, None)
                 .eq(Page::parent, parent)
         })
         .order(Order::Desc)
@@ -261,7 +292,9 @@ pub async fn tree(ctx: &QueryCtx, space: Id<Space>) -> Result<Vec<PageSummary>> 
         .db
         .query::<Page>()
         .with_index(Page::by_space_tree, |q| {
-            q.eq(Page::space, space).eq(Page::archived, false)
+            q.eq(Page::space, space)
+                .eq(Page::archived, false)
+                .eq(Page::task, None)
         })
         .take(MAX_PAGES)
         .await?;
@@ -316,6 +349,7 @@ pub async fn create(
             if pp.space != space {
                 return Err(user_error("not_found", "That page isn't in this space"));
             }
+            not_description(&pp)?;
             if ancestry(&ctx.db, parent, parent).await?.0 >= MAX_DEPTH {
                 return Err(user_error("too_deep", "Pages nest up to 32 levels"));
             }
@@ -344,6 +378,7 @@ pub async fn create(
             cover: None,
             created_by: user,
             archived: false,
+            task: None,
         })
         .await?;
     // Searchable by its title before anyone types in it.
@@ -364,6 +399,7 @@ pub async fn update(
 ) -> Result<()> {
     let user = ctx.auth.require_user()?;
     let (p, _) = require_page(&ctx.db, page, user, Perm::EDIT_WORK).await?;
+    not_description(&p)?;
     let mut patch = serde_json::Map::new();
     if let Some(title) = title {
         let title = valid_title(&title)?;
@@ -415,12 +451,14 @@ pub async fn moveTo(
 ) -> Result<String> {
     let user = ctx.auth.require_user()?;
     let (p, perms) = require_page(&ctx.db, page, user, Perm::EDIT_WORK).await?;
+    not_description(&p)?;
     let room = match parent {
         Some(parent) => {
             let (pp, _) = require_page(&ctx.db, parent, user, Perm::EDIT_WORK).await?;
             if pp.space != p.space {
                 return Err(user_error("not_found", "That page isn't in this space"));
             }
+            not_description(&pp)?;
             let (depth, cycle) = ancestry(&ctx.db, parent, page).await?;
             if cycle {
                 return Err(user_error(
@@ -499,6 +537,7 @@ pub async fn restore(ctx: &MutationCtx, page: Id<Page>) -> Result<()> {
         .get(page)
         .await?
         .ok_or_else(|| user_error("not_found", "Page no longer exists"))?;
+    not_description(&p)?;
     let perms = readable(&ctx.db, &p, user, Perm::EDIT_WORK).await?;
     if !may_manage(&p, user, perms) {
         return Err(user_error(
@@ -647,4 +686,50 @@ pub async fn meetingNotes(
         page,
         created: true,
     })
+}
+
+/// The task's description page, made on first use. It carries the task's title so search and mentions
+/// name it; `retitle_description` keeps that in step.
+pub async fn description(ctx: &MutationCtx, t: &Doc<Task>, user: Id<User>) -> Result<Id<Page>> {
+    if let Some(page) = t.page
+        && ctx.db.get(page).await?.is_some()
+    {
+        return Ok(page);
+    }
+    let title = valid_title(&t.title.chars().take(120).collect::<String>())?;
+    let page = ctx
+        .db
+        .insert(Page {
+            space: t.space,
+            parent: None,
+            // Ranks order tree siblings, and this page has none.
+            rank: between(None, None).ok_or_else(|| user_error("stale_rank", "Try again"))?,
+            room: None,
+            title: title.clone(),
+            icon: None,
+            cover: None,
+            created_by: user,
+            archived: false,
+            task: Some(t.id),
+        })
+        .await?;
+    if !title.is_empty() {
+        crate::docs::retitle(ctx, page, t.space, &title).await?;
+    }
+    ctx.db.patch(t.id, json!({ "page": page })).await?;
+    Ok(page)
+}
+
+/// A task was renamed: its description page follows.
+pub async fn retitle_description(ctx: &MutationCtx, t: &Doc<Task>, title: &str) -> Result<()> {
+    let Some(p) = t.page else { return Ok(()) };
+    let Some(p) = ctx.db.get(p).await? else {
+        return Ok(());
+    };
+    let title = valid_title(&title.chars().take(120).collect::<String>())?;
+    if title != p.title {
+        crate::docs::retitle(ctx, p.id, p.space, &title).await?;
+        ctx.db.patch(p.id, json!({ "title": title })).await?;
+    }
+    Ok(())
 }

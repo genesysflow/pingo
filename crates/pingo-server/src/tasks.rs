@@ -64,6 +64,8 @@ pub struct Task {
     /// Comments: a hidden discussion room, created on the first `tasks.discussion` call.
     pub discussion: Option<Id<Room>>,
     pub archived: bool,
+    /// The description: a page kept out of the tree, created on the first `tasks.description` call.
+    pub page: Option<Id<crate::pages::Page>>,
 }
 
 /// Join table: `Vec` fields can't be indexed. Powers My work.
@@ -157,6 +159,10 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub discussion: Option<Id<Room>>,
+    /// The description page, once someone started one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page: Option<Id<crate::pages::Page>>,
     /// Newest first, at most 20.
     pub events: Vec<TaskEventView>,
 }
@@ -468,6 +474,7 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
         archived: t.archived,
         can_edit: perms.contains(Perm::EDIT_WORK),
         discussion: t.discussion,
+        page: t.page,
         events: events
             .iter()
             .map(|e| TaskEventView {
@@ -634,6 +641,7 @@ pub async fn create(
             source_message,
             discussion: None,
             archived: false,
+            page: None,
         })
         .await?;
     for a in assignees {
@@ -711,6 +719,7 @@ pub async fn update(
         let title = valid_title(&title)?;
         if title != t.title {
             log(ctx, task, user, "title", title.clone()).await?;
+            crate::pages::retitle_description(ctx, &t, &title).await?;
             patch.insert("title".into(), json!(title));
         }
     }
@@ -904,6 +913,18 @@ pub async fn discussion(ctx: &MutationCtx, task: Id<Task>) -> Result<Id<Room>> {
         .await?;
     ctx.db.patch(task, json!({ "discussion": room })).await?;
     Ok(room)
+}
+
+/// The task's description page, created on first use, for the editor to open over `/live`. Writing a
+/// description needs `EDIT_WORK`; reading one goes through the page, with the task's access.
+#[mutation]
+pub async fn description(ctx: &MutationCtx, task: Id<Task>) -> Result<Id<crate::pages::Page>> {
+    let user = ctx.auth.require_user()?;
+    let (t, _, _) = require_task(&ctx.db, task, user, Perm::EDIT_WORK).await?;
+    if t.archived {
+        return Err(user_error("archived", "Restore the task to edit it"));
+    }
+    crate::pages::description(ctx, &t, user).await
 }
 
 /// Adds (`on`) or removes an assignee.

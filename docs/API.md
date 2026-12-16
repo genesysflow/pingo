@@ -60,14 +60,15 @@ PageLink       { page, private: boolean /* unreadable: no title/icon */, title?,
 InboxItem      { _id, kind: "mention" | "reply" | "dm", message: MessageView, room: { _id, name, kind },
                  space?: { _id, name }, task?: { _id, key, title } /* comments on a task */, done: boolean }
 NoticeView     { _id, kind: "assigned" | "dueSoon" | "mentionedInPage", actor?: { user, name, color, avatarUrl? },
-                 space: { _id, name }, task?: { _id, key, title }, due?, page?: { _id, title, icon? },
+                 space: { _id, name }, task?: { _id, key, title }, due?, page?: { _id, title, icon?, task? },
                  at /* when it last happened */, done: boolean }
 TypingUser     { user, name }
 Member         { user, name, color, avatarUrl?, status, roles: Id[] }
 BoardSummary   { _id, space, name, icon, room?, rank }
 BoardInfo      { ...BoardSummary, intake?: Id<"task_statuses">, columns: ColumnInfo[], canManage, canEdit }
 ColumnInfo     { _id, name, category: StatusCategory, rank }
-PageSummary    { _id, space, parent?, rank, title, icon?, cover?, room? }
+PageSummary    { _id, space, parent?, rank, title, icon?, cover?, room?, task? /* set on a task's description page:
+                 open the task instead */ }
 PageInfo       { ...PageSummary, createdBy, canEdit, canManage }
 PageHit        { page: PageSummary, snippet /* start of the body text */ }
 LiveTicket     { token /* 60 s, for /live/<page>?token= */, canWrite }
@@ -76,7 +77,7 @@ TaskCard       { _id, key /* "FW-12" */, number, board, status, rank, title, pri
                  tasks.column and tasks.get, 0 elsewhere */ }
 ColumnCards    { status, cards: TaskCard[] /* ≤ 200, rank order */, count /* all open cards in the column */ }
 TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusName, category, createdBy, createdAt,
-                 sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">,
+                 sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">, page?: Id<"pages"> /* description */,
                  events: { actor, kind, detail, at }[] /* newest 20 */ }
 TaskReference  { message: MessageView, room: { _id, name, kind }, created: boolean }
 ViewInfo       { _id, board, name, shared: boolean, layout: "board" | "list", group: "status" | "assignee" | "priority",
@@ -155,6 +156,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | tasks | `moveMany` | mutation | `tasks: Id<"tasks">[], status?, priority?, assignee?, archived?` | `null` (multi-select; EDIT_WORK on each; ≤ 100 tasks, all on one board, else `too_large` / `not_found`; a column move puts them at its edge in board order and skips tasks already there; `assignee` adds that person) |
 | tasks | `assign` | mutation | `task, user, on` | – (assignees must be space members; ≤ 10) |
 | tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |
+| tasks | `description` | mutation | `task` | `Id<"pages">` (the task's description page, created on first call; EDIT_WORK, `archived` for an archived task. It's edited over `/live` like any page, never shows in `pages.tree`, carries the task's title (renames follow), and is readable exactly as the task is, wherever its board moves. Tree operations on it (`update`, `moveTo`, `setRoom`, `remove`, `restore`, `create` under it, `imports.content`) are `task_description`) |
 | tasks | `discussion` | mutation | `task` | `Id<"rooms">` (the task's comment room, created on first call; needs SEND. Comments notify the task's creator and assignees as `reply` items) |
 | tasks | `workingOn` | query | `space, user` | `TaskHit[]` (that member's assigned tasks in a "doing" column of the space that the caller may read; ≤ 10; for the member card) |
 | tasks | `references` | query | `task` | `TaskReference[]` ("Referenced in": readable messages linking the task, newest first, ≤ 20) |
