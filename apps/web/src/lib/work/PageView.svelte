@@ -9,7 +9,7 @@
   import { backend } from '../data/hooks.svelte';
   import { serverOrigin } from '../desktop/bridge';
   import { coverStyle, coverNames, pageIcons, pageWork } from './pages';
-  import { workNav, workUi } from './ui.svelte';
+  import { copyWorkLink, workNav, workUi } from './ui.svelte';
   import type { LiveStatus, MenuState, PageEditor } from './editor.svelte';
   import { uploadPageFile, type PageFile } from './files';
 
@@ -92,6 +92,16 @@
   onDestroy(saveTitle);
 
   const say = (e: unknown) => (notice = errorMessage(e));
+  let copied = $state(false);
+  async function copyLink() {
+    try {
+      await copyWorkLink(serverOrigin(), space, { page: id });
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch (e) {
+      say(e);
+    }
+  }
   /** Files on their way up; they join the page as blocks once stored, so nobody else ever sees a half-made one. */
   let uploading = $state(0);
   let filePicker = $state<HTMLInputElement>();
@@ -708,7 +718,16 @@
           onclick={() => workNav.go({ kind: 'page', id: p._id })}
           >{p.icon ?? '📄'} {p.title || 'Untitled'}</button
         >{/each}
-      {#if statusText[status]}<span class="live-status" role="status">{statusText[status]}</span>{/if}
+      <span class="crumb-actions">
+        {#if statusText[status]}<span class="live-status" role="status">{statusText[status]}</span>{/if}
+        <button
+          class="copy-link"
+          aria-label={copied ? 'Link copied' : 'Copy link to this page'}
+          title={copied ? 'Copied: paste it in any chat' : 'Copy link (paste it in chat)'}
+          onclick={copyLink}
+          ><Icon name={copied ? 'check' : 'link'} size={14} />{copied ? 'Copied' : 'Copy link'}</button
+        >
+      </span>
     </nav>
     {#if page.cover}<div class="page-cover" style:background={coverStyle(page.cover)}>
         {#if page.canEdit}<div class="cover-actions">
@@ -830,6 +849,25 @@
   .description-gone {
     padding: 0 18px;
     font-size: 13px;
+  }
+  .crumb-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .copy-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--faint);
+  }
+  .copy-link:hover {
+    background: var(--hover);
+    color: var(--text);
   }
   .live-status {
     margin-left: auto;

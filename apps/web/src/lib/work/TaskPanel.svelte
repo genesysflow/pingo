@@ -9,7 +9,8 @@
   import Message from '../components/Message.svelte';
   import { createReadObserver } from '../logic/read-messages';
   import { onDestroy } from 'svelte';
-  import { taskNumber, workNav, workUi } from './ui.svelte';
+  import { copyWorkLink, taskNumber, workNav, workUi } from './ui.svelte';
+  import { serverOrigin } from '../desktop/bridge';
 
   /** `peek` is a task id, or a key (`FW-12`) from a link, resolved in this space. */
   let { space, peek }: { space: string; peek: string } = $props();
@@ -145,6 +146,17 @@
   function close() {
     workUi.peek = null;
   }
+  let copied = $state(false);
+  async function copyLink() {
+    if (!task) return;
+    try {
+      await copyWorkLink(serverOrigin(), task.space, { key: task.key });
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
   /** S, A, P, D, L: jump to status, assignee, priority, due date or labels (work plan §4.3). */
   const fieldKeys: Record<string, string> = {
     s: 'Status',
@@ -193,6 +205,11 @@
           aria-label="Hop in: start a call about this task"
           title="Start a call about this task"
           onclick={hopIn}><Icon name="headphones" size={14} />Hop in</button
+        ><button
+          class="icon-button"
+          aria-label={copied ? 'Link copied' : 'Copy link to this task'}
+          title={copied ? 'Copied: paste it in any chat' : 'Copy link (paste it in chat)'}
+          onclick={copyLink}><Icon name={copied ? 'check' : 'link'} size={16} /></button
         ><button class="icon-button" onclick={close} aria-label="Close task"><Icon name="close" /></button>
       </div>
     </div>

@@ -37,6 +37,16 @@ export function parseTaskLink(href: string): { space: string; key: string } | nu
   return m ? { space: decodeURIComponent(m[1]), key: m[2] } : null;
 }
 
+/** A full link to a task (by key) or a page, for pasting anywhere; pasted into chat it becomes a chip. */
+export async function copyWorkLink(
+  origin: string,
+  space: string,
+  target: { key: string } | { page: string },
+) {
+  const path = 'key' in target ? `/s/${space}/t/${target.key}` : `/s/${space}/p/${target.page}`;
+  await navigator.clipboard.writeText(`${origin}${path}`);
+}
+
 /** Set by App.svelte: switch the main area to a work view (or back to chat with `null`). */
 export const workNav: {
   go: (v: WorkView | null) => void;

@@ -744,6 +744,19 @@ asked for after testing the peek.
   real e2e: the docs, work and inbox specs 8/8, including a new two-browser test (live co-editing, a mention
   whose Catch up item opens the task, kept on reload).
 
+**Referencing work in chat (2026-12-16, branch `work/w1`, not pushed):** asked for after the descriptions.
+`#FW-12` and `[[title` already linked tasks and pages, but nothing pointed at them.
+- `#` now references a task or a page. Alone it offers your open tasks in the space and the first pages; with a
+  word it searches tasks (`tasks.search`) and page titles. A bare `#` and Enter sends text unless an arrow key
+  picked something. `[[` still links pages only.
+- A `#` button in the composer toolbar, and "#task or page" in the hint line.
+- "Copy link" on the task peek (link icon) and in a page's breadcrumb bar. Pasting a task or page URL into the
+  composer turns it into `[FW-12](/s/…/t/FW-12)` or `[Page title](/s/…/p/…)`; the server already made chips from
+  bare URLs, so the chip is the same either way. The composer loads the page tree while focused, for titles.
+- Web only; no contract change. Verified: `bun run check` clean, `bun run test` 113, mock e2e 34/34 (adds the
+  button, bare `#`, a page by `#`, Copy link pasted from a task and a page), real e2e chat, work and docs specs
+  9/9.
+
 ### Thin v1 = W1 + W2 + W3. Non-goals for v1
 
 - Sprints, story points, burndown and velocity charts.

@@ -42,13 +42,42 @@
   // `[[rel` (spaces allowed) links a page; otherwise the last word may be `@`, `:`, `/` or `#`.
   const pageToken = $derived(hasWork() ? (text.match(/\[\[([^\]\n[]{0,40})$/)?.[0] ?? '') : '');
   const token = $derived(pageToken || (text.match(/(?:^|\s)([@:/#][\w-]*)$/)?.[1] ?? ''));
-  const pages = useQuery(api.pages.tree, () => (pageToken && space ? { space } : 'skip'));
-  // `#login` or `#FW-12`: link a task. Searches only once something follows the `#`.
-  const taskHits = useQuery(api.tasks.search, () =>
-    token.startsWith('#') && token.length > 1 && space && hasWork()
-      ? { space, text: token.slice(1) }
-      : 'skip',
+  // `#` references a task or a page: alone it offers your open tasks and the first pages, `#login` or `#FW-12`
+  // searches. `[[` still links pages only.
+  const hash = $derived(hasWork() && !!space && token.startsWith('#') ? token.slice(1) : null);
+  // Also while typing here, so a pasted page link can read as the page's title.
+  let focused = $state(false);
+  const pages = useQuery(api.pages.tree, () =>
+    (pageToken || hash !== null || focused) && space && hasWork() ? { space } : 'skip',
   );
+  const taskHits = useQuery(api.tasks.search, () => (hash ? { space, text: hash } : 'skip'));
+  const myTasks = useQuery(api.tasks.mine, () => (hash === '' ? {} : 'skip'));
+  const pageLink = (p: { _id: string; title: string; icon?: string }) => ({
+    label: p.title || 'Untitled',
+    // Brackets in a title would end the markdown link early.
+    value: `[${(p.title || 'Untitled').replace(/[[\]]/g, '')}](/s/${space}/p/${p._id}) `,
+    detail: 'Page',
+    icon: p.icon ?? '📄',
+  });
+  const hashSuggestions = $derived.by(() => {
+    if (hash === null) return [];
+    const tasks = (hash ? (taskHits.data ?? []) : (myTasks.data ?? []).filter((t) => t.space === space))
+      .slice(0, 5)
+      .map((t) => ({
+        label: `${t.key} ${t.title}`,
+        value: `[${t.key}](/s/${space}/t/${t.key}) `,
+        detail: t.statusName,
+        icon: '#',
+      }));
+    const q = hash.toLowerCase();
+    const docs = (pages.data ?? [])
+      .filter((p) => !q || (p.title || 'Untitled').toLowerCase().includes(q))
+      .slice(0, 3)
+      .map(pageLink);
+    return [...tasks, ...docs];
+  });
+  /** Arrow keys were used: Enter then picks, even on a bare `#` (where it otherwise sends the message). */
+  let navigated = false;
   const suggestions = $derived(
     (dismissed === text
       ? []
@@ -57,13 +86,7 @@
             .filter((p) =>
               (p.title || 'Untitled').toLowerCase().includes(pageToken.slice(2).trim().toLowerCase()),
             )
-            .map((p) => ({
-              label: p.title || 'Untitled',
-              // Brackets in a title would end the markdown link early.
-              value: `[${(p.title || 'Untitled').replace(/[[\]]/g, '')}](/s/${space}/p/${p._id}) `,
-              detail: 'Page',
-              icon: p.icon ?? '📄',
-            }))
+            .map(pageLink)
         : token.startsWith('@')
           ? (members.data ?? [])
               .filter((p) => p.name.toLowerCase().includes(token.slice(1).toLowerCase()))
@@ -78,12 +101,7 @@
                 .filter(([key]) => key.includes(token.slice(1)))
                 .map(([key, val]) => ({ label: `:${key}:`, value: `${val} `, detail: '', icon: val }))
             : token.startsWith('#')
-              ? (taskHits.data ?? []).map((t) => ({
-                  label: `${t.key} ${t.title}`,
-                  value: `[${t.key}](/s/${space}/t/${t.key}) `,
-                  detail: t.statusName,
-                  icon: '#',
-                }))
+              ? hashSuggestions
               : token.startsWith('/')
                 ? [
                     { label: '/task', value: '/task ', detail: 'Create a task', icon: '✓' },
@@ -103,8 +121,27 @@
       input.focus();
     }
   }
+  /** A pasted link to a task or page (from "Copy link") reads as its key or title, not a long URL. The server
+   *  makes the same chip either way. */
+  function shortLink(pasted: string) {
+    const m = pasted.trim().match(/^(?:https?:\/\/[^/\s]+)?(\/s\/[^/\s]+\/(t|p)\/([^/?#\s]+))\/?$/);
+    if (!m) return null;
+    const [, path, kind, id] = m;
+    if (kind === 't') return /^[A-Z][A-Z0-9]*-\d+$/.test(id) ? `[${id}](${path}) ` : null;
+    const title = (pages.data ?? []).find((p) => p._id === id)?.title || 'Page';
+    return `[${title.replace(/[[\]]/g, '')}](${path}) `;
+  }
+  function insertText(value: string) {
+    const start = input.selectionStart ?? text.length,
+      end = input.selectionEnd ?? text.length;
+    text = text.slice(0, start) + value + text.slice(end);
+    const at = start + value.length;
+    queueMicrotask(() => input.setSelectionRange(at, at));
+    changed();
+  }
   function changed() {
     selected = 0;
+    navigated = false;
     if (Date.now() - lastTyping > 2000 && text.trim()) {
       lastTyping = Date.now();
       void startTyping({ room }).catch(() => {});
@@ -237,12 +274,16 @@
     if (suggestions.length && ['ArrowUp', 'ArrowDown', 'Tab'].includes(e.key)) {
       e.preventDefault();
       if (e.key === 'Tab') choose(selected);
-      else selected = (selected + (e.key === 'ArrowUp' ? -1 : 1) + suggestions.length) % suggestions.length;
+      else {
+        navigated = true;
+        selected = (selected + (e.key === 'ArrowUp' ? -1 : 1) + suggestions.length) % suggestions.length;
+      }
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      if (suggestions.length && !text.startsWith('/')) choose(selected);
+      // A bare `#` and Enter is just text being sent, unless you picked something with the arrows.
+      if (suggestions.length && !text.startsWith('/') && (token !== '#' || navigated)) choose(selected);
       else void submit();
     }
     if (e.key === 'Escape' && (picker || suggestions.length)) {
@@ -312,10 +353,18 @@
       rows="2"
       oninput={changed}
       onkeydown={keydown}
+      onfocus={() => (focused = true)}
+      onblur={() => (focused = false)}
       onpaste={(e) => {
         if (e.clipboardData?.files.length) {
           e.preventDefault();
           void attach(e.clipboardData.files);
+          return;
+        }
+        const link = shortLink(e.clipboardData?.getData('text/plain') ?? '');
+        if (link) {
+          e.preventDefault();
+          insertText(link);
         }
       }}></textarea>
     <div class="composer-toolbar">
@@ -339,7 +388,15 @@
             text += ' @';
             input.focus();
           }}>@</button
-        >
+        >{#if hasWork() && space}<button
+            class="icon-button"
+            aria-label="Reference a task or page"
+            title="Reference a task or page (#)"
+            onclick={() => {
+              text += text && !/\s$/.test(text) ? ' #' : '#';
+              input.focus();
+            }}>#</button
+          >{/if}
       </div>
       <button
         class="send-button"
@@ -362,7 +419,7 @@
   </div>
   <div class="composer-hint">
     <span><kbd>Enter</kbd> send · <kbd>Shift Enter</kbd> new line</span><span
-      >**bold** · *italic* · `code` · @mention</span
+      >**bold** · *italic* · `code` · @mention{#if hasWork() && space}&nbsp;· #task or page{/if}</span
     >
   </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}

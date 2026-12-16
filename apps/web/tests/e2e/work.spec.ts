@@ -701,3 +701,61 @@ test('task descriptions: written in the peek with the page editor, kept, and out
   await expect(dialog.getByText('Softer palette for empty states', { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('referencing work in chat: `#` for tasks and pages, the # button, and Copy link pasted as a short link', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  const input = page.getByRole('textbox', { name: 'Message design-studio' });
+  const suggestions = page.getByRole('listbox', { name: 'Suggestions' });
+
+  // The # button starts a reference: your open tasks and the first pages, before typing anything.
+  await page.getByRole('button', { name: 'Reference a task or page' }).click();
+  await expect(input).toHaveValue('#');
+  await expect(input).toBeFocused();
+  await expect(suggestions).toContainText('FW-10 Friday demo');
+  await expect(suggestions).toContainText('Team handbook');
+  // A bare `#` and Enter sends text, not the first suggestion.
+  await input.fill('Topic for today: #');
+  await input.press('Enter');
+  await expect(page.getByRole('article').filter({ hasText: 'Topic for today: #' })).toBeVisible();
+
+  // `#` finds pages by title too.
+  await input.fill('Read #handbook');
+  await expect(suggestions).toContainText('Team handbook');
+  await input.press('Enter');
+  await expect(input).toHaveValue('Read [Team handbook](/s/fieldwork/p/p-handbook) ');
+  await input.press('Enter');
+  const read = page.getByRole('article').filter({ hasText: 'Read Team handbook' });
+  await expect(read.locator('.work-chip.page')).toContainText('Team handbook');
+
+  // Copy link on a task, pasted into the composer, reads as its key and sends a chip.
+  await page.getByRole('tab', { name: 'Board' }).click();
+  await page
+    .getByRole('region', { name: 'Board', exact: true })
+    .getByRole('button', { name: /^FW-1 / })
+    .click();
+  const panel = page.getByRole('complementary', { name: 'Task FW-1' });
+  await panel.getByRole('button', { name: 'Copy link to this task' }).click();
+  await expect(panel.getByRole('button', { name: 'Link copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/s\/fieldwork\/t\/FW-1$/);
+  await page.getByRole('tab', { name: 'Chat' }).click();
+  await input.click();
+  await page.keyboard.press('Control+V');
+  await expect(input).toHaveValue('[FW-1](/s/fieldwork/t/FW-1) ');
+  await input.press('Enter');
+  await expect(
+    page.getByRole('article').filter({ hasText: 'FW-1' }).last().locator('.work-chip'),
+  ).toContainText('Softer palette for empty states');
+
+  // And on a page: it reads as the page's title.
+  await docsNav(page).getByRole('button', { name: 'Team handbook', exact: true }).click();
+  await page.getByRole('button', { name: 'Copy link to this page' }).click();
+  await expect(page.getByRole('button', { name: 'Link copied' })).toBeVisible();
+  await page.getByRole('button', { name: 'design-studio' }).first().click();
+  await input.click();
+  await page.keyboard.press('Control+V');
+  await expect(input).toHaveValue('[Team handbook](/s/fieldwork/p/p-handbook) ');
+});
