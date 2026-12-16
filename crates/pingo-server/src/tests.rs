@@ -390,7 +390,7 @@ async fn dm_reuse_privacy_and_inbox() {
     );
     let items =
         f.t.as_user(f.bob)
-            .query::<inbox::list>((None,))
+            .query::<inbox::list>((None, None))
             .await
             .unwrap();
     assert_eq!(items[0].kind, InboxKind::Dm);
@@ -483,7 +483,7 @@ async fn mentions_reply_inbox_and_completion() {
     let root = send(&f, f.ann, "Hello @bOb, @Bob! email@Bob.invalid @Bobby").await;
     let items =
         f.t.as_user(f.bob)
-            .query::<inbox::list>((None,))
+            .query::<inbox::list>((None, None))
             .await
             .unwrap();
     assert_eq!(items.len(), 1);
@@ -511,7 +511,7 @@ async fn mentions_reply_inbox_and_completion() {
     );
     assert_eq!(
         f.t.as_user(f.bob)
-            .query::<inbox::list>((Some(true),))
+            .query::<inbox::list>((Some(true), None))
             .await
             .unwrap()
             .len(),
@@ -523,7 +523,7 @@ async fn mentions_reply_inbox_and_completion() {
         .unwrap();
     assert_eq!(
         f.t.as_user(f.ann)
-            .query::<inbox::list>((None,))
+            .query::<inbox::list>((None, None))
             .await
             .unwrap()[0]
             .kind,
@@ -587,7 +587,7 @@ async fn mentions_reply_inbox_and_completion() {
         .unwrap();
     assert!(
         f.t.as_user(f.bob)
-            .query::<inbox::list>((Some(true),))
+            .query::<inbox::list>((Some(true), None))
             .await
             .unwrap()
             .iter()
@@ -623,7 +623,7 @@ async fn inbox_reads_are_message_scoped_authorized_and_idempotent() {
         .unwrap();
     let items =
         f.t.as_user(f.bob)
-            .query::<inbox::list>((None,))
+            .query::<inbox::list>((None, None))
             .await
             .unwrap();
     assert_eq!(items.len(), 1);
@@ -662,7 +662,7 @@ async fn inbox_reads_complete_every_matching_item_across_pages() {
         .unwrap();
     let items =
         f.t.as_user(f.bob)
-            .query::<inbox::list>((None,))
+            .query::<inbox::list>((None, None))
             .await
             .unwrap();
     assert_eq!(items.len(), 1);
@@ -740,7 +740,7 @@ async fn answering_or_reading_a_thread_preserves_unopened_threads() {
         .unwrap();
     let items =
         f.t.as_user(f.bob)
-            .query::<inbox::list>((None,))
+            .query::<inbox::list>((None, None))
             .await
             .unwrap();
     assert_eq!(items.len(), 2);
@@ -1328,7 +1328,7 @@ async fn mark_all_done_keeps_later_arrivals_pending() {
     );
     assert_eq!(
         f.t.as_user(f.bob)
-            .query::<inbox::list>((None,))
+            .query::<inbox::list>((None, None))
             .await
             .unwrap()[0]
             .message
@@ -2369,3 +2369,14 @@ async fn subscribed_queries_recheck_policy_and_membership_after_each_change() {
     assert_eq!(update["value"], true);
     ws.close(None).await.unwrap();
 }
+
+#[path = "docs_tests.rs"]
+mod docs;
+#[path = "github_tests.rs"]
+mod github;
+#[path = "imports_tests.rs"]
+mod imports;
+#[path = "notices_tests.rs"]
+mod notices;
+#[path = "work_tests.rs"]
+mod work;

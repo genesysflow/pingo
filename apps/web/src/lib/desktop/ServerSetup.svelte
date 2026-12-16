@@ -8,6 +8,7 @@
     saveDesktopPreferences,
   } from './bridge';
   import { updates } from './updates.svelte';
+  import { server as serverInfo } from '../server.svelte';
   import AuthStory from '../components/AuthStory.svelte';
   import { DEFAULT_ACCENT, inkFor, storedTheme } from '../theme';
   let {
@@ -32,8 +33,10 @@
     error = '';
     try {
       const origin = normalizeServer(server);
-      const problem = incompatibility(await checkServer(origin));
+      const check = await checkServer(origin);
+      const problem = incompatibility(check);
       if (problem) throw new Error(problem);
+      serverInfo.protocol = check.server.protocol;
       const preferences = await loadDesktopPreferences();
       await saveDesktopPreferences({ ...preferences, serverUrl: origin });
       ready();

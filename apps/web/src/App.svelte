@@ -1,11 +1,12 @@
 <script lang="ts">
   import { errorMessage } from './lib/data/errors';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     api,
     useQuery,
     useMutation,
     useAuth,
+    useAction,
     type RoomSummary,
     type PresenceStatus,
     isDemo,
@@ -33,8 +34,24 @@
   import { shortcuts } from './lib/logic/shortcuts';
   import Notifier from './lib/components/Notifier.svelte';
   import UpdateBanner from './lib/desktop/UpdateBanner.svelte';
+  import {
+    workUi,
+    workNav,
+    workPath,
+    parseWorkPath,
+    parseTaskLink,
+    parsePageLink,
+    type WorkView,
+  } from './lib/work/ui.svelte';
   import { DEFAULT_ACCENT, inkFor as onAccent, storedTheme } from './lib/theme';
+  import { hasWork } from './lib/server.svelte';
   initializeData();
+  // Work (boards, tasks, docs, My work) loads lazily so the chat bundle stays the same.
+  const workMain = import('./lib/work/WorkMain.svelte'),
+    taskPanel = import('./lib/work/TaskPanel.svelte'),
+    workSidebar = import('./lib/work/Sidebar.svelte');
+  workUi.view = parseWorkPath(location.pathname);
+  workUi.peek = parseTaskLink(location.pathname)?.key ?? null;
   const auth = useAuth(),
     call = createCall();
   let path = $state(location.pathname),
@@ -65,16 +82,44 @@
     roomKind = $state<'chat' | 'lounge' | 'stage'>('chat'),
     customStatus = $state(''),
     presenceStatus = $state<PresenceStatus>('online');
-  let pendingCall: RoomSummary | null = null,
+  let pendingCall: Pick<RoomSummary, '_id' | 'name' | 'kind'> | null = null,
     toastTimer: ReturnType<typeof setTimeout>;
   // The server's registration policy can keep a signed-in account out until it is invited or verified.
   const access = useQuery(api.access.status);
   const admitted = $derived(auth.isAuthenticated && access.data?.admission === 'admitted');
+  // Back from GitHub's sign-in ("Connect GitHub" in settings): the server put the code in the fragment.
+  // Read and clear it before anything else looks at the URL, then finish as the signed-in user.
+  let githubReturn = $state(
+    (() => {
+      const h = new URLSearchParams(location.hash.slice(1));
+      const code = h.get('githubCode'),
+        state = h.get('githubState');
+      if (!code && !h.get('github')) return null;
+      history.replaceState(history.state, '', location.pathname + location.search);
+      return code && state ? { code, state } : 'cancelled';
+    })(),
+  );
+  const connectGithub = useAction(api.github.connect);
+  $effect(() => {
+    const r = githubReturn;
+    if (!r || !admitted) return;
+    githubReturn = null;
+    if (typeof r === 'string') return notice('GitHub wasn’t connected.');
+    connectGithub(r)
+      .then((s) => {
+        space = s;
+        settings('GitHub');
+      })
+      .catch((e) => notice(errorMessage(e)));
+  });
   const spaces = useQuery(api.spaces.list, () => (admitted ? {} : 'skip')),
     rooms = useQuery(api.rooms.list, () => (admitted && space ? { space } : 'skip')),
     me = useQuery(api.profiles.me),
     dms = useQuery(api.dms.list, () => (admitted ? {} : 'skip')),
-    inboxCount = useQuery(api.inbox.count, () => (admitted ? {} : 'skip'));
+    // Notices (assigned, due soon, page mentions) count too where the server has them.
+    messageCount = useQuery(api.inbox.count, () => (admitted && !hasWork() ? {} : 'skip')),
+    feedCount = useQuery(api.inbox.feedCount, () => (admitted && hasWork() ? {} : 'skip'));
+  const inboxCount = $derived(hasWork() ? feedCount.data : messageCount.data);
   const roomInfo = useQuery(api.rooms.get, () => (admitted && roomId ? { room: roomId } : 'skip'));
   const callInfo = useQuery(api.rooms.get, () => (call.room ? { room: call.room } : 'skip'));
   const currentRoom = $derived({
@@ -110,7 +155,75 @@
   function route(url: string) {
     history.pushState({}, '', url);
     path = url;
+    workUi.view = null;
+    workUi.peek = null;
   }
+  function goWork(v: WorkView | null) {
+    if (!v) return navigate(roomId);
+    view = 'chat';
+    stage = false;
+    thread = null;
+    members = false;
+    mobileSidebar = false;
+    // A page's home room arrives with `pages.get` (below); boards and docs lists name theirs.
+    const home = v.kind === 'page' || v.kind === 'mywork' ? undefined : v.room;
+    if (home) roomId = home;
+    route(workPath(space, v));
+    workUi.view = v;
+  }
+  workNav.go = goWork;
+  workNav.join = (r) => void join(r);
+  workNav.room = (id) => navigate(id);
+  /** Task links in messages (`/s/<space>/t/KEY`) open the peek, and page links (`/s/<space>/p/<id>`) the
+   *  page, instead of reloading the app. Links inside the editor are handled there. */
+  function openTaskLink(e: MouseEvent) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const a = (e.target as Element | null)?.closest?.('a[href]');
+    const url = a ? new URL(a.getAttribute('href')!, location.href) : null;
+    if (!url || url.origin !== location.origin) return;
+    const link = parseTaskLink(url.pathname) ?? parsePageLink(url.pathname);
+    if (!link) return;
+    e.preventDefault();
+    const target = spaces.data?.find((x) => x._id === link.space || x.slug === link.space)?._id ?? link.space;
+    if (target !== space) navigate('', target);
+    if (view !== 'chat') view = 'chat';
+    if ('key' in link) workUi.peek = link.key;
+    else goWork({ kind: 'page', id: link.id });
+  }
+  const openPage = useQuery(api.pages.get, () =>
+    workUi.view?.kind === 'page' ? { page: workUi.view.id } : 'skip',
+  );
+  // An open page shows under its home room, so the room's tabs and header follow it.
+  $effect(() => {
+    const home = workUi.view?.kind === 'page' ? openPage.data?.room : undefined;
+    if (home && openPage.data?._id === (workUi.view as { id: string }).id) untrack(() => (roomId = home));
+  });
+  $effect(() => {
+    if (workUi.peek)
+      untrack(() => {
+        thread = null;
+        members = false;
+      });
+  });
+  const workTitle = $derived(
+    !workUi.view
+      ? null
+      : workUi.view.kind === 'mywork'
+        ? 'My work'
+        : workUi.view.kind === 'board' && !workUi.view.room
+          ? 'Boards'
+          : workUi.view.kind === 'page' && (!openPage.data || !openPage.data.room)
+            ? 'Docs'
+            : null,
+  );
+  const roomTabs = $derived(
+    hasWork() &&
+      view === 'chat' &&
+      !stage &&
+      !workTitle &&
+      (currentRoom.data?.kind === 'chat' || currentRoom.data?.kind === 'stage'),
+  );
+  const activeTab = $derived(workUi.view?.kind === 'board' ? 'board' : workUi.view ? 'docs' : 'chat');
   function notice(text: string) {
     toast = text;
     clearTimeout(toastTimer);
@@ -145,10 +258,15 @@
   $effect(() => {
     if (!admitted || !spaces.data) return;
     if (!spaces.data.some((s) => s._id === space)) {
-      space = spaces.data[0]?._id ?? '';
+      // Task links may name the space by slug (`/s/fieldwork/t/FW-12`).
+      space = spaces.data.find((s) => s.slug === space)?._id ?? spaces.data[0]?._id ?? '';
       roomId = '';
     }
-    if (view === 'chat' && space && !roomId && rooms.data?.length) navigate(rooms.data[0]._id);
+    if (view === 'chat' && space && !roomId && rooms.data?.length) {
+      // A board, My work or a task link has no room in its URL: pick one for the header without leaving it.
+      if (workUi.view || workUi.peek) roomId = rooms.data[0]._id;
+      else navigate(rooms.data[0]._id);
+    }
   });
   $effect(() => {
     if (admitted) void heartbeat().catch((e) => notice(errorMessage(e)));
@@ -180,7 +298,7 @@
     density = value;
     localStorage.setItem('pingo-density', value);
   }
-  async function join(room: RoomSummary) {
+  async function join(room: Pick<RoomSummary, '_id' | 'name' | 'kind'>) {
     if (call.room === room._id) {
       stage = true;
       view = 'chat';
@@ -235,6 +353,12 @@
     if (name === 'sound') sound = true;
     if (name === 'inbox') catchUp();
     if (name === 'shortcuts') shortcutSheet = true;
+    if (name === 'mywork') goWork({ kind: 'mywork' });
+    if (name.startsWith('page:')) goWork({ kind: 'page', id: name.slice(5) });
+    if (name.startsWith('task:')) {
+      if (view !== 'chat') navigate(roomId);
+      workUi.peek = name.slice(5);
+    }
   }
   function keyboard(e: KeyboardEvent) {
     const typing =
@@ -249,7 +373,9 @@
       e.preventDefault();
       shortcutSheet = !shortcutSheet;
     }
-    if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) {
+    // Something inside already used this Escape (an editor menu closing): it isn't for the panels.
+    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"]')) {
+      workUi.peek = null;
       thread = null;
       members = false;
       workspaceMenu = false;
@@ -325,6 +451,7 @@
 {#if nativeDesktop}<DesktopEvents {call} />{/if}
 {#if admitted}<Notifier />{/if}
 
+<svelte:document onclick={openTaskLink} />
 <svelte:window
   onkeydown={keyboard}
   onpopstate={() => {
@@ -336,6 +463,8 @@
       view = 'chat';
     } else view = path === '/catch-up' ? 'inbox' : path === '/settings' ? 'settings' : 'chat';
     stage = false;
+    workUi.view = parseWorkPath(path);
+    workUi.peek = parseTaskLink(path)?.key ?? null;
   }}
 />
 <svelte:head
@@ -485,8 +614,8 @@
           aria-label="Inbox"
           aria-current={view === 'inbox' ? 'page' : undefined}
           onclick={catchUp}
-          ><Icon name="inbox" size={16} /><span>Inbox</span>{#if inboxCount.data}<span class="count"
-              >{inboxCount.data}</span
+          ><Icon name="inbox" size={16} /><span>Inbox</span>{#if inboxCount}<span class="count"
+              >{inboxCount}</span
             >{/if}</button
         >
       </div>
@@ -508,7 +637,7 @@
             >
               <button
                 class="room-link"
-                class:active={roomId === r._id && view === 'chat' && !stage}
+                class:active={roomId === r._id && view === 'chat' && !stage && !workTitle}
                 class:unread={r.unread > 0 || r.mentions > 0}
                 aria-label={r.name}
                 aria-describedby={r.unread || r.mentions ? `unread-${r._id}` : undefined}
@@ -554,6 +683,12 @@
                   >{/if}</button
               >{/each}
           </nav>{/if}
+        {#if space && hasWork()}{#await workSidebar then S}<S.default
+              {space}
+              view={view === 'chat' ? workUi.view : null}
+              go={goWork}
+              {notice}
+            />{/await}{/if}
         <div class="section-label">
           <span>Direct messages</span><button
             aria-label="New direct message"
@@ -616,33 +751,58 @@
         <div class="room-heading">
           <span class="header-room-icon"
             ><Icon
-              name={view === 'inbox'
-                ? 'inbox'
-                : view === 'settings'
-                  ? 'settings'
-                  : stage
-                    ? 'headphones'
-                    : currentRoom.data?.kind === 'lounge'
-                      ? 'radio'
-                      : currentRoom.data?.kind === 'dm'
-                        ? 'mail'
-                        : currentRoom.data?.kind === 'stage'
-                          ? 'radio'
-                          : 'hash'}
+              name={workTitle && view === 'chat' && !stage
+                ? workTitle === 'Boards'
+                  ? 'board'
+                  : workTitle === 'My work'
+                    ? 'task'
+                    : 'page'
+                : view === 'inbox'
+                  ? 'inbox'
+                  : view === 'settings'
+                    ? 'settings'
+                    : stage
+                      ? 'headphones'
+                      : currentRoom.data?.kind === 'lounge'
+                        ? 'radio'
+                        : currentRoom.data?.kind === 'dm'
+                          ? 'mail'
+                          : currentRoom.data?.kind === 'stage'
+                            ? 'radio'
+                            : 'hash'}
               size={17}
             /></span
           >
           <h1>
-            {view === 'inbox'
-              ? 'Inbox'
-              : view === 'settings'
-                ? 'Settings'
-                : stage
-                  ? call.roomName
-                  : (currentRoom.data?.name ?? 'Pingo')}
+            {workTitle && view === 'chat' && !stage
+              ? workTitle
+              : view === 'inbox'
+                ? 'Inbox'
+                : view === 'settings'
+                  ? 'Settings'
+                  : stage
+                    ? call.roomName
+                    : (currentRoom.data?.name ?? 'Pingo')}
           </h1>
-          {#if view === 'chat' && !stage && currentRoom.data?.topic}<p>{currentRoom.data.topic}</p>{/if}
+          {#if view === 'chat' && !stage && currentRoom.data?.topic && !workUi.view}<p>
+              {currentRoom.data.topic}
+            </p>{/if}
         </div>
+        {#if roomTabs}<div class="room-tabs" role="tablist" aria-label="Room views">
+            <button role="tab" aria-selected={activeTab === 'chat'} onclick={() => navigate(roomId)}
+              ><Icon name="thread" size={14} />Chat</button
+            ><button
+              role="tab"
+              aria-selected={activeTab === 'board'}
+              onclick={() => goWork({ kind: 'board', room: roomId })}
+              ><Icon name="board" size={14} />Board</button
+            ><button
+              role="tab"
+              aria-selected={activeTab === 'docs'}
+              onclick={() => goWork({ kind: 'docs', room: roomId })}
+              ><Icon name="page" size={14} />Docs</button
+            >
+          </div>{/if}
         <div class="header-actions">
           {#if view === 'chat'}{#if currentRoom.data && currentRoom.data.myPerms & 8 && currentRoom.data.kind !== 'dm'}<button
                 class="icon-button"
@@ -663,6 +823,7 @@
               onclick={() => {
                 members = !members;
                 thread = null;
+                workUi.peek = null;
               }}><Icon name="users" size={17} /></button
             >{#if !stage && (call.room || currentRoom.data?.kind !== 'lounge')}<button
                 class="header-call-button"
@@ -698,6 +859,14 @@
               navigate(id);
               if (root) thread = root;
             }}
+            openTask={(id) => {
+              navigate(roomId);
+              workUi.peek = id;
+            }}
+            openPage={(s, id) => {
+              if (s !== space) space = s;
+              goWork({ kind: 'page', id });
+            }}
           />{:else if view === 'settings'}{#key settingsPage}<Settings
               page={settingsPage}
               {theme}
@@ -713,7 +882,11 @@
             {call}
             room={callRoom.data}
             collapse={() => (stage = false)}
-          />{:else if currentRoom.data?.kind === 'lounge'}<Lounge
+          />{:else if workUi.view}{#await workMain then W}<W.default
+              {space}
+              view={workUi.view}
+              rooms={(rooms.data ?? []).filter((r) => r.kind === 'chat' || r.kind === 'stage')}
+            />{/await}{:else if currentRoom.data?.kind === 'lounge'}<Lounge
             room={currentRoom.data}
             {call}
             {join}
@@ -724,6 +897,7 @@
               onThread={(id) => {
                 thread = id;
                 members = false;
+                workUi.peek = null;
               }}
               {join}
               command={action}
@@ -731,7 +905,10 @@
             <h2>No room selected</h2>
             <p>Pick a room from the sidebar.</p>
           </div>{/if}
-        {#if view === 'chat' && thread}<Thread
+        {#if view === 'chat' && workUi.peek}{#await taskPanel then P}{#key workUi.peek}<P.default
+                {space}
+                peek={workUi.peek}
+              />{/key}{/await}{:else if view === 'chat' && thread}<Thread
             root={thread}
             {space}
             close={() => (thread = null)}

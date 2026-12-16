@@ -162,6 +162,8 @@ pub async fn create_for(
                 audio_profile: AudioProfile::Voice,
                 participants: vec![],
                 dm_key: None,
+                subject_task: None,
+                subject_space: None,
             })
             .await?;
     }

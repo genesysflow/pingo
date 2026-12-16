@@ -1,0 +1,20 @@
+// Emoji offered for boards and pages.
+export const workIcons = [
+  '📋',
+  '📄',
+  '📘',
+  '🎨',
+  '🚀',
+  '🗺️',
+  '📝',
+  '💡',
+  '✅',
+  '🌱',
+  '🔥',
+  '📌',
+  '🧭',
+  '🎯',
+  '🧪',
+  '📣',
+  '☕',
+];

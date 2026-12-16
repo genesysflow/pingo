@@ -4,10 +4,69 @@ import type { Id as GenericId } from "@rxferrix/client";
 
 /** Every table, mapped to the type of its documents (without the system fields). */
 export type DataModel = {
+  "board_github": { board: Id<"boards">, auto: boolean, review: Id<"task_statuses"> | null, done: Id<"task_statuses"> | null, };
+  "boards": {
+    space: Id<"spaces">,
+    name: string,
+    icon: string,
+    /** Shows in this room's Board tab, and takes its access when the room is private. */
+    room: Id<"rooms"> | null,
+    /** Where new tasks land when the creator doesn't pick a column. */
+    intake: Id<"task_statuses"> | null,
+    rank: string,
+    createdBy: Id<"_users">,
+    archived: boolean,
+  };
   "dm_members": { user: Id<"_users">, room: Id<"rooms">, };
+  "github_heads": {
+    space: Id<"spaces">,
+    repo: string,
+    env: string,
+    sha: string,
+    /** When the delivery that moved it arrived, so an older one finishing late can't move it back. */
+    at: number,
+  };
+  "github_installs": { space: Id<"spaces">, installation: number, account: string, createdBy: Id<"_users">, };
+  "github_pending": { user: Id<"_users">, space: Id<"spaces">, choices: Array<InstallChoice>, expires: number, };
+  "github_settings": { space: Id<"spaces">, envs: Array<EnvRule>, };
   "invites": { space: Id<"spaces">, code: string, uses: number, maxUses: number | null, expiresAt: number | null, };
+  "meeting_notes": {
+    room: Id<"rooms">,
+    /** The caller's local date, `YYYY-MM-DD`: "today" is the user's day, which the server can't know. */
+    date: string,
+    page: Id<"pages">,
+  };
   "mentions": { user: Id<"_users">, message: Id<"messages">, room: Id<"rooms">, kind: InboxKind, done: boolean, };
   "messages": { room: Id<"rooms">, author: Id<"_users">, body: string, threadRoot: Id<"messages"> | null, attachments: Array<Id<"_storage">>, editedAt: number | null, deleted: boolean, };
+  "notices": {
+    user: Id<"_users">,
+    kind: NoticeKind,
+    actor: Id<"_users"> | null,
+    space: Id<"spaces">,
+    task: Id<"tasks"> | null,
+    page: Id<"pages"> | null,
+    /** When it last happened; a repeat moves the notice back to the top. */
+    at: number,
+    done: boolean,
+  };
+  "page_snapshots": { page: Id<"pages">, through: number, inline: { $bytes: string } | null, file: Id<"_storage"> | null, };
+  "page_text": { page: Id<"pages">, space: Id<"spaces">, text: string, };
+  "page_updates": { page: Id<"pages">, seq: number, update: { $bytes: string } | null, file: Id<"_storage"> | null, authors: Array<Id<"_users">>, };
+  "pages": {
+    space: Id<"spaces">,
+    parent: Id<"pages"> | null,
+    rank: string,
+    /** Shows in this room's Docs tab, and takes its access when the room is private. */
+    room: Id<"rooms"> | null,
+    title: string,
+    icon: string | null,
+    /** One of [`COVERS`]: presets, so a page can't point anyone's browser at an arbitrary URL. */
+    cover: string | null,
+    createdBy: Id<"_users">,
+    archived: boolean,
+    /** Set when this page is the task's description: hidden from the tree, readable as the task is. */
+    task: Id<"tasks"> | null,
+  };
   "presence": {
     user: Id<"_users">,
     status: PresenceStatus,
@@ -21,6 +80,13 @@ export type DataModel = {
   "rate_limits": { user: Id<"_users">, kind: string, count: number, resetsAt: number, };
   "reactions": { message: Id<"messages">, user: Id<"_users">, emoji: string, };
   "read_states": { room: Id<"rooms">, user: Id<"_users">, lastReadAt: number, };
+  "refs": {
+    space: Id<"spaces"> | null,
+    source: string,
+    target: string,
+    /** `link` (written in the text, replaced on edit) or `created` (a task made from the message). */
+    kind: string,
+  };
   "roles": { space: Id<"spaces">, name: string, color: string, perms: number, position: number, };
   "rooms": {
     space: Id<"spaces"> | null,
@@ -33,9 +99,90 @@ export type DataModel = {
     /** Explicit access for private rooms and DMs; space owners retain access to space rooms. */
     participants: Array<Id<"_users">>,
     dmKey: string | null,
+    /**
+     * Discussion rooms: the task they discuss, and its space (rooms with a subject have `space: None`,
+     * which keeps them out of every sidebar and room list).
+     */
+    subjectTask: Id<"tasks"> | null,
+    subjectSpace: Id<"spaces"> | null,
   };
   "space_members": { space: Id<"spaces">, user: Id<"_users">, roles: Array<Id<"roles">>, nick: string | null, };
   "spaces": { name: string, slug: string, icon: Id<"_storage"> | null, accent: string, owner: Id<"_users">, };
+  "task_assignees": {
+    task: Id<"tasks">,
+    user: Id<"_users">,
+    space: Id<"spaces">,
+    /** Not archived and not in a closed column. */
+    open: boolean,
+  };
+  "task_counters": { space: Id<"spaces">, nextNumber: number, };
+  "task_events": {
+    task: Id<"tasks">,
+    /** `None` for what an integration did (GitHub moving a task), not a person. */
+    actor: Id<"_users"> | null,
+    kind: string,
+    detail: string,
+  };
+  "task_prs": {
+    task: Id<"tasks">,
+    space: Id<"spaces">,
+    /** The connection that linked it: disconnecting removes its links. */
+    installation: number,
+    repo: string,
+    number: number,
+    title: string,
+    url: string,
+    state: PrState,
+    merged: boolean,
+    head: string,
+    base: string,
+    mergeSha: string | null,
+    author: string,
+    /** Environments its merge commit is in, in the order it reached them. */
+    envs: Array<string>,
+  };
+  "task_settings": { space: Id<"spaces">, prefix: string, };
+  "task_statuses": { board: Id<"boards">, name: string, category: StatusCategory, rank: string, };
+  "task_views": {
+    board: Id<"boards">,
+    /** `None`: shared with everyone who can read the board. */
+    owner: Id<"_users"> | null,
+    name: string,
+    layout: ViewLayout,
+    group: ViewGroup,
+    /** Only tasks assigned to whoever is looking ("My tasks" works as a shared view). */
+    mine: boolean,
+    assignee: Id<"_users"> | null,
+    /** Any of these; empty = any priority. */
+    priorities: Array<Priority>,
+    label: string | null,
+    rank: string,
+    createdBy: Id<"_users">,
+  };
+  "tasks": {
+    space: Id<"spaces">,
+    board: Id<"boards">,
+    number: number,
+    title: string,
+    status: Id<"task_statuses">,
+    rank: string,
+    /** Set on entering a closed (Done or Canceled) column. */
+    doneAt: number | null,
+    parent: Id<"tasks"> | null,
+    priority: Priority,
+    due: number | null,
+    labels: Array<string>,
+    assignees: Array<Id<"_users">>,
+    createdBy: Id<"_users">,
+    sourceMessage: Id<"messages"> | null,
+    /** Comments: a hidden discussion room, created on the first `tasks.discussion` call. */
+    discussion: Id<"rooms"> | null,
+    archived: boolean,
+    /** The description: a page kept out of the tree, created on the first `tasks.description` call. */
+    page: Id<"pages"> | null,
+    /** Linked pull requests, summed up for the card (`github.rs` keeps it current). */
+    github: TaskGithub | null,
+  };
   "typing": { room: Id<"rooms">, user: Id<"_users">, expiresAt: number, };
   "voice_states": { room: Id<"rooms">, user: Id<"_users">, muted: boolean, deafened: boolean, sharingScreen: boolean, video: boolean, joinedAt: number, updatedAt: number, };
 };
@@ -77,17 +224,74 @@ export type AudioProfile = "voice" | "studio";
 
 export type Author = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, };
 
+export type BoardGithubView = {
+  auto: boolean,
+  review?: Id<"task_statuses">,
+  done?: Id<"task_statuses">,
+  /** The space has a GitHub connection, so the settings matter. */
+  connected: boolean,
+  canManage: boolean,
+};
+
+export type BoardInfo = {
+  intake?: Id<"task_statuses">,
+  columns: Array<ColumnInfo>,
+  /** The board's creator, or `MANAGE_WORK`: may rename it, change its columns, or remove it. */
+  canManage: boolean,
+  canEdit: boolean,
+  _id: Id<"boards">,
+  space: Id<"spaces">,
+  name: string,
+  icon: string,
+  room?: Id<"rooms">,
+  rank: string,
+};
+
+export type BoardSummary = { _id: Id<"boards">, space: Id<"spaces">, name: string, icon: string, room?: Id<"rooms">, rank: string, };
+
+export type ColumnCards = {
+  status: Id<"task_statuses">,
+  cards: Array<TaskCard>,
+  /** Every card in the column, including the ones past `cards`. */
+  count: number,
+};
+
+export type ColumnInfo = { _id: Id<"task_statuses">, name: string, category: StatusCategory, rank: string, };
+
+export type Created = { id: Id<"tasks">, key: string, };
+
 export type DmSummary = { room: Id<"rooms">, other: Member, unread: number, lastMessageAt: number, };
+
+export type EnvRule = { name: string, branch?: string, };
+
+export type GithubStatus = {
+  /** The server's operator registered the GitHub App. */
+  configured: boolean,
+  /** Where to install the app on an org or account. */
+  installUrl?: string,
+  installs: Array<InstallChoice>,
+  /** After "Connect GitHub": the caller's installations not connected yet. */
+  choices: Array<InstallChoice>,
+  /** A "Connect GitHub" round trip came back for this caller (choices may be empty). */
+  returned: boolean,
+  envs: Array<EnvRule>,
+  canManage: boolean,
+};
 
 export type IceServer = { urls: Array<string>, username: string, credential: string, };
 
-export type InboxItem = { _id: Id<"mentions">, kind: InboxKind, message: MessageView, room: InboxRoom, space?: InboxSpace, done: boolean, };
+export type InboxItem = { _id: Id<"mentions">, kind: InboxKind, message: MessageView, room: InboxRoom, space?: InboxSpace, task?: InboxTask, done: boolean, };
 
 export type InboxKind = "mention" | "reply" | "dm";
 
 export type InboxRoom = { _id: Id<"rooms">, name: string, kind: RoomKind, };
 
 export type InboxSpace = { _id: Id<"spaces">, name: string, };
+
+/** The task a discussion item comments on. */
+export type InboxTask = { _id: Id<"tasks">, key: string, title: string, };
+
+export type InstallChoice = { installation: number, account: string, };
 
 export type JoinResult = {
   token: string,
@@ -97,9 +301,100 @@ export type JoinResult = {
   iceExpiresAt: number | null,
 };
 
+export type LiveTicket = {
+  /** For `/live/<page>?token=…`; valid for a minute, so ask again before each reconnect. */
+  token: string,
+  /** Read-only sockets still see others' edits; the server drops their own. */
+  canWrite: boolean,
+};
+
+export type MeetingNotesPage = {
+  page: Id<"pages">,
+  /** Only the caller that created the page fills in its template. */
+  created: boolean,
+};
+
 export type Member = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, status: PresenceStatus, roles: Array<Id<"roles">>, };
 
-export type MessageView = { _id: Id<"messages">, _creationTime: number, room: Id<"rooms">, author: Author, body: string, threadRoot?: Id<"messages">, replyCount: number, lastReplyAt?: number, attachments: Array<Attachment>, reactions: Array<ReactionGroup>, editedAt?: number, deleted: boolean, };
+export type MessageView = {
+  _id: Id<"messages">,
+  _creationTime: number,
+  room: Id<"rooms">,
+  author: Author,
+  body: string,
+  threadRoot?: Id<"messages">,
+  replyCount: number,
+  lastReplyAt?: number,
+  attachments: Array<Attachment>,
+  reactions: Array<ReactionGroup>,
+  editedAt?: number,
+  deleted: boolean,
+  /** Task chips: tasks the message links to or was turned into. Absent when there are none. */
+  links?: Array<TaskLink>,
+  /** Page chips: pages the message links to. Absent when there are none. */
+  pages?: Array<PageLink>,
+};
+
+export type NewPage = {
+  title: string,
+  icon?: string,
+  /** An existing page to nest under. */
+  parent?: Id<"pages">,
+  /** Or an earlier page of the same batch, by its index. */
+  within?: number,
+};
+
+export type NoticeKind = "assigned" | "dueSoon" | "mentionedInPage";
+
+export type NoticePage = {
+  _id: Id<"pages">,
+  title: string,
+  icon?: string,
+  /** Set when the page is a task's description: the notice opens the task. */
+  task?: Id<"tasks">,
+};
+
+export type NoticeView = { _id: Id<"notices">, kind: NoticeKind, actor?: Author, space: InboxSpace, task?: InboxTask, due?: number, page?: NoticePage, at: number, done: boolean, };
+
+export type PageHit = {
+  page: PageSummary,
+  /** The start of the matching text, after the title. */
+  snippet: string,
+};
+
+export type PageInfo = {
+  createdBy: Id<"_users">,
+  /** `EDIT_WORK`: may edit the title and the content. */
+  canEdit: boolean,
+  /** The page's creator, or `MANAGE_WORK`: may also re-home or remove it. */
+  canManage: boolean,
+  _id: Id<"pages">,
+  space: Id<"spaces">,
+  parent?: Id<"pages">,
+  rank: string,
+  title: string,
+  icon?: string,
+  cover?: string,
+  room?: Id<"rooms">,
+  /** The task this page describes: links to it open the task instead. */
+  task?: Id<"tasks">,
+};
+
+/** A page chip under a message. Pages the reader can't open show as "Private page". */
+export type PageLink = { page: Id<"pages">, private: boolean, title?: string, icon?: string, };
+
+export type PageSummary = {
+  _id: Id<"pages">,
+  space: Id<"spaces">,
+  parent?: Id<"pages">,
+  rank: string,
+  title: string,
+  icon?: string,
+  cover?: string,
+  room?: Id<"rooms">,
+  /** The task this page describes: links to it open the task instead. */
+  task?: Id<"tasks">,
+};
 
 /** Which page to read. Usually received from the client as a query argument named `paginationOpts`. */
 export type PaginationOpts = {
@@ -121,28 +416,153 @@ export type PaginationResult<T> = {
   continueCursor: string,
 };
 
+export type PrState = "open" | "draft" | "merged" | "closed";
+
+export type PrView = { repo: string, number: number, title: string, url: string, state: PrState, head: string, base: string, author: string, envs: Array<string>, };
+
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
 export type Preview = { spaceName: string, accent: string, memberCount: number, };
+
+export type Priority = "none" | "low" | "medium" | "high" | "urgent";
 
 export type ProfileView = { user: Id<"_users">, name: string, color: string, avatarUrl?: string, status: PresenceStatus, statusText: string, };
 
 export type ReactionGroup = { emoji: string, count: number, mine: boolean, };
 
+/** A message that links to a task, or that the task was created from. */
+export type Reference = { message: MessageView, room: InboxRoom, created: boolean, };
+
 export type Registration = "open" | "invite";
 
 export type RoomInfo = { myPerms: number, } & Doc<"rooms">;
 
-export type RoomKind = "chat" | "lounge" | "stage" | "dm";
+export type RoomKind = "chat" | "lounge" | "stage" | "dm" | "discussion";
 
 export type RoomSummary = { _id: Id<"rooms">, name: string, topic: string, kind: RoomKind, private: boolean, position: number, unread: number, mentions: number, voice: Array<VoiceParticipant>, };
+
+export type SearchResults = { messages: Array<MessageView>, tasks: Array<TaskHit>, pages: Array<PageHit>, };
 
 export type SpaceInfo = { myPerms: number, memberCount: number, roles: Array<Doc<"roles">>, } & Doc<"spaces">;
 
 export type SpaceSummary = { _id: Id<"spaces">, name: string, slug: string, accent: string, iconUrl?: string, unread: boolean, mentions: number, };
 
+/** Drives "done" semantics, moves between boards, and My work. */
+export type StatusCategory = "todo" | "doing" | "done" | "canceled";
+
+/** Flat, so an optimistic update can move it between columns locally. */
+export type TaskCard = {
+  _id: Id<"tasks">,
+  key: string,
+  number: number,
+  board: Id<"boards">,
+  status: Id<"task_statuses">,
+  rank: string,
+  title: string,
+  priority: Priority,
+  due?: number,
+  labels: Array<string>,
+  assignees: Array<Id<"_users">>,
+  doneAt?: number,
+  /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
+  comments: number,
+  github?: TaskGithub,
+};
+
+export type TaskDetail = {
+  space: Id<"spaces">,
+  boardName: string,
+  boardIcon: string,
+  boardRoom?: Id<"rooms">,
+  statusName: string,
+  category: StatusCategory,
+  createdBy: Id<"_users">,
+  createdAt: number,
+  sourceMessage?: Id<"messages">,
+  parent?: Id<"tasks">,
+  archived: boolean,
+  canEdit: boolean,
+  discussion?: Id<"rooms">,
+  /** The description page, once someone started one. */
+  page?: Id<"pages">,
+  /** Newest first, at most 20. */
+  events: Array<TaskEventView>,
+  _id: Id<"tasks">,
+  key: string,
+  number: number,
+  board: Id<"boards">,
+  status: Id<"task_statuses">,
+  rank: string,
+  title: string,
+  priority: Priority,
+  due?: number,
+  labels: Array<string>,
+  assignees: Array<Id<"_users">>,
+  doneAt?: number,
+  /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
+  comments: number,
+  github?: TaskGithub,
+};
+
+export type TaskEventView = {
+  /** Absent when an integration did it (GitHub). */
+  actor?: Id<"_users">,
+  kind: string,
+  detail: string,
+  at: number,
+};
+
+/** What a card shows, kept on the task row so board columns read no PR rows. */
+export type TaskGithub = { prs: number, state: PrState, env?: string, };
+
+/** A task in My work or search results: the card plus where it lives. */
+export type TaskHit = {
+  space: Id<"spaces">,
+  boardName: string,
+  boardIcon: string,
+  statusName: string,
+  category: StatusCategory,
+  _id: Id<"tasks">,
+  key: string,
+  number: number,
+  board: Id<"boards">,
+  status: Id<"task_statuses">,
+  rank: string,
+  title: string,
+  priority: Priority,
+  due?: number,
+  labels: Array<string>,
+  assignees: Array<Id<"_users">>,
+  doneAt?: number,
+  /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
+  comments: number,
+  github?: TaskGithub,
+};
+
+/** A task chip under a message. Tasks the reader can't see show as "Private task". */
+export type TaskLink = { task: Id<"tasks">, created: boolean, private: boolean, key?: string, title?: string, statusName?: string, category?: StatusCategory, assignees: Array<Id<"_users">>, };
+
 export type Thread = { root: MessageView, replies: Array<MessageView>, };
 
 export type TypingUser = { user: Id<"_users">, name: string, };
+
+export type ViewGroup = "status" | "assignee" | "priority";
+
+export type ViewInfo = {
+  _id: Id<"task_views">,
+  board: Id<"boards">,
+  name: string,
+  shared: boolean,
+  layout: ViewLayout,
+  group: ViewGroup,
+  mine: boolean,
+  assignee?: Id<"_users">,
+  priorities: Array<Priority>,
+  label?: string,
+  /** May rename, change or remove it: its owner, or for a shared view, whoever manages the board. */
+  canEdit: boolean,
+};
+
+export type ViewLayout = "board" | "list";
 
 export type VoiceParticipant = { user: Id<"_users">, name: string, color: string, muted: boolean, deafened: boolean, sharingScreen: boolean, video: boolean, };

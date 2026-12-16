@@ -11,8 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The protocol this build speaks.
-pub const PROTOCOL: u32 = 1;
+/// The protocol this build speaks. 2: tasks, boards and docs (`/live`); nothing older changed, so apps hide
+/// those features against a protocol-1 server instead of refusing it.
+pub const PROTOCOL: u32 = 2;
 /// The oldest peer protocol this build still works with.
 pub const MIN_PROTOCOL: u32 = 1;
 /// Where a server publishes its [`VersionInfo`]. Outside `/api` because RxFerrix owns that prefix.

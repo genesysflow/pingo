@@ -17,6 +17,15 @@ pub struct InboxSpace {
     pub id: Id<Space>,
     pub name: String,
 }
+/// The task a discussion item comments on.
+#[object]
+#[derive(Clone, Debug)]
+pub struct InboxTask {
+    #[serde(rename = "_id")]
+    pub id: Id<crate::tasks::Task>,
+    pub key: String,
+    pub title: String,
+}
 #[object]
 #[derive(Clone, Debug)]
 pub struct InboxItem {
@@ -28,10 +37,18 @@ pub struct InboxItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub space: Option<InboxSpace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task: Option<InboxTask>,
     pub done: bool,
 }
 #[query]
-pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<InboxItem>> {
+/// `includeWork`: also task comments. Older apps don't pass it, and couldn't open a discussion room.
+pub async fn list(
+    ctx: &QueryCtx,
+    include_done: Option<bool>,
+    include_work: Option<bool>,
+) -> Result<Vec<InboxItem>> {
     let user = ctx.auth.require_user()?;
     let mut rows = ctx
         .db
@@ -68,11 +85,29 @@ pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<Inbo
         let Some(m) = ctx.db.get(n.message).await?.filter(|m| !m.deleted) else {
             continue;
         };
-        let space = match r.space {
+        if r.kind == RoomKind::Discussion && !include_work.unwrap_or(false) {
+            continue;
+        }
+        let space = match room_space(&r) {
             Some(id) => ctx.db.get(id).await?.map(|s| InboxSpace {
                 id,
                 name: s.name.clone(),
             }),
+            None => None,
+        };
+        let task = match r.subject_task {
+            Some(id) => match ctx.db.get(id).await? {
+                Some(t) => Some(InboxTask {
+                    id,
+                    key: format!(
+                        "{}-{}",
+                        crate::tasks::prefix(&ctx.db, t.space).await?,
+                        t.number
+                    ),
+                    title: t.title.clone(),
+                }),
+                None => None,
+            },
             None => None,
         };
         out.push(InboxItem {
@@ -85,6 +120,7 @@ pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<Inbo
                 kind: r.kind,
             },
             space,
+            task,
             done: n.done,
         });
     }
@@ -99,6 +135,14 @@ pub async fn count(ctx: &QueryCtx) -> Result<u64> {
         .get(|q| q.eq(Mention::user, user).eq(Mention::done, false))
         .await?
         .count)
+}
+/// The Catch up badge for clients that show notices: pending mentions plus pending notices. `count` stays
+/// mentions-only for older apps.
+#[query]
+#[allow(non_snake_case)]
+pub async fn feedCount(ctx: &QueryCtx) -> Result<u64> {
+    let user = ctx.auth.require_user()?;
+    Ok(count(ctx).await? + crate::notices::pending_count(&ctx.db, user).await?)
 }
 #[mutation]
 #[allow(non_snake_case)]

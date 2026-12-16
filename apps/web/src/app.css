@@ -2667,7 +2667,8 @@ kbd {
   gap: 2px;
   font-size: 13px;
 }
-.presenter-detail span, .share-notice {
+.presenter-detail span,
+.share-notice {
   font-size: 12px;
   color: var(--muted);
 }
@@ -2676,7 +2677,8 @@ kbd {
   background: var(--danger-tint);
   border-color: color-mix(in oklab, var(--danger) 45%, transparent);
 }
-.share-title, .presenter-select {
+.share-title,
+.presenter-select {
   min-width: 0;
   max-width: 100%;
   margin-right: auto;
@@ -4079,4 +4081,84 @@ button.dock-chip:hover {
 }
 .auth-form .update-action {
   margin-top: 10px;
+}
+
+/* Work: task chips on messages, and the Stage "Meeting notes" button (docs prototype, demo only). */
+.work-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--text);
+}
+.work-chip + .work-chip {
+  margin-left: 6px;
+}
+.work-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.work-chip.closed .work-chip-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.work-chip > svg {
+  color: var(--accent-text);
+}
+.work-chip-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+.work-chip-key {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.work-chip-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.work-chip-status {
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--raised);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.stage-bar-actions .meeting-notes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+}
+.room-tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: 14px;
+}
+.room-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.room-tabs button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.room-tabs button[aria-selected='true'] {
+  background: var(--tint);
+  color: var(--accent-text);
+  font-weight: 600;
 }

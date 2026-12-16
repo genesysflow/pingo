@@ -7,24 +7,38 @@
 //! `cargo run -p pingo-server -- env set PINGO_MEDIA_SECRET` (reads the value from stdin).
 
 mod access;
+mod boards;
 mod dev;
 mod dms;
+mod docs;
 mod files;
+mod github;
+mod imports;
 mod inbox;
 mod invites;
 mod mail;
 mod media;
 mod messages;
 mod meta;
+mod migrations;
 mod model;
+mod notices;
+mod pages;
 mod presence;
 mod profiles;
+mod rank;
 mod reactions;
+mod refs;
 mod rooms;
+mod search;
 mod spaces;
+#[cfg(feature = "work-spike")]
+mod spike_board;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod typing;
+mod views;
 mod voice;
 
 use rxferrix::RxFerrix;
@@ -32,9 +46,13 @@ use rxferrix::auth::{AuthConfig, Discord, GitHub, Google};
 
 fn mount_media(app: RxFerrix) -> rxferrix::Result<RxFerrix> {
     let media = media::Media::from_env()?;
-    Ok(app
-        .app_routes(media.clone().router().merge(meta::router()))
-        .on_start(move |app| async move { media.start(app).await }))
+    let routes = media
+        .clone()
+        .router()
+        .merge(meta::router())
+        .merge(github::router());
+    let app = docs::mount(app, routes);
+    Ok(app.on_start(move |app| async move { media.start(app).await }))
 }
 
 fn main() -> rxferrix::Result<()> {
@@ -67,6 +85,12 @@ fn main() -> rxferrix::Result<()> {
             );
         }
         Ok(_) => {}
+    }
+    // Pending data migrations (`migrations.rs`) run in the background after startup unless the operator
+    // says otherwise; without them, existing spaces couldn't use tasks.
+    if std::env::var_os("RXFERRIX_MIGRATE").is_none() {
+        // SAFETY: still single-threaded; nothing else reads or writes the environment yet.
+        unsafe { std::env::set_var("RXFERRIX_MIGRATE", "true") };
     }
     let auth = AuthConfig::password()
         .magic_link()

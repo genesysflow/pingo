@@ -2,6 +2,7 @@ import type { PaginationOpts, PaginationResult } from '@rxferrix/client';
 import { createSeed, participant } from './seed';
 import type { Attachment, MessageView, Profile, Room } from './types';
 import { expandEmoji, parseMentions } from '../logic/chat';
+import type { WorkMock } from './mock-work';
 
 /** Opaque boundary cursors stay stable when live messages are inserted before the next page. */
 export function paginateMessages(
@@ -29,6 +30,24 @@ const name = (value: string) => {
 export class MockBackend {
   state = createSeed();
   authenticated = true;
+  /** Boards and tasks. Loaded on demand in demo mode only, so real builds don't carry the work seed in the
+   *  chat bundle; until it arrives, work queries read as loading. */
+  work: WorkMock | null = null;
+  readonly workReady =
+    import.meta.env.VITE_PINGO_MOCK === '1'
+      ? import('./mock-work').then(({ WorkMock }) => {
+          this.work = new WorkMock({
+            me: 'you',
+            rooms: this.state.rooms,
+            messages: this.state.messages,
+            spaceSlug: (space) => this.state.spaces.find((s) => s._id === space)?.slug,
+            spaceBySlug: (seg) => this.state.spaces.find((s) => s._id === seg || s.slug === seg)?._id,
+            person: (user) => this.state.people.find((p) => p.user === user),
+          });
+          this.notify();
+        })
+      : null;
+  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs|notices|imports|github):/.test(path);
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
@@ -54,8 +73,27 @@ export class MockBackend {
   }
   query(path: string, a: Args = {}): unknown {
     const key = `${path}:${JSON.stringify(a)}`;
-    if (!this.cache.has(key)) this.cache.set(key, structuredClone(this.queryRaw(path, a)));
+    if (!this.cache.has(key))
+      this.cache.set(key, structuredClone(this.withLinks(path, this.queryRaw(path, a))));
     return this.cache.get(key);
+  }
+  /** Task chips under messages, computed on read like the server's `MessageView.links`. */
+  private withLinks(path: string, result: unknown): unknown {
+    const link = (m: MessageView): MessageView => {
+      const links = this.work?.links(m._id);
+      const pages = this.work?.pageChips(m._id);
+      return links || pages ? { ...m, links, pages } : m;
+    };
+    if (path === 'messages:list') {
+      const r = result as PaginationResult<MessageView>;
+      return { ...r, page: r.page.map(link) };
+    }
+    if (path === 'messages:thread') {
+      const r = result as { root: MessageView; replies: MessageView[] };
+      return { root: link(r.root), replies: r.replies.map(link) };
+    }
+    if (path === 'messages:search') return (result as MessageView[]).map(link);
+    return result;
   }
   private queryRaw(path: string, a: Args = {}): unknown {
     const s = this.state;
@@ -72,6 +110,7 @@ export class MockBackend {
         ? { spaceName: s.spaces[0].name, accent: s.spaces[0].accent, memberCount: 8 }
         : null;
     if (!this.authenticated) throw new Error('Please sign in to continue.');
+    if (MockBackend.isWork(path)) return this.work?.query(path, a);
     switch (path) {
       case 'spaces:list':
         return s.spaces;
@@ -103,6 +142,12 @@ export class MockBackend {
             .filter((m) => m.threadRoot === a.root)
             .sort((x, y) => x._creationTime - y._creationTime),
         };
+      case 'search:all':
+        return {
+          messages: this.queryRaw('messages:search', a),
+          tasks: this.work?.query('tasks:search', a) ?? [],
+          pages: this.work?.query('docs:search', a) ?? [],
+        };
       case 'messages:search': {
         const roomIds = new Set(s.rooms.filter((r) => r.space === a.space).map((r) => r._id));
         return str(a, 'text').trim()
@@ -120,9 +165,14 @@ export class MockBackend {
       case 'typing:list':
         return this.typing.filter((t) => t.room === a.room && t.user !== 'you');
       case 'inbox:list':
-        return s.inbox.filter((i) => a.includeDone || !i.done).slice(0, 100);
+        return s.inbox
+          .filter((i) => a.includeDone || !i.done)
+          .filter((i) => a.includeWork || i.room.kind !== 'discussion')
+          .slice(0, 100);
       case 'inbox:count':
         return s.inbox.filter((i) => !i.done).length;
+      case 'inbox:feedCount':
+        return s.inbox.filter((i) => !i.done).length + (this.work?.pendingNotices() ?? 0);
       case 'voice:participants':
         return this.room(str(a, 'room')).voice;
       default:
@@ -133,6 +183,32 @@ export class MockBackend {
     if (!this.authenticated) throw new Error('Please sign in to continue.');
     const s = this.state;
     let result: unknown;
+    if (path === 'pages:meetingNotes') {
+      if (!this.work) throw new Error('Still loading. Try again in a moment.');
+      const room = this.room(str(a, 'room'));
+      const made = this.work.meetingNotes(room._id, str(a, 'date'), str(a, 'title'), room.space ?? '');
+      if (made.created) {
+        const title = str(a, 'title').replace(/[[\]]/g, '');
+        this.mutate('messages:send', {
+          room: room._id,
+          body: `Started meeting notes: [${title}](/s/${room.space}/p/${made.page})`,
+        });
+      }
+      this.notify();
+      return made;
+    }
+    if (MockBackend.isWork(path)) {
+      if (!this.work) throw new Error('Still loading. Try again in a moment.');
+      result = this.work.mutate(path, a);
+      this.notify();
+      // An action that finishes later (an import's content) shows once it has.
+      if (result instanceof Promise)
+        void result.then(
+          () => this.notify(),
+          () => {},
+        );
+      return result;
+    }
     switch (path) {
       case 'profiles:update': {
         const me = s.people[0];
@@ -283,6 +359,7 @@ export class MockBackend {
           root.lastReplyAt = msg._creationTime;
         }
         parseMentions(body);
+        this.work?.indexMessage(msg._id, body);
         this.typing = this.typing.filter((t) => t.user !== 'you');
         result = msg._id;
         break;
@@ -294,6 +371,7 @@ export class MockBackend {
           throw new Error('Write between 1 and 4,000 characters.');
         m.body = str(a, 'body');
         m.editedAt = Date.now();
+        this.work?.indexMessage(m._id, m.body);
         break;
       }
       case 'messages:remove': {

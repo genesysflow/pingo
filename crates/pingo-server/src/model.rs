@@ -12,6 +12,8 @@ pub enum RoomKind {
     Lounge,
     Stage,
     Dm,
+    /// Comments on a task: a hidden room with no space.
+    Discussion,
 }
 #[object]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +50,10 @@ bitflags! {
         const VIDEO = 1 << 7;
         const SHARE_SCREEN = 1 << 8;
         const MODERATE_VOICE = 1 << 9;
+        /// Create and edit tasks, boards and pages.
+        const EDIT_WORK = 1 << 10;
+        /// Change any board's columns and settings, and remove other people's boards.
+        const MANAGE_WORK = 1 << 11;
     }
 }
 pub const DEFAULT_PERMS: Perm = Perm::VIEW
@@ -55,7 +61,10 @@ pub const DEFAULT_PERMS: Perm = Perm::VIEW
     .union(Perm::INVITE)
     .union(Perm::SPEAK)
     .union(Perm::VIDEO)
-    .union(Perm::SHARE_SCREEN);
+    .union(Perm::SHARE_SCREEN)
+    .union(Perm::EDIT_WORK);
+/// DMs have no space, so nothing in them can hold tasks or boards.
+pub const DM_PERMS: Perm = DEFAULT_PERMS.difference(Perm::EDIT_WORK);
 
 #[table(name = "spaces")]
 #[index(by_slug = [slug])]
@@ -100,6 +109,14 @@ pub struct Room {
     /// Explicit access for private rooms and DMs; space owners retain access to space rooms.
     pub participants: Vec<Id<User>>,
     pub dm_key: Option<String>,
+    /// Discussion rooms: the task they discuss, and its space (rooms with a subject have `space: None`,
+    /// which keeps them out of every sidebar and room list).
+    pub subject_task: Option<Id<crate::tasks::Task>>,
+    pub subject_space: Option<Id<Space>>,
+}
+/// The space a room belongs to, including a discussion room's (through its subject).
+pub fn room_space(r: &Room) -> Option<Id<Space>> {
+    r.space.or(r.subject_space)
 }
 #[table(name = "messages")]
 #[index(by_room = [room])]
@@ -285,14 +302,24 @@ pub async fn require_room(
             }
             perms
         }
+        // A task's comments: whoever can read the task, with their space permissions.
+        None if r.kind == RoomKind::Discussion => {
+            let task = r
+                .subject_task
+                .ok_or_else(|| user_error("not_found", "This discussion has no subject"))?;
+            // Boxed: board access may check a home room, which comes back here.
+            Box::pin(crate::tasks::require_task(db, task, user, needed))
+                .await?
+                .2
+        }
         None if r.kind == RoomKind::Dm && r.participants.contains(&user) => {
-            if !DEFAULT_PERMS.contains(needed) {
+            if !DM_PERMS.contains(needed) {
                 return Err(user_error(
                     "forbidden",
                     "This action is not available in DMs",
                 ));
             }
-            DEFAULT_PERMS
+            DM_PERMS
         }
         None => return Err(user_error("forbidden", "This conversation is private")),
     };

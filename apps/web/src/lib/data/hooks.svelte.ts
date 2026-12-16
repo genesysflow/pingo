@@ -21,6 +21,7 @@ import type {
   UseQueryResult,
   UseQueryOptions,
   Mutation,
+  Action,
   UsePaginatedQueryResult,
   UsePaginatedQueryOptions,
   UseAuthResult,
@@ -73,6 +74,13 @@ export function useMutation<M extends FunctionReference<'mutation'>>(
   }) as Mutation<M>;
   mutate.withOptimisticUpdate = (_update: OptimisticUpdate<ArgsOf<M>>) => mutate;
   return mutate;
+}
+export function useAction<A extends FunctionReference<'action'>>(
+  ref: A,
+  _options: { client?: RxFerrixClient } = {},
+): Action<A> {
+  // Actions run after the call returns, as on a server.
+  return (async (...args: OptionalArgs<A>) => backend.mutate(ref._path, args[0]) as OutputOf<A>) as Action<A>;
 }
 export function usePaginatedQuery<Q extends PaginatedQueryReference>(
   ref: Q,

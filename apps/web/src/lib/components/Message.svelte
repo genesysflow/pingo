@@ -5,6 +5,8 @@
   import Avatar from './Avatar.svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
+  import { workNav, workUi } from '../work/ui.svelte';
+  import { hasWork } from '../server.svelte';
   const auth = useAuth();
   let {
     message: m,
@@ -91,6 +93,23 @@
             ><Icon name="download" /></a
           >{/if}
       {/each}
+      {#each m.links ?? [] as l (l.task)}<button
+          class="work-chip"
+          class:closed={l.category === 'done' || l.category === 'canceled'}
+          disabled={l.private}
+          onclick={() => (workUi.peek = l.task)}
+          ><Icon name="task" size={14} />{#if l.private}<span class="work-chip-title muted">Private task</span
+            >{:else}<span class="work-chip-key">{l.key}</span><span class="work-chip-title">{l.title}</span
+            ><span class="work-chip-status">{l.statusName}</span>{/if}</button
+        >{/each}
+      {#if hasWork()}{#each m.pages ?? [] as p (p.page)}<button
+            class="work-chip page"
+            disabled={p.private}
+            onclick={() => workNav.go({ kind: 'page', id: p.page })}
+            ><span class="work-chip-icon">{p.private ? '🔒' : (p.icon ?? '📄')}</span>{#if p.private}<span
+                class="work-chip-title muted">Private page</span
+              >{:else}<span class="work-chip-title">{p.title || 'Untitled'}</span>{/if}</button
+          >{/each}{/if}
       {#if m.reactions.length}<div class="reactions">
           {#each m.reactions as r}<button
               class:mine={r.mine}
@@ -149,7 +168,12 @@
   {#if !m.deleted && !editing}<div class="message-tools">
       <button aria-label="React to message" onclick={() => (picker = !picker)}
         ><Icon name="smile" size={16} /></button
-      >{#if onThread}<button aria-label="Reply in thread" onclick={() => onThread?.(m._id)}
+      >{#if hasWork() && !m.links?.some((l) => l.created)}<button
+          aria-label="Create task"
+          title="Create task"
+          onclick={() => workNav.createFromMessage(m).catch((e) => (error = errorMessage(e)))}
+          ><Icon name="task" size={16} /></button
+        >{/if}{#if onThread}<button aria-label="Reply in thread" onclick={() => onThread?.(m._id)}
           ><Icon name="thread" size={16} /></button
         >{/if}{#if m.author.user === auth.userId}<button
           aria-label="Edit message"

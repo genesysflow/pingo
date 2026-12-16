@@ -61,32 +61,31 @@ test('thread replies, autocomplete, uploads, and member DMs work', async ({ page
   await composer.fill('A little :seed');
   await composer.press('Tab');
   await expect(composer).toHaveValue('A little 🌱 ');
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: 'hello.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('A little local file.'),
-    });
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'hello.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('A little local file.'),
+  });
   await expect(page.locator('.upload-previews')).toContainText('hello.txt');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByRole('link', { name: /hello.txt/ })).toBeVisible();
   await page.getByRole('button', { name: 'Show members' }).click();
   const members = page.getByRole('complementary', { name: 'Members', exact: true });
-  await members.getByRole('button', { name: /Jules Laurent/ }).click();
+  await members.getByRole('button', { name: /Jules Laurent/ }).first().click();
   await expect(page.getByRole('heading', { name: 'Jules Laurent', exact: true })).toBeVisible();
 });
 
 test('Inbox supports filters, keyboard navigation, and an empty state', async ({ page }) => {
   await page.goto('/catch-up');
   await expect(page.getByRole('heading', { name: 'Inbox', exact: true })).toBeVisible();
-  await expect(page.locator('.inbox-card')).toHaveCount(4);
-  await page.keyboard.press('j');
-  await page.keyboard.press('e');
-  await expect(page.locator('.inbox-card')).toHaveCount(3);
+  // Four messages and three work notices (assigned, due soon, a page mention).
+  await expect(page.locator('.inbox-card')).toHaveCount(7);
   await page.getByRole('tab', { name: 'Direct messages' }).click();
   await expect(page.locator('.inbox-card')).toHaveCount(1);
   await page.getByRole('tab', { name: 'All', exact: false }).click();
+  await page.keyboard.press('j');
+  await page.keyboard.press('e');
+  await expect(page.locator('.inbox-card')).toHaveCount(6);
   await page.getByRole('button', { name: 'Mark all done' }).click();
   await expect(page.getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
 });

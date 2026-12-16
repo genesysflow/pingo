@@ -4,6 +4,7 @@
   import { api, useQuery, useAuth, useMutation, type RoomSummary, type SpaceSummary } from '../data';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
+  import { hasWork } from '../server.svelte';
   const auth = useAuth();
   let {
     space,
@@ -23,11 +24,18 @@
   let text = $state(''),
     selected = $state(0),
     error = $state('');
+  const query = $derived(text.trim().length > 1 ? { space, text: text.replace(/^search\s+/i, '') } : null);
+  // One round trip for messages, tasks and pages where the server has work; messages alone elsewhere.
   const members = useQuery(api.spaces.members, () => ({ space })),
-    search = useQuery(api.messages.search, () =>
-      text.trim().length > 1 ? { space, text: text.replace(/^search\s+/i, '') } : 'skip',
-    ),
-    openDm = useMutation(api.dms.open);
+    everything = useQuery(api.search.all, () => (query && hasWork() ? query : 'skip')),
+    messagesOnly = useQuery(api.messages.search, () => (query && !hasWork() ? query : 'skip')),
+    openDm = useMutation(api.dms.open),
+    createPage = useMutation(api.pages.create);
+  const found = $derived(
+    hasWork()
+      ? (everything.data ?? { messages: [], tasks: [], pages: [] })
+      : { messages: messagesOnly.data ?? [], tasks: [], pages: [] },
+  );
   const entries = $derived(
     [
       ...rooms.map((r) => ({
@@ -61,12 +69,49 @@
         { title: 'Sound check', action: 'sound', icon: 'audio' as const },
         { title: 'Inbox', action: 'inbox', icon: 'inbox' as const },
         { title: 'Keyboard shortcuts', action: 'shortcuts', icon: 'keyboard' as const },
+        ...(hasWork() ? [{ title: 'My work', action: 'mywork', icon: 'task' as const }] : []),
       ].map((a) => ({ title: a.title, detail: 'Action', icon: a.icon, run: () => action(a.action) })),
+      ...(hasWork()
+        ? [
+            {
+              title: 'New page',
+              detail: 'Action',
+              icon: 'page' as const,
+              run: async () => action(`page:${await createPage({ space, title: '' })}`),
+            },
+          ]
+        : []),
     ].filter((e) => e.title.toLowerCase().includes(text.toLowerCase())),
   );
   const results = $derived([
     ...entries.slice(0, text ? 15 : 8),
-    ...(search.data ?? []).slice(0, 8).map((m) => ({
+    ...found.tasks.slice(0, 6).map((t) => ({
+      title: `${t.key} ${t.title}`,
+      detail: `${t.boardName} · ${t.statusName}`,
+      icon: 'task' as const,
+      run: () => action(`task:${t._id}`),
+    })),
+    // A task's description matches as its task: skipped when the task is listed already.
+    ...found.pages
+      .filter((p) => !p.page.task || !found.tasks.slice(0, 6).some((t) => t._id === p.page.task))
+      .slice(0, 6)
+      .map((p) => {
+        const task = p.page.task;
+        return task
+          ? {
+              title: p.page.title || 'Untitled',
+              detail: 'Task description',
+              icon: 'task' as const,
+              run: () => action(`task:${task}`),
+            }
+          : {
+              title: p.page.title || 'Untitled',
+              detail: 'Page',
+              icon: 'page' as const,
+              run: () => action(`page:${p.page._id}`),
+            };
+      }),
+    ...found.messages.slice(0, 8).map((m) => ({
       title: m.body.slice(0, 100),
       detail: `${m.author.name} · message`,
       icon: 'thread' as const,
@@ -102,8 +147,10 @@
 <Modal title="Search" {close} top>
   <div class="palette-search">
     <Icon name="search" size={22} /><input
-      aria-label="Search commands, rooms, people and messages"
-      placeholder="Rooms, people, messages, actions…"
+      aria-label={hasWork()
+        ? 'Search commands, rooms, people, messages, tasks and pages'
+        : 'Search commands, rooms, people and messages'}
+      placeholder={hasWork() ? 'Rooms, people, tasks, pages, messages…' : 'Rooms, people, messages, actions…'}
       bind:value={text}
       oninput={() => (selected = 0)}
       onkeydown={keydown}
