@@ -17,6 +17,7 @@
     type TaskCard,
   } from '../data';
   import { between } from '../logic/rank';
+  import BoardColumn from './BoardColumn.svelte';
   import ColumnFeed from './ColumnFeed.svelte';
   import TaskList from './TaskList.svelte';
   import ViewBar from './ViewBar.svelte';
@@ -112,6 +113,7 @@
     width: number;
     target: { column: number; index: number } | null;
   };
+  let boardRect = $state<DOMRectReadOnly>();
   let drag = $state<Drag | null>(null);
   let pressed: { card: TaskCard; x: number; y: number; el: HTMLElement; multi: boolean } | null = null;
   /** Multi-select: Shift/Ctrl/Cmd-click or `x` on a focused card; the toolbar acts on all of them at once. */
@@ -423,7 +425,8 @@
             ><option value="">No room</option>{#each rooms as r}<option value={r._id}>#{r.name}</option
               >{/each}</select
           ></label
-        >{#if gh.data?.connected}{@const g = gh.data}<details class="board-github">
+        >{#if gh.data?.connected}{@const g = gh.data}
+          <details class="board-github">
             <summary><Icon name="github" size={14} />GitHub{g.auto ? '' : ': off'}</summary>
             <div class="board-github-menu" role="group" aria-label="GitHub moves">
               <label class="check"
@@ -472,9 +475,20 @@
           moveTask({ task: t._id, status }).catch((e) => say(errorMessage(e)));
         }}
       />{:else}
-      <div class="work-board" class:dragging={drag !== null} class:filtered={!embedded && filtering(view)}>
+      <div
+        bind:contentRect={boardRect}
+        class="work-board"
+        class:dragging={drag !== null}
+        class:filtered={!embedded && filtering(view)}
+      >
         {#each columns as col, c (col._id)}
-          <section class="work-column" aria-label={col.name}>
+          <BoardColumn
+            boardId={id}
+            columnId={col._id}
+            name={col.name}
+            available={boardRect?.width ?? 0}
+            {embedded}
+          >
             <h2 class="column-head">
               {#if renaming === col._id}<!-- svelte-ignore a11y_autofocus --><input
                   class="column-name"
@@ -533,7 +547,10 @@
                     {#if card.github}{@const g = card.github}<span
                         class="gh {g.state}"
                         title={`${g.prs} pull request${g.prs === 1 ? '' : 's'}, ${g.state}${g.env ? `, in ${g.env}` : ''}`}
-                        ><Icon name={g.state === 'merged' ? 'merge' : 'pr'} size={12} />{#if g.env}{g.env}{/if}</span
+                        ><Icon
+                          name={g.state === 'merged' ? 'merge' : 'pr'}
+                          size={12}
+                        />{#if g.env}{g.env}{/if}</span
                       >{/if}
                     {#if card.comments}<span class="comments" title={`${card.comments} comments`}
                         ><Icon name="thread" size={12} />{card.comments}</span
@@ -573,7 +590,7 @@
                   >
                 {/if}{/if}
             </div>
-          </section>
+          </BoardColumn>
         {/each}
         {#if !embedded && board.canManage}<div class="new-column">
             {#if newColumn !== null}<!-- svelte-ignore a11y_autofocus --><input
@@ -740,6 +757,18 @@
     font-weight: 700;
     outline: none;
   }
+  @media (max-width: 540px) {
+    .board-head {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .board-name {
+      flex-basis: calc(100% - 42px);
+    }
+    .board-room select {
+      max-width: 40vw;
+    }
+  }
   .board-room {
     font-size: 13px;
     color: var(--faint);
@@ -819,11 +848,11 @@
     padding: 10px 14px 14px;
     gap: 10px;
   }
-  .embedded .work-column {
-    flex-basis: 230px;
-    max-height: 380px;
-  }
   .column-title {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-weight: 650;
     border-radius: 5px;
     padding: 0 3px;
@@ -833,6 +862,7 @@
     background: var(--hover);
   }
   .column-name {
+    min-width: 0;
     width: 140px;
     font: inherit;
     font-weight: 650;
@@ -847,7 +877,7 @@
     color: var(--faint);
     opacity: 0;
   }
-  .work-column:hover .column-remove {
+  :global(.work-column:hover) .column-remove {
     opacity: 1;
   }
   .new-column {
@@ -866,20 +896,12 @@
     cursor: grabbing;
     user-select: none;
   }
-  .work-column {
-    flex: 0 0 264px;
-    max-height: 100%;
-    display: flex;
-    flex-direction: column;
-    background: var(--raised);
-    border-radius: 12px;
-  }
   /* Scoped tighter than a page's heading styles, so an embedded board looks the same as the full one. */
   .board-shell .column-head {
     font-size: 13px;
     line-height: 1.4;
     font-weight: 600;
-    padding: 12px 14px 8px;
+    padding: 12px 38px 10px 14px;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -913,11 +935,13 @@
     outline-offset: -1px;
   }
   .work-card p {
+    overflow-wrap: anywhere;
     font-size: 13.5px;
     line-height: 1.35;
     margin: 0;
   }
   footer {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 6px;
