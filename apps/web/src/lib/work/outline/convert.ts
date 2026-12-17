@@ -4,9 +4,10 @@
 //
 // Images and attachments that came in the export (and were uploaded) become image and file blocks; images are
 // blocks in pages, so an image inside a line splits it. What doesn't fit the page schema degrades visibly rather
-// than vanishing: images that aren't in the export, or sit where blocks can't (headings, table cells, callouts),
-// become a bracketed placeholder; table rows become lines of text; user mentions become plain `@name` (Outline's
-// people aren't this server's, and nobody should get notified by an import).
+// than vanishing: images that aren't in the export, or sit where blocks can't (headings, callouts),
+// become a bracketed placeholder; a table inside a callout (which holds only paragraphs) becomes lines of text;
+// user mentions become plain `@name` (Outline's people aren't this server's, and nobody should get notified by an
+// import).
 import type { JSONContent } from '@tiptap/core';
 import { marked, type Token, type Tokens } from 'marked';
 import { emoji } from '../../logic/chat';
@@ -16,6 +17,7 @@ import { showsInline, type PageFile } from '../file-types';
 export interface Degraded {
   images: number;
   attachments: number;
+  /** Tables that had to become lines of text (inside callouts). */
   tables: number;
   embeds: number;
   mentions: number;
@@ -92,7 +94,7 @@ function placeholder(n: J, ctx: ConvertContext): J[] {
   ctx.degraded.attachments++;
   return text(`[Attachment: ${n.attrs?.name || 'file'}]`);
 }
-/** Inline content for places that only hold text (headings, table cells): image and file blocks as placeholders. */
+/** Inline content for places that only hold text (headings): image and file blocks as placeholders. */
 function inlineOnly(inline: J[], ctx: ConvertContext): J[] {
   return inline.some(isFileBlock)
     ? inline.flatMap((n) => (isFileBlock(n) ? placeholder(n, ctx) : [n]))
@@ -164,6 +166,7 @@ function asParagraphs(blocks: J[], ctx: ConvertContext): J[] {
       );
     else if (b.type === 'codeBlock') out.push(paragraph(text(plainText(b.content), [{ type: 'code' }])));
     else if (b.type === 'horizontalRule' || b.type === 'boardEmbed') continue;
+    else if (b.type === 'table') out.push(...tableLines(b, ctx));
     else if (b.content?.some((c) => c.type === 'text' || c.type === 'hardBreak'))
       out.push(paragraph(b.content));
     else out.push(...asParagraphs(b.content ?? [], ctx));
@@ -174,19 +177,61 @@ function asParagraphs(blocks: J[], ctx: ConvertContext): J[] {
 function itemContent(blocks: J[]): J[] {
   return blocks[0]?.type === 'paragraph' ? blocks : [paragraph(), ...blocks];
 }
-/** A table as lines: one paragraph per row, cells joined by `|`, header cells bold. */
-function tableRows(rows: { header: boolean; cells: J[][] }[], ctx: ConvertContext): J[] {
+/** A page table. Cells hold blocks; a row shorter than the widest one is padded, since the table editor
+ *  expects every row to span the same columns. */
+function table(rows: { header: boolean; attrs?: Record<string, unknown>; content: J[] }[][]): J {
+  if (!rows.length) return paragraph();
+  // A vertically merged cell occupies columns in subsequent rows without repeating the cell.
+  const ending = Array<number>(rows.length + 1).fill(0);
+  let carried = 0,
+    columns = 1;
+  const widths = rows.map((row, i) => {
+    carried -= ending[i];
+    let width = carried;
+    for (const { attrs } of row) {
+      const across = Number(attrs?.colspan ?? 1);
+      const down = Number(attrs?.rowspan ?? 1);
+      width += across;
+      if (down > 1) {
+        carried += across;
+        ending[i + down] += across;
+      }
+    }
+    columns = Math.max(columns, width);
+    return width;
+  });
+  // Bound expansion of ragged or malformed exports before allocating the rectangular grid.
+  if (columns * rows.length > 1_000_000) throw new Error('The imported table exceeds one million cells.');
+  return {
+    type: 'table',
+    content: rows.map((row, index) => {
+      const cells: J[] = row.map((c) => ({
+        type: c.header ? 'tableHeader' : 'tableCell',
+        ...(c.attrs ? { attrs: c.attrs } : {}),
+        content: nonEmpty(c.content),
+      }));
+      for (let i = widths[index]; i < columns; i++) cells.push({ type: 'tableCell', content: [paragraph()] });
+      return { type: 'tableRow', content: cells };
+    }),
+  };
+}
+/** A table where only paragraphs fit (callouts): one line per row, cells joined by `|`, header cells bold. */
+function tableLines(t: J, ctx: ConvertContext): J[] {
   ctx.degraded.tables++;
-  return rows.map((row) => {
+  return (t.content ?? []).map((row) => {
     const out: J[] = [];
-    row.cells.forEach((cell, i) => {
+    (row.content ?? []).forEach((cell, i) => {
       if (i) out.push(...text(' | '));
+      const inline = asParagraphs(cell.content ?? [], ctx).flatMap((p, j) => [
+        ...(j ? text(' ') : []),
+        ...(p.content ?? []),
+      ]);
       out.push(
-        ...(row.header
-          ? cell.map((n) =>
+        ...(cell.type === 'tableHeader'
+          ? inline.map((n) =>
               n.type === 'text' ? { ...n, marks: withMark(n.marks ?? [], { type: 'bold' }) } : n,
             )
-          : cell),
+          : inline),
       );
     });
     return paragraph(out);
@@ -367,12 +412,14 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
         break;
       case 'table':
         out.push(
-          ...tableRows(
-            (n.content ?? []).map((tr) => ({
-              header: (tr.content ?? []).every((c) => c.type === 'th'),
-              cells: (tr.content ?? []).map((cell) => inlineOnly(outlineInline(flattenCell(cell), ctx), ctx)),
-            })),
-            ctx,
+          table(
+            (n.content ?? []).map((tr, i, rows) =>
+              (tr.content ?? []).map((cell) => ({
+                header: cell.type === 'th' || cell.type === 'table_header',
+                attrs: cellAttrs(cell, rows.length - i),
+                content: outlineBlocks(cell.content, ctx),
+              })),
+            ),
           ),
         );
         break;
@@ -411,15 +458,23 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
   return out;
 }
 const nonEmpty = (blocks: J[]) => (blocks.length ? blocks : [paragraph()]);
-/** A table cell's paragraphs as one run of inline content. */
-function flattenCell(cell: OutlineNode): OutlineNode[] {
-  const out: OutlineNode[] = [];
-  for (const b of cell.content ?? []) {
-    if (out.length) out.push({ type: 'text', text: ' ' });
-    if (isInline(b)) out.push(b);
-    else out.push(...(b.content?.every(isInline) ? b.content : [{ type: 'text', text: outlineText(b) }]));
-  }
-  return out;
+const ALIGN = ['left', 'center', 'right'];
+/** Outline's cell spans, widths and alignment. */
+function cellAttrs(cell: OutlineNode, remainingRows: number): Record<string, unknown> | undefined {
+  const a = cell.attrs ?? {};
+  const attrs: Record<string, unknown> = {};
+  if (ALIGN.includes(str(a.alignment))) attrs.align = a.alignment;
+  const colspan = Number(a.colspan) || 1,
+    rowspan = Number(a.rowspan) || 1;
+  if (Number.isInteger(colspan) && colspan > 1 && colspan <= 1000) attrs.colspan = colspan;
+  if (Number.isInteger(rowspan) && rowspan > 1 && rowspan <= remainingRows) attrs.rowspan = rowspan;
+  if (
+    Array.isArray(a.colwidth) &&
+    a.colwidth.length === (attrs.colspan ?? 1) &&
+    a.colwidth.every((w) => Number.isSafeInteger(Number(w)) && Number(w) > 0)
+  )
+    attrs.colwidth = a.colwidth.map(Number);
+  return Object.keys(attrs).length ? attrs : undefined;
 }
 function listItems(list: OutlineNode, type: 'listItem' | 'taskItem', ctx: ConvertContext): J[] {
   const items = (list.content ?? []).map((item) => ({
@@ -580,18 +635,12 @@ function mdBlocks(tokens: Token[], ctx: ConvertContext): J[] {
         break;
       case 'table': {
         const tb = t as Tokens.Table;
-        out.push(
-          ...tableRows(
-            [
-              { header: true, cells: tb.header.map((c) => inlineOnly(mdInline(c.tokens, ctx), ctx)) },
-              ...tb.rows.map((r) => ({
-                header: false,
-                cells: r.map((c) => inlineOnly(mdInline(c.tokens, ctx), ctx)),
-              })),
-            ],
-            ctx,
-          ),
-        );
+        const cell = (header: boolean) => (c: Tokens.TableCell, i: number) => ({
+          header,
+          ...(tb.align[i] ? { attrs: { align: tb.align[i] } } : {}),
+          content: blocks(mdInline(c.tokens, ctx)),
+        });
+        out.push(table([tb.header.map(cell(true)), ...tb.rows.map((r) => r.map(cell(false)))]));
         break;
       }
       case 'html': {

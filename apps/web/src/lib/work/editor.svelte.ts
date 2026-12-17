@@ -9,7 +9,9 @@ import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { WebsocketProvider } from 'y-websocket';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
+import { columnResizing, columnResizingPluginKey } from '@tiptap/pm/tables';
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
@@ -444,6 +446,11 @@ function documentExtensions(chips: ChipSource, context: Map<unknown, unknown>) {
     DetailsSummary,
     DetailsContent,
     Callout,
+    // Column widths dragged in the editor are stored on the cells, so every reader sees the same layout.
+    Table.configure({ resizable: true, cellMinWidth: 60, HTMLAttributes: { class: 'page-table' } }),
+    TableRow,
+    TableHeader,
+    TableCell,
     taskRef(chips),
     pageRef(chips),
     mention,
@@ -481,6 +488,7 @@ export interface PageEditorOptions {
   /** Return true when the open menu handled the key. */
   onMenuKey: (e: KeyboardEvent, s: MenuState) => boolean;
   onBubble: (at: { left: number; top: number } | null) => void;
+  onTable?: (active: boolean) => void;
   /** Files pasted or dropped into the page, and where. */
   onFiles?: (files: File[], at: number) => void;
 }
@@ -591,7 +599,10 @@ export function startPageEditor(o: PageEditorOptions) {
       scan(editor);
     },
     onUpdate: ({ editor }) => scan(editor),
-    onSelectionUpdate: ({ editor }) => bubble(editor),
+    onSelectionUpdate: ({ editor }) => {
+      bubble(editor);
+      o.onTable?.(editor.isActive('table'));
+    },
     onBlur: ({ editor }) =>
       queueMicrotask(() => {
         if (!editor.isDestroyed && !editor.isFocused) o.onBubble(null);
@@ -658,6 +669,13 @@ export function startPageEditor(o: PageEditorOptions) {
     attempts = 0;
     settle(editor);
     editor.setEditable(writable);
+    // Tiptap skips the resize plugin when a live page starts read-only, before the ticket arrives.
+    if (writable && !columnResizingPluginKey.get(editor.state)) {
+      editor.registerPlugin(
+        columnResizing({ cellMinWidth: 60, defaultCellMinWidth: 60, View: null }),
+        (plugin, plugins) => [plugin, ...plugins],
+      );
+    }
     o.onStatus(writable ? 'live' : 'readonly');
   });
   if (provider) {

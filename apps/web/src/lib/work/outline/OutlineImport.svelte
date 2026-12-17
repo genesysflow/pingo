@@ -103,10 +103,10 @@
     if (!d) return [];
     return [
       d.images &&
-        `${plural(d.images, 'image')} not in the export, or in a heading, table or callout, become “[Image]” placeholders`,
+        `${plural(d.images, 'image')} not in the export, or in a heading or callout, become “[Image]” placeholders`,
       d.attachments &&
-        `${plural(d.attachments, 'attachment')} not in the export, or in a heading, table or callout, become “[Attachment]” placeholders`,
-      d.tables && `${plural(d.tables, 'table')} become lines of text`,
+        `${plural(d.attachments, 'attachment')} not in the export, or in a heading or callout, become “[Attachment]” placeholders`,
+      d.tables && `${plural(d.tables, 'table')} inside callouts become lines of text`,
       d.embeds && `${plural(d.embeds, 'embed')} become links`,
       d.mentions && `${plural(d.mentions, 'mention')} of people become plain “@name” text`,
       d.links && `${plural(d.links, 'link')} to Outline documents outside this export become plain text`,

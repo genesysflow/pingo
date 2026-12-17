@@ -10,6 +10,7 @@
   import { serverOrigin } from '../desktop/bridge';
   import { coverStyle, coverNames, pageIcons, pageWork } from './pages';
   import { copyWorkLink, workNav, workUi } from './ui.svelte';
+  import type { ChainedCommands } from '@tiptap/core';
   import type { LiveStatus, MenuState, PageEditor } from './editor.svelte';
   import { uploadPageFile, type PageFile } from './files';
 
@@ -63,6 +64,7 @@
     selected = $state(0),
     navigated = false;
   let bubble = $state<{ left: number; top: number } | null>(null);
+  let inTable = $state(false);
   let handle = $state<{ pos: number; top: number } | null>(null),
     blockMenu = $state<{ pos: number; top: number; kind: string } | null>(null);
   let iconMenu = $state(false);
@@ -190,6 +192,15 @@
     words?: string;
     run: (s: MenuState) => void;
   };
+  // Row and column edits act on the cell the cursor is in.
+  const tableActions: [string, string, (c: ChainedCommands) => ChainedCommands, string?][] = [
+    ['+ Row', 'Add a row below', (c) => c.addRowAfter()],
+    ['+ Column', 'Add a column to the right', (c) => c.addColumnAfter()],
+    ['− Row', 'Delete this row', (c) => c.deleteRow()],
+    ['− Column', 'Delete this column', (c) => c.deleteColumn()],
+    ['Header row', 'Turn the header row on or off', (c) => c.toggleHeaderRow()],
+    ['Delete table', 'Delete the table', (c) => c.deleteTable(), 'danger'],
+  ];
   const textKinds = [
     ['text', 'Text', '¶', 'paragraph plain'],
     ['h1', 'Heading 1', 'H1', 'title big'],
@@ -232,6 +243,13 @@
         glyph: '</>',
         words: 'snippet',
         run: (s) => ed!.replace(s).toggleCodeBlock().run(),
+      },
+      {
+        key: 'table',
+        label: 'Table',
+        glyph: '▦',
+        words: 'grid rows columns spreadsheet',
+        run: (s) => ed!.replace(s).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
       },
       {
         key: 'image',
@@ -458,6 +476,7 @@
         onMenu,
         onMenuKey,
         onBubble: (at) => (bubble = at),
+        onTable: (active) => (inTable = active),
         onFiles: (files, at) => void addFiles(files, at),
       });
       if (focusWanted) focusBody(focusWanted.where, focusWanted.soft);
@@ -502,11 +521,29 @@
       if (!soft || !typing()) ed.editor.commands.focus(where);
     }
   });
-  $effect(() => {
-    void title;
+  // The title grows to fit its lines. Its width changes too (panels, window, the web font arriving), and a
+  // long title wraps differently then, so it measures again on every resize, not only on edits.
+  const fitTitle = () => {
     if (!titleInput) return;
     titleInput.style.height = 'auto';
     titleInput.style.height = `${titleInput.scrollHeight}px`;
+  };
+  $effect(() => {
+    void title;
+    fitTitle();
+  });
+  $effect(() => {
+    if (!titleInput) return;
+    let width = titleInput.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (titleInput && titleInput.clientWidth !== width) {
+        width = titleInput.clientWidth;
+        fitTitle();
+      }
+    });
+    watch.observe(titleInput);
+    void document.fonts?.ready.then(fitTitle);
+    return () => watch.disconnect();
   });
 
   function hover(e: MouseEvent) {
@@ -636,6 +673,15 @@
           ondragend={() => (handle = null)}
           onclick={openBlockMenu}><Icon name="grip" size={15} /></button
         >
+      </div>{/if}
+    {#if inTable && ed && editable}<div class="table-bar" role="toolbar" aria-label="Table">
+        {#each tableActions as [label, title, command, cls]}<button
+            {title}
+            aria-label={title}
+            class={cls}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => command(ed!.editor.chain().focus()).run()}>{label}</button
+          >{/each}
       </div>{/if}
     {#if blockMenu}<div
         class="block-menu"
@@ -1078,6 +1124,92 @@
     border-left: 3px solid var(--text);
     padding-left: 14px;
     margin-left: 2px;
+  }
+  /* Tables: hairline grid, header row tinted, wide tables scroll sideways rather than widen the page. */
+  .page-editor :global(.tableWrapper) {
+    overflow-x: auto;
+    margin: 12px 0;
+  }
+  .page-editor :global(.page-prose table) {
+    border-collapse: collapse;
+    table-layout: fixed;
+    width: 100%;
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .page-editor :global(.page-prose :is(td, th)) {
+    position: relative;
+    box-sizing: border-box;
+    min-width: 60px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-strong);
+    vertical-align: top;
+    text-align: left;
+  }
+  .page-editor :global(.page-prose th) {
+    background: var(--raised);
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .page-editor :global(.page-prose :is(td, th) > *) {
+    margin: 0;
+  }
+  .page-editor :global(.page-prose :is(td, th) > * + *) {
+    margin-top: 4px;
+  }
+  .page-editor :global(.page-prose .selectedCell::after) {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--tint);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .page-editor :global(.page-prose .column-resize-handle) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -2px;
+    width: 4px;
+    background: var(--accent);
+    pointer-events: none;
+    z-index: 3;
+  }
+  .page-editor :global(.page-prose.resize-cursor) {
+    cursor: col-resize;
+  }
+  .table-bar {
+    position: sticky;
+    bottom: 12px;
+    margin: 12px auto 0;
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
+    z-index: 6;
+    display: flex;
+    gap: 1px;
+    padding: 3px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+  }
+  .table-bar button {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .table-bar button:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .table-bar .danger:hover {
+    background: var(--danger-tint);
+    color: var(--danger);
   }
   .page-editor :global(.page-prose hr) {
     border: 0;
