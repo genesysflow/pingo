@@ -4,12 +4,18 @@
   // `pages.*`; the content is a Yjs document over /live (demo mode keeps it in memory).
   // With `description` it's a task's description inside the task panel: only the editor, compact.
   import { getAllContexts, onDestroy, onMount, untrack } from 'svelte';
+  import DocTools from './DocTools.svelte';
+  import TableTools from './TableTools.svelte';
+  import TableEdges from './TableEdges.svelte';
+  import { embedUrl } from './rich-utils';
+  import { Link2, MessageSquare, Highlighter, Palette } from '@lucide/svelte';
   import Icon from '../components/Icon.svelte';
   import { api, errorMessage, isDemo, useMutation, useQuery, type TaskLink } from '../data';
   import { backend } from '../data/hooks.svelte';
   import { serverOrigin } from '../desktop/bridge';
   import { coverStyle, coverNames, pageIcons, pageWork } from './pages';
   import { copyWorkLink, workNav, workUi } from './ui.svelte';
+  import { TextSelection } from '@tiptap/pm/state';
   import type { ChainedCommands } from '@tiptap/core';
   import type { LiveStatus, MenuState, PageEditor } from './editor.svelte';
   import { uploadPageFile, type PageFile } from './files';
@@ -64,6 +70,84 @@
     selected = $state(0),
     navigated = false;
   let bubble = $state<{ left: number; top: number } | null>(null);
+  let tools = $state<DocTools>(),
+    panel = $state(''),
+    wide = $state(false);
+  let popup = $state<'' | 'link' | 'formula' | 'embed' | 'caption'>(''),
+    input = $state(''),
+    inputError = $state('');
+  let field = $state<HTMLInputElement>(),
+    palette = $state<'' | 'highlight' | 'color'>('');
+  let image = $state(false),
+    range = $state({ from: 0, to: 0 });
+  let dialogAt = $state({ left: 0, top: 0 });
+  const colors = ['#ffe28a', '#a7e8ba', '#9bd7ff', '#e1baff', '#ffb9bc'];
+  function openInput(kind: typeof popup, value = '') {
+    if (!ed) return;
+    const { from, to } = ed.editor.state.selection;
+    range = { from, to };
+    const box = ed.editor.view.coordsAtPos(from);
+    dialogAt = {
+      left: Math.max(8, Math.min(innerWidth - 346, box.left)),
+      top: Math.max(8, Math.min(innerHeight - 140, box.bottom + 8)),
+    };
+    popup = kind;
+    input = value;
+    inputError = '';
+    bubble = null;
+    requestAnimationFrame(() => field?.select());
+  }
+  function applyInput() {
+    if (!ed || !editable) return;
+    const e = ed.editor,
+      v = input.trim();
+    if (
+      range.to > e.state.doc.content.size ||
+      e.state.selection.from !== range.from ||
+      e.state.selection.to !== range.to
+    )
+      return (inputError = 'Selection changed. Reselect the content to edit.');
+    if (popup === 'link' && v && !/^(https?:\/\/|mailto:|\/[^/]|#)/i.test(v))
+      return (inputError = 'Use https://, http:// or mailto: for links.');
+    if (popup === 'embed' && !embedUrl(v))
+      return (inputError = 'Use a YouTube, Vimeo, Figma or Google Docs URL.');
+    if (popup === 'formula' && !v) return (inputError = 'Enter a LaTeX expression.');
+    const c = e.chain().focus();
+    if (popup === 'caption') c.updateAttributes('image', { caption: v });
+    else if (popup === 'formula') c.insertContentAt(range, { type: 'formula', attrs: { source: v } });
+    else if (popup === 'embed') c.insertContentAt(range, { type: 'externalEmbed', attrs: { url: v } });
+    else if (popup === 'link') {
+      c.setTextSelection(range).extendMarkRange('link');
+      if (!v) c.unsetLink();
+      else if (range.from === range.to && !e.isActive('link'))
+        c.insertContent({ type: 'text', text: v, marks: [{ type: 'link', attrs: { href: v } }] });
+      else c.setLink({ href: v });
+    }
+    c.run();
+    popup = '';
+  }
+  function intercept(event: MouseEvent) {
+    if (!ed || !(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>('.page-prose a:not(.page-file-download)');
+    const math = event.target.closest<HTMLElement>('.inline-formula');
+    if (!link && !math) return;
+    if (link?.closest('.external-embed')) return;
+    if (link) event.preventDefault();
+    const e = ed.editor;
+    if (math && editable) {
+      const pos = e.view.posAtDOM(
+        math.parentNode!,
+        Array.prototype.indexOf.call(math.parentNode!.childNodes, math),
+      );
+      e.commands.setNodeSelection(pos);
+      openInput('formula', e.getAttributes('formula').source);
+      return;
+    }
+    if (link) {
+      e.commands.setTextSelection(e.view.posAtDOM(link, 0));
+      openInput('link', link.getAttribute('href') || '');
+    }
+  }
   let inTable = $state(false);
   let handle = $state<{ pos: number; top: number } | null>(null),
     blockMenu = $state<{ pos: number; top: number; kind: string } | null>(null);
@@ -80,6 +164,7 @@
     if (page && !titleDirty) title = page.title;
   });
   function editTitle(value: string) {
+    if (!titleDirty && title) tools?.beforeRename();
     title = value.replace(/\n/g, ' ');
     titleDirty = true;
     clearTimeout(titleTimer);
@@ -206,6 +291,7 @@
     ['h1', 'Heading 1', 'H1', 'title big'],
     ['h2', 'Heading 2', 'H2', 'subtitle'],
     ['h3', 'Heading 3', 'H3', 'small'],
+    ['h4', 'Heading 4', 'H4', 'subsection'],
     ['bullet', 'Bulleted list', '•', 'ul unordered'],
     ['numbered', 'Numbered list', '1.', 'ol ordered'],
     ['todo', 'To-do list', '☐', 'checkbox checklist task'],
@@ -218,8 +304,8 @@
     const turn = (kind: string) => (s: MenuState) => {
       const c = ed!.replace(s);
       if (kind === 'text') c.setParagraph();
-      else if (kind === 'h1' || kind === 'h2' || kind === 'h3')
-        c.setHeading({ level: Number(kind[1]) as 1 | 2 | 3 });
+      else if (kind === 'h1' || kind === 'h2' || kind === 'h3' || kind === 'h4')
+        c.setHeading({ level: Number(kind[1]) as 1 | 2 | 3 | 4 });
       else if (kind === 'bullet') c.toggleBulletList();
       else if (kind === 'numbered') c.toggleOrderedList();
       else if (kind === 'todo') c.toggleTaskList();
@@ -243,6 +329,40 @@
         glyph: '</>',
         words: 'snippet',
         run: (s) => ed!.replace(s).toggleCodeBlock().run(),
+      },
+      {
+        key: 'diagram',
+        label: 'Mermaid diagram',
+        glyph: '◇',
+        words: 'chart flowchart',
+        run: (s) => ed!.replace(s).setCodeBlock({ language: 'mermaid' }).run(),
+      },
+      {
+        key: 'math',
+        label: 'Math block',
+        glyph: '∑',
+        words: 'latex equation',
+        run: (s) => ed!.replace(s).setCodeBlock({ language: 'latex' }).run(),
+      },
+      {
+        key: 'formula',
+        label: 'Inline formula',
+        glyph: 'π',
+        words: 'latex equation',
+        run: (s) => {
+          ed!.replace(s).run();
+          openInput('formula');
+        },
+      },
+      {
+        key: 'embed',
+        label: 'Embed',
+        glyph: '↗',
+        words: 'youtube figma vimeo google docs',
+        run: (s) => {
+          ed!.replace(s).run();
+          openInput('embed');
+        },
       },
       {
         key: 'table',
@@ -475,9 +595,15 @@
         onStatus: (s) => (status = s),
         onMenu,
         onMenuKey,
-        onBubble: (at) => (bubble = at),
+        onBubble: (at) => {
+          bubble = at;
+          if (!at) palette = '';
+        },
         onTable: (active) => (inTable = active),
         onFiles: (files, at) => void addFiles(files, at),
+      });
+      ed.editor.on('selectionUpdate', ({ editor }) => {
+        image = editor.isActive('image');
       });
       if (focusWanted) focusBody(focusWanted.where, focusWanted.soft);
     });
@@ -502,7 +628,10 @@
   $effect(() => {
     if (ed && me.data) ed.editor.commands.updateUser?.({ name: me.data.name, color: me.data.color });
   });
-  onDestroy(() => ed?.destroy());
+  onDestroy(() => {
+    tools?.finish();
+    ed?.destroy();
+  });
   /** The body takes focus once the server has said this user may write (at once in demo mode). */
   function focusBody(where: 'start' | 'end', soft = false) {
     // Editable only after the first sync, not merely once the ticket allows writing.
@@ -596,6 +725,10 @@
 
 <svelte:window
   onkeydown={(e) => {
+    if (e.key === 'Escape') {
+      popup = '';
+      palette = '';
+    }
     if (e.key === 'Escape' && (blockMenu || iconMenu)) {
       blockMenu = null;
       iconMenu = false;
@@ -605,19 +738,75 @@
 {#snippet bubbleBar()}
   {#if bubble && ed && editable}<div
       class="bubble"
-      style:left="{bubble.left}px"
-      style:top="{bubble.top - 44}px"
+      style:left="{Math.max(Math.min(innerWidth / 2, 179), Math.min(innerWidth - 179, bubble.left))}px"
+      style:top="{Math.max(6, bubble.top - 44)}px"
       role="toolbar"
       aria-label="Format"
     >
-      {#each [['bold', 'B', 'Bold'], ['italic', 'I', 'Italic'], ['strike', 'S', 'Strikethrough'], ['code', '<>', 'Code']] as [mark, glyph, label]}<button
+      {#each [['bold', 'B', 'Bold'], ['italic', 'I', 'Italic'], ['underline', 'U', 'Underline'], ['strike', 'S', 'Strikethrough'], ['code', '<>', 'Code']] as [mark, glyph, label]}<button
           aria-label={label}
           class:active={ed.editor.isActive(mark)}
           onmousedown={(e) => {
             e.preventDefault();
             ed!.editor.chain().focus().toggleMark(mark).run();
           }}>{glyph}</button
-        >{/each}<span class="sep"></span><button
+        >{/each}
+      <button
+        aria-label="Link"
+        title="Link"
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => openInput('link', ed!.editor.getAttributes('link').href || '')}
+        ><Link2 size={15} /></button
+      >
+      <button
+        aria-label="Highlight"
+        title="Highlight"
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => (palette = palette === 'highlight' ? '' : 'highlight')}
+        ><Highlighter size={15} /></button
+      >
+      <button
+        aria-label="Text color"
+        title="Text color"
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => (palette = palette === 'color' ? '' : 'color')}><Palette size={15} /></button
+      >
+      {#if palette}<div class="swatches">
+          {#each palette === 'highlight' ? colors : ['#b46108', '#138455', '#1974be', '#9754c6', '#c83a48'] as color}
+            <button
+              aria-label={palette + ' ' + color}
+              style:background={color}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => {
+                const c = ed!.editor.chain().focus();
+                if (palette === 'highlight') c.setHighlight({ color });
+                else c.setColor(color);
+                c.run();
+                palette = '';
+              }}
+            ></button>
+          {/each}
+          <button
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => {
+              const c = ed!.editor.chain().focus();
+              if (palette === 'highlight') c.unsetHighlight();
+              else c.unsetColor();
+              c.run();
+              palette = '';
+            }}>Reset</button
+          >
+        </div>{/if}
+      {#if !description}<button
+          aria-label="Comment on selection"
+          title="Comment"
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => {
+            tools?.startComment();
+            bubble = null;
+          }}><MessageSquare size={15} /></button
+        >{/if}
+      <span class="sep"></span><button
         aria-label="Turn into task"
         onmousedown={(e) => {
           e.preventDefault();
@@ -636,12 +825,28 @@
 {#snippet editorBody()}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
+    onkeydown={(e) => {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'k' &&
+        editable &&
+        ed?.editor.isFocused &&
+        ed.editor.state.selection instanceof TextSelection &&
+        !ed.editor.state.selection.empty
+      ) {
+        e.stopPropagation();
+        e.preventDefault();
+        openInput('link', ed.editor.getAttributes('link').href || '');
+      }
+    }}
+    onclick={intercept}
     class="page-editor"
     bind:this={wrap}
     onmousemove={hover}
     onmouseleave={() => !blockMenu && (handle = null)}
   >
     <div bind:this={host}></div>
+    {#if ed && editable}<TableEdges editor={ed.editor} />{/if}
     <input
       bind:this={filePicker}
       class="sr-only"
@@ -674,14 +879,28 @@
           onclick={openBlockMenu}><Icon name="grip" size={15} /></button
         >
       </div>{/if}
-    {#if inTable && ed && editable}<div class="table-bar" role="toolbar" aria-label="Table">
-        {#each tableActions as [label, title, command, cls]}<button
-            {title}
-            aria-label={title}
-            class={cls}
-            onmousedown={(e) => e.preventDefault()}
-            onclick={() => command(ed!.editor.chain().focus()).run()}>{label}</button
+    {#if image && ed && editable}<div class="table-bar" role="toolbar" aria-label="Image">
+        {#each ['left', 'center', 'right'] as align}<button
+            onclick={() => ed!.editor.chain().focus().updateAttributes('image', { align }).run()}
+            >Align {align}</button
           >{/each}
+        {#each [25, 50, 75, 100] as width}<button
+            onclick={() => ed!.editor.chain().focus().updateAttributes('image', { width }).run()}
+            >{width}%</button
+          >{/each}
+        <button onclick={() => openInput('caption', ed!.editor.getAttributes('image').caption)}
+          >Caption</button
+        >
+      </div>{/if}
+    {#if inTable && ed}<div class="table-bar" role="toolbar" aria-label="Table">
+        {#if editable}{#each tableActions as [label, title, command, cls]}<button
+              {title}
+              aria-label={title}
+              class={cls}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => command(ed!.editor.chain().focus()).run()}>{label}</button
+            >{/each}{/if}
+        <TableTools editor={ed.editor} {editable} />
       </div>{/if}
     {#if blockMenu}<div
         class="block-menu"
@@ -766,6 +985,19 @@
         >{/each}
       <span class="crumb-actions">
         {#if statusText[status]}<span class="live-status" role="status">{statusText[status]}</span>{/if}
+        {#if ed}<DocTools
+            bind:this={tools}
+            editor={ed.editor}
+            page={id}
+            {title}
+            {editable}
+            members={members.data ?? []}
+            pages={tree.data ?? []}
+            bind:wide
+            bind:panel
+            rename={editTitle}
+            report={say}
+          />{/if}
         <button
           class="copy-link"
           aria-label={copied ? 'Link copied' : 'Copy link to this page'}
@@ -785,7 +1017,12 @@
             ><button class="button small" onclick={() => patch({ cover: '' })}>Remove</button>
           </div>{/if}
       </div>{/if}
-    <div class="page-column" class:has-cover={!!page.cover}>
+    <div
+      class="page-column"
+      class:wide
+      class:with-panel={panel !== '' && panel !== 'Options'}
+      class:has-cover={!!page.cover}
+    >
       <div class="page-head">
         {#if page.icon}<div class="icon-wrap">
             <button
@@ -856,7 +1093,224 @@
   {@render bubbleBar()}
 {:else}<p class="muted loading">Loading page…</p>{/if}
 
+{#if popup}
+  <form
+    class="doc-input"
+    style:left={dialogAt.left + 'px'}
+    style:top={dialogAt.top + 'px'}
+    onsubmit={(e) => {
+      e.preventDefault();
+      applyInput();
+    }}
+  >
+    <input
+      bind:this={field}
+      aria-label={popup}
+      readonly={!editable}
+      bind:value={input}
+      placeholder={popup === 'formula'
+        ? 'LaTeX expression'
+        : popup === 'caption'
+          ? 'Image caption'
+          : 'https://…'}
+    />
+    {#if popup === 'link' && /^(https?:\/\/|mailto:|\/[^/]|#)/i.test(input)}<a
+        href={input}
+        target="_blank"
+        rel="noopener noreferrer">Open ↗</a
+      >{/if}
+    {#if editable}<button class="button small">Apply</button>{/if}
+    {#if popup === 'link' && editable}<button
+        type="button"
+        onclick={() => {
+          input = '';
+          applyInput();
+        }}>Unlink</button
+      >{/if}
+    <button type="button" onclick={() => (popup = '')}>Cancel</button>
+    {#if inputError}<span class="error">{inputError}</span>{/if}
+  </form>
+{/if}
+
 <style>
+  .page-column.wide {
+    max-width: none;
+  }
+  .page-scroll {
+    container-type: inline-size;
+    overscroll-behavior: contain;
+  }
+  @container (min-width:880px) {
+    .page-column.with-panel {
+      margin-right: 325px;
+    }
+  }
+  .page-editor :global(.page-prose :is(h1, h2, h3, h4, h5, h6)) {
+    scroll-margin-top: 100px;
+    line-height: 1.28;
+    letter-spacing: -0.025em;
+  }
+  .page-editor :global(.page-prose h4) {
+    font-size: 17px;
+  }
+  .page-editor :global(.comment-anchor) {
+    background: color-mix(in srgb, #ffcb37 25%, transparent);
+    border-bottom: 2px solid #d59d20;
+    cursor: pointer;
+  }
+  .page-editor :global(.page-prose .filtered-row) {
+    display: none;
+  }
+  .page-editor :global(.page-prose .table-wide) {
+    margin-inline: -40px;
+  }
+  .page-editor :global(.page-prose .table-wide table) {
+    width: 100% !important;
+  }
+  .page-editor :global(.page-prose mark) {
+    color: #211d16;
+    border-radius: 3px;
+  }
+  .page-editor :global(.page-image img) {
+    width: 100%;
+    object-fit: contain;
+  }
+  .page-editor :global(figcaption) {
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted);
+    padding: 6px;
+  }
+  .page-editor :global(.code-block),
+  .page-editor :global(.external-embed) {
+    background: var(--raised);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin: 16px 0;
+    overflow: hidden;
+  }
+  .page-editor :global(.code-tools),
+  .page-editor :global(.external-embed) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .page-editor :global(.external-embed) {
+    flex-wrap: wrap;
+  }
+  .page-editor :global(.external-embed iframe) {
+    width: 100%;
+    aspect-ratio: 16/9;
+    border: none;
+  }
+  .page-editor :global(.code-tools select) {
+    background: var(--raised);
+    color: inherit;
+    border: 0;
+  }
+  .page-editor :global(.code-block pre) {
+    margin: 0;
+    white-space: pre;
+    overflow: auto;
+  }
+  .page-editor :global(.code-preview:not([hidden])) {
+    background: white;
+    color: #282828;
+    text-align: center;
+    padding: 16px;
+    overflow: auto;
+  }
+  .page-editor :global(.code-preview img) {
+    max-width: 100%;
+  }
+  .page-editor :global(.inline-formula) {
+    cursor: pointer;
+  }
+  .page-editor :global(.hljs-keyword),
+  .page-editor :global(.hljs-selector-tag) {
+    color: light-dark(#9848b5, #d592ff);
+  }
+  .page-editor :global(.hljs-string),
+  .page-editor :global(.hljs-attr) {
+    color: light-dark(#067c55, #85d3a6);
+  }
+  .page-editor :global(.hljs-title),
+  .page-editor :global(.hljs-number),
+  .page-editor :global(.hljs-built_in) {
+    color: light-dark(#216fc0, #8ccaff);
+  }
+  .page-editor :global(.hljs-comment) {
+    color: var(--muted);
+    font-style: italic;
+  }
+  .doc-input,
+  .swatches {
+    position: fixed;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    max-width: calc(100vw - 16px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    box-shadow: var(--shadow);
+    z-index: 90;
+    font-size: 13px;
+  }
+  .doc-input {
+    width: 338px;
+  }
+  .doc-input input {
+    width: 100%;
+    background: var(--raised);
+    color: var(--text);
+    padding: 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+  .swatches {
+    position: absolute;
+    top: 100%;
+    left: 0;
+  }
+  .bubble button {
+    display: inline-grid;
+    place-items: center;
+  }
+  :global(.docs-print) {
+    display: none;
+  }
+  @media print {
+    :global(body:has(.docs-print) > :not(.docs-print)) {
+      display: none !important;
+    }
+    :global(html:has(.docs-print)),
+    :global(body:has(.docs-print)) {
+      overflow: visible !important;
+      height: auto !important;
+      display: block !important;
+      background: white !important;
+      color: black !important;
+    }
+    :global(.docs-print) {
+      display: block !important;
+      max-width: none !important;
+      padding: 0 !important;
+    }
+    :global(.docs-print .page-editor) {
+      margin-top: 10px;
+    }
+    :global(.docs-print tr) {
+      break-inside: avoid;
+    }
+  }
+
   /* A task's description, inside the task panel: room on the left for the block grip only. */
   .page-description {
     position: relative;
@@ -1185,7 +1639,7 @@
     margin: 12px auto 0;
     width: fit-content;
     max-width: 100%;
-    overflow-x: auto;
+    flex-wrap: wrap;
     z-index: 6;
     display: flex;
     gap: 1px;

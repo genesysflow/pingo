@@ -9,7 +9,8 @@ import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { WebsocketProvider } from 'y-websocket';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
-import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { TablePlus, richExtensions } from './rich';
+import { TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { columnResizing, columnResizingPluginKey } from '@tiptap/pm/tables';
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model';
@@ -225,7 +226,7 @@ const boardEmbed = (context: Map<unknown, unknown>) =>
 const Callout = Node.create({
   name: 'callout',
   group: 'block',
-  content: 'paragraph+',
+  content: 'block+',
   defining: true,
   addAttributes() {
     return { emoji: { default: '💡', parseHTML: (e) => e.getAttribute('data-emoji') ?? '💡' } };
@@ -344,6 +345,9 @@ const imageBlock = Node.create({
       file: dataAttr('file'),
       name: dataAttr('name'),
       alt: dataAttr('alt'),
+      caption: dataAttr('caption'),
+      width: dataAttr('width', 100),
+      align: dataAttr('align', 'center'),
       size: dataAttr('size', 0),
     };
   },
@@ -362,15 +366,21 @@ const imageBlock = Node.create({
       dom.className = 'page-image';
       dom.contentEditable = 'false';
       const img = document.createElement('img');
+      const caption = document.createElement('figcaption');
       img.loading = 'lazy';
       img.draggable = false;
       const show = (n: PMNode) => {
         img.src = fileUrl(n.attrs.file);
         img.alt = n.attrs.alt || n.attrs.name;
         dom.title = n.attrs.name;
+        dom.style.width = Math.max(15, Math.min(100, Number(n.attrs.width) || 100)) + '%';
+        dom.style.marginLeft = n.attrs.align === 'left' ? '0' : 'auto';
+        dom.style.marginRight = n.attrs.align === 'right' ? '0' : 'auto';
+        caption.textContent = n.attrs.caption;
+        caption.hidden = !n.attrs.caption;
       };
       show(node);
-      dom.append(img);
+      dom.append(img, caption);
       return {
         dom,
         update: (n: PMNode) => (n.type.name === 'image' ? (show(n), true) : false),
@@ -439,7 +449,8 @@ const fileBlock = Node.create({
  *  imported document always fits the schema the editor opens it with. */
 function documentExtensions(chips: ChipSource, context: Map<unknown, unknown>) {
   return [
-    StarterKit.configure({ undoRedo: false, link: { openOnClick: false } }),
+    ...richExtensions,
+    StarterKit.configure({ codeBlock: false, undoRedo: false, link: { openOnClick: false } }),
     TaskList,
     TaskItem.configure({ nested: true }),
     Details.configure({ persist: true, HTMLAttributes: { class: 'toggle' } }),
@@ -447,7 +458,7 @@ function documentExtensions(chips: ChipSource, context: Map<unknown, unknown>) {
     DetailsContent,
     Callout,
     // Column widths dragged in the editor are stored on the cells, so every reader sees the same layout.
-    Table.configure({ resizable: true, cellMinWidth: 60, HTMLAttributes: { class: 'page-table' } }),
+    TablePlus.configure({ resizable: true, cellMinWidth: 60, HTMLAttributes: { class: 'page-table' } }),
     TableRow,
     TableHeader,
     TableCell,
@@ -767,8 +778,8 @@ export function startPageEditor(o: PageEditorOptions) {
     turnInto(pos: number, kind: string) {
       const c = inBlock(pos).clearNodes();
       if (kind === 'text') c.setParagraph();
-      else if (kind === 'h1' || kind === 'h2' || kind === 'h3')
-        c.setHeading({ level: Number(kind[1]) as 1 | 2 | 3 });
+      else if (kind === 'h1' || kind === 'h2' || kind === 'h3' || kind === 'h4')
+        c.setHeading({ level: Number(kind[1]) as 1 | 2 | 3 | 4 });
       else if (kind === 'bullet') c.toggleBulletList();
       else if (kind === 'numbered') c.toggleOrderedList();
       else if (kind === 'todo') c.toggleTaskList();

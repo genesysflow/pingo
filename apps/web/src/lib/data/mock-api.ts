@@ -260,6 +260,12 @@ export const api = {
     restore: m<{ page: string }, null>('pages:restore'),
   },
   docs: {
+    comments: q('docs:comments'),
+    comment: m('docs:comment'),
+    resolve: m('docs:resolve'),
+    versions: q('docs:versions'),
+    version: q('docs:version'),
+    checkpoint: m('docs:checkpoint'),
     connect: m<{ page: string }, LiveTicket>('docs:connect'),
     search: q<{ space: string; text: string }, PageHit[]>('docs:search'),
     backlinks: q<{ page: string }, PageSummary[]>('docs:backlinks'),

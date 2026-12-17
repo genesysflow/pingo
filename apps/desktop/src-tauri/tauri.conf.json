@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Pingo",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "identifier": "chat.pingo.desktop",
   "build": {
     "beforeDevCommand": "cd ../web && bun run dev --port 5173 --strictPort",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [{ "label": "main", "title": "Pingo", "width": 1280, "height": 850, "minWidth": 780, "minHeight": 560 }],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http: https: data: blob:; font-src 'self' data:; connect-src 'self' ipc: http: https: ws: wss:; media-src 'self' blob: http: https:; worker-src 'self' blob:; object-src 'none'; frame-src 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http: https: data: blob:; font-src 'self' data:; connect-src 'self' ipc: http: https: ws: wss:; media-src 'self' blob: http: https:; worker-src 'self' blob:; object-src 'none'; frame-src https://www.youtube-nocookie.com https://www.figma.com https://embed.figma.com https://docs.google.com https://player.vimeo.com"
     }
   },
   "bundle": {

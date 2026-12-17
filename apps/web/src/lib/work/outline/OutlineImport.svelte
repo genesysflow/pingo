@@ -103,12 +103,14 @@
     if (!d) return [];
     return [
       d.images &&
-        `${plural(d.images, 'image')} not in the export, or in a heading or callout, become “[Image]” placeholders`,
+        `${plural(d.images, 'image')} not in the export, or in a heading, become “[Image]” placeholders`,
       d.attachments &&
-        `${plural(d.attachments, 'attachment')} not in the export, or in a heading or callout, become “[Attachment]” placeholders`,
-      d.tables && `${plural(d.tables, 'table')} inside callouts become lines of text`,
+        `${plural(d.attachments, 'attachment')} not in the export, or in a heading, become “[Attachment]” placeholders`,
       d.embeds && `${plural(d.embeds, 'embed')} become links`,
-      d.mentions && `${plural(d.mentions, 'mention')} of people become plain “@name” text`,
+      d.mentions &&
+        `${plural(d.mentions, 'mention')} of people keep their names without notifying Pingo members`,
+      d.comments &&
+        `${plural(d.comments, 'comment marker')} highlighted. Outline exports omit discussion messages.`,
       d.links && `${plural(d.links, 'link')} to Outline documents outside this export become plain text`,
     ].filter((x): x is string => !!x);
   });

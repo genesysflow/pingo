@@ -121,12 +121,12 @@ describe('Outline JSON documents', () => {
     expect(tasks.content!.map((i) => i.attrs!.checked)).toEqual([true, false]);
     expect(ordered.attrs).toEqual({ start: 3 });
     expect(callout.attrs!.emoji).toBe('⚠️');
-    expect(types(callout)).toEqual(['paragraph', 'paragraph']);
+    expect(types(callout)).toEqual(['heading', 'paragraph']);
     expect(details.content![0]).toMatchObject({ type: 'detailsSummary', content: [{ text: 'More' }] });
     expect(code).toMatchObject({ attrs: { language: 'rust' }, content: [{ text: 'fn main() {}' }] });
-    // People become text; a document mention becomes a page chip.
+    // People keep their display name without a local ID; a document mention becomes a page chip.
     expect(mentions.content).toEqual([
-      { type: 'text', text: '@Ann' },
+      { type: 'mention', attrs: { label: 'Ann' } },
       { type: 'text', text: ' and ' },
       { type: 'pageRef', attrs: { id: 'page-spec', label: '' } },
     ]);
@@ -214,8 +214,8 @@ describe('Outline markdown', () => {
     expect(json.content![0].content).toEqual([
       { type: 'text', text: 'See ' },
       { type: 'pageRef', attrs: { id: 'page-spec', label: '' } },
-      { type: 'text', text: ' and @' },
-      { type: 'text', text: 'Ann' },
+      { type: 'text', text: ' and ' },
+      { type: 'mention', attrs: { label: 'Ann' } },
       { type: 'text', text: '.' },
     ]);
     expect(json.content![1].content![1].content![0].content).toEqual([
@@ -532,7 +532,7 @@ describe('tables', () => {
     expect(encode(pageSchema(), json).plain).toBe(false);
   });
 
-  it('inside a callout become lines, since callouts hold only paragraphs', () => {
+  it('remain editable inside a callout', () => {
     const c = ctx();
     const json = fromOutline(
       {
@@ -567,25 +567,8 @@ describe('tables', () => {
       },
       c,
     );
-    expect(json.content![0].content).toEqual([
-      {
-        type: 'paragraph',
-        content: [
-          { type: 'text', text: 'Name', marks: [{ type: 'bold' }] },
-          { type: 'text', text: ' | ' },
-          { type: 'text', text: 'Owner', marks: [{ type: 'bold' }] },
-        ],
-      },
-      {
-        type: 'paragraph',
-        content: [
-          { type: 'text', text: 'Boards' },
-          { type: 'text', text: ' | ' },
-          { type: 'text', text: 'Ann' },
-        ],
-      },
-    ]);
-    expect(c.degraded.tables).toBe(1);
+    expect(types(json.content![0])).toEqual(['table']);
+    expect(c.degraded.tables).toBe(0);
     expect(encode(pageSchema(), json).plain).toBe(false);
   });
 });
@@ -658,9 +641,7 @@ describe('images and attachments', () => {
       { type: 'text', text: 'Title ' },
       { type: 'text', text: '[Image: logo]' },
     ]);
-    expect(json.content![1].content).toEqual([
-      { type: 'paragraph', content: [{ type: 'text', text: '[Image: inside]' }] },
-    ]);
+    expect(types(json.content![1])).toEqual(['image']);
     // Table cells hold blocks, so an image there is the image itself.
     expect(json.content![2].content![0].content![0].content).toEqual([
       { type: 'image', attrs: { file: 'st-png', name: 'diagram.png', alt: 'cell', size: 3 } },
@@ -675,7 +656,7 @@ describe('images and attachments', () => {
       },
     ]);
     expect(json.content![5].content).toEqual([{ type: 'text', text: '[Attachment: old.zip]' }]);
-    expect(c.degraded).toMatchObject({ images: 4, attachments: 1 });
+    expect(c.degraded).toMatchObject({ images: 3, attachments: 1 });
     expect(encode(pageSchema(), json).plain).toBe(false);
   });
 
@@ -878,7 +859,7 @@ describe('images and attachments', () => {
     const plan = readExport(
       'w.zip',
       zipSync({
-        'W/A.md': strToU8(':::info\n![x](uploads/a.png)\n:::\n\n## Title ![y](uploads/b.png)'),
+        'W/A.md': strToU8('## ![x](uploads/a.png)\n\n## Title ![y](uploads/b.png)'),
         'W/uploads/a.png': new Uint8Array([1]),
         'W/uploads/b.png': new Uint8Array([2]),
       }),
@@ -902,4 +883,32 @@ describe('images and attachments', () => {
     expect(result).toMatchObject({ files: 0, filesFailed: [], failed: [] });
     expect(result.degraded.images).toBe(2);
   });
+});
+
+it('retains rich marks, formulas, diagram source and supported embeds without external requests', () => {
+  const c = ctx();
+  const result = fromOutline(
+    {
+      type: 'doc',
+      content: [
+        p(
+          t('Important', [
+            { type: 'highlight', attrs: { color: '#ffe28a' } },
+            { type: 'color', attrs: { color: '#1974be' } },
+          ]),
+          { type: 'math_inline', content: [t('E=mc^2')] },
+        ),
+        { type: 'embed', attrs: { href: 'https://youtu.be/abcdefghijk' } },
+        { type: 'embed', attrs: { href: 'https://www.youtube.com.example.org/watch?v=abcdefghijk' } },
+        { type: 'code_fence', attrs: { language: 'mermaid' }, content: [t('graph TD; A-->B')] },
+        p(t('Review', [{ type: 'comment', attrs: { id: 'old' } }])),
+      ],
+    },
+    c,
+  );
+  expect(types(result)).toEqual(['paragraph', 'externalEmbed', 'paragraph', 'codeBlock', 'paragraph']);
+  expect(result.content![0].content![0].marks?.map((m) => m.type)).toEqual(['highlight', 'textStyle']);
+  expect(result.content![0].content![1]).toMatchObject({ type: 'formula', attrs: { source: 'E=mc^2' } });
+  expect(c.degraded).toMatchObject({ embeds: 1, comments: 1 });
+  expect(encode(pageSchema(), result).plain).toBe(false);
 });

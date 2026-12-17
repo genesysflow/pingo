@@ -49,9 +49,12 @@ export type DataModel = {
     at: number,
     done: boolean,
   };
+  "page_comments": { page: Id<"pages">, author: Id<"_users">, at: number, parent: Id<"page_comments"> | null, anchor: string, body: string, resolved: boolean, };
   "page_snapshots": { page: Id<"pages">, through: number, inline: { $bytes: string } | null, file: Id<"_storage"> | null, };
   "page_text": { page: Id<"pages">, space: Id<"spaces">, text: string, };
   "page_updates": { page: Id<"pages">, seq: number, update: { $bytes: string } | null, file: Id<"_storage"> | null, authors: Array<Id<"_users">>, };
+  "page_version_bodies": { data: string, };
+  "page_versions": { page: Id<"pages">, author: Id<"_users">, at: number, title: string, body: Id<"page_version_bodies">, };
   "pages": {
     space: Id<"spaces">,
     parent: Id<"pages"> | null,
@@ -257,6 +260,8 @@ export type ColumnCards = {
 };
 
 export type ColumnInfo = { _id: Id<"task_statuses">, name: string, category: StatusCategory, rank: string, };
+
+export type CommentView = { id: Id<"page_comments">, author: Id<"_users">, at: number, parent: Id<"page_comments"> | null, anchor: string, body: string, resolved: boolean, };
 
 export type Created = { id: Id<"tasks">, key: string, };
 
@@ -545,6 +550,8 @@ export type TaskLink = { task: Id<"tasks">, created: boolean, private: boolean, 
 export type Thread = { root: MessageView, replies: Array<MessageView>, };
 
 export type TypingUser = { user: Id<"_users">, name: string, };
+
+export type VersionView = { id: Id<"page_versions">, author: Id<"_users">, at: number, title: string, };
 
 export type ViewGroup = "status" | "assignee" | "priority";
 

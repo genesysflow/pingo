@@ -433,3 +433,67 @@ test('a task description on the real server: co-edited live, kept on reload, a m
     await Promise.all(contexts.map((context) => context.close()));
   }
 });
+
+test('page discussion, saved filters and versions sync between editors', async ({ browser }) => {
+  const alice = await browser.newPage(),
+    bob = await browser.newPage();
+  const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true });
+  try {
+    await signup(alice, 'ReviewAlice');
+    await signup(bob, 'ReviewBob');
+    await createSpace(alice);
+    await accept(bob, await invite(alice));
+    await alice.getByRole('tab', { name: 'Docs' }).click();
+    await alice.locator('.docs-list').getByRole('button', { name: 'New page' }).click();
+    const title = alice.getByRole('textbox', { name: 'Page title' });
+    await title.fill('Quarterly roadmap');
+    await title.press('Enter');
+    await expect(prose(alice)).toBeFocused();
+    await alice.keyboard.type('Discuss timelines');
+    await alice.keyboard.press('Shift+Home');
+    await button(alice, 'Comment on selection').click();
+    await alice.getByRole('textbox', { name: 'Comment', exact: true }).fill('Check dates');
+    await button(alice, 'Post comment').click();
+    await expect(prose(alice).locator('.comment-anchor')).toBeVisible();
+    await docsNav(bob).getByRole('button', { name: 'Quarterly roadmap', exact: true }).click();
+    await expect(prose(bob).locator('.comment-anchor')).toContainText('Discuss timelines');
+    await button(bob, 'Page comments').click();
+    await button(bob, 'Reply').click();
+    await bob.getByRole('textbox', { name: 'Comment', exact: true }).fill('Checked');
+    await button(bob, 'Send reply').click();
+    await expect(alice.locator('aside section')).toContainText('Checked');
+    await button(alice, 'Resolve').click();
+    await expect(prose(bob).locator('.comment-anchor')).toHaveCount(0);
+    await button(alice, 'Close panel').click();
+    await button(bob, 'Close panel').click();
+    await prose(alice).press('Control+End');
+    await alice.keyboard.press('Enter');
+    await alice.keyboard.type('/table');
+    await alice.keyboard.press('Enter');
+    const cells = prose(alice).locator('td');
+    await cells.nth(0).click();
+    await alice.keyboard.type('Now');
+    await cells.nth(3).click();
+    await alice.keyboard.type('Later');
+    await expect(prose(bob)).toContainText('Later');
+    await button(alice, 'More ▾').click();
+    await alice.getByLabel('Filter column').selectOption({ label: 'Later' });
+    await expect(prose(alice).locator('tr:visible')).toHaveCount(2);
+    await expect(prose(bob).locator('tr:visible')).toHaveCount(3);
+    await button(alice, 'Save for everyone').click();
+    await expect(prose(bob).locator('tr:visible')).toHaveCount(2);
+    await button(alice, 'Page options').click();
+    await button(alice, 'Version history').click();
+    await button(alice, 'Save version now').click();
+    await expect(alice.locator('aside .version').first()).toContainText('Quarterly roadmap');
+    await bob.reload();
+    await expect(prose(bob).locator('tr:visible')).toHaveCount(2);
+    await button(bob, 'Page options').click();
+    await button(bob, 'Version history').click();
+    await bob.locator('aside .version').first().click();
+    await expect(bob.locator('aside pre')).toContainText('Discuss timelines');
+  } finally {
+    await alice.close();
+    await bob.close();
+  }
+});
