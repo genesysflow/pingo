@@ -159,6 +159,18 @@ export class WorkMock {
   /** Demo only: what each page's content points at (`t:`, `p:`, `b:` keys), reported by the editor. */
   pageRefs: Record<string, string[]> = {};
   /** Demo only: each page's plain text, reported by the editor, for search. */
+  private discussion: {
+    id: string;
+    page: string;
+    parent?: string;
+    author: string;
+    at: number;
+    anchor: string;
+    body: string;
+    resolved: boolean;
+  }[] = [];
+  private versions: { id: string; page: string; author: string; at: number; title: string; data: string }[] =
+    [];
   pageText: Record<string, string> = {};
 
   /** Inbox items that aren't messages; the demo user's are seeded, the rest follow the server's rules. */
@@ -801,6 +813,12 @@ export class WorkMock {
           canManage: true,
         } satisfies PageInfo;
       }
+      case 'docs:comments':
+        return this.discussion.filter((c) => c.page === a.page);
+      case 'docs:versions':
+        return this.versions.filter((c) => c.page === a.page);
+      case 'docs:version':
+        return this.versions.find((c) => c.id === a.version)?.data;
       case 'docs:search': {
         const terms = String(a.text)
           .toLowerCase()
@@ -1239,6 +1257,39 @@ export class WorkMock {
         if (at >= 0) this.views[at] = view;
         else this.views.push(view);
         return view._id;
+      }
+      case 'docs:comment': {
+        const id = crypto.randomUUID();
+        this.discussion.push({
+          id,
+          page: String(a.page),
+          parent: a.parent as string | undefined,
+          anchor: String(a.anchor),
+          author: this.host.me,
+          at: Date.now(),
+          body: String(a.body),
+          resolved: false,
+        });
+        return id;
+      }
+      case 'docs:resolve': {
+        const c = this.discussion.find((c) => c.id === a.thread);
+        if (c) c.resolved = !!a.resolved;
+        return null;
+      }
+      case 'docs:checkpoint': {
+        const items = this.versions.filter((v) => v.page === a.page);
+        if (items[0]?.data === a.data && items[0]?.title === a.title) return null;
+        if (items.length >= 30) this.versions.splice(this.versions.indexOf(items[29]), 1);
+        this.versions.unshift({
+          id: crypto.randomUUID(),
+          page: String(a.page),
+          author: this.host.me,
+          at: Date.now(),
+          title: String(a.title),
+          data: String(a.data),
+        });
+        return null;
       }
       case 'docs:connect':
         this.page(a.page as string);

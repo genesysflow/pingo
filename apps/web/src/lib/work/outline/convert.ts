@@ -4,10 +4,9 @@
 //
 // Images and attachments that came in the export (and were uploaded) become image and file blocks; images are
 // blocks in pages, so an image inside a line splits it. What doesn't fit the page schema degrades visibly rather
-// than vanishing: images that aren't in the export, or sit where blocks can't (headings, callouts),
-// become a bracketed placeholder; a table inside a callout (which holds only paragraphs) becomes lines of text;
-// user mentions become plain `@name` (Outline's people aren't this server's, and nobody should get notified by an
-// import).
+// than vanishing: images that aren't in the export, or sit where blocks can't (headings),
+// become a bracketed placeholder. Imported mentions have a display label but no Pingo user ID.
+import { embedUrl } from '../rich-utils';
 import type { JSONContent } from '@tiptap/core';
 import { marked, type Token, type Tokens } from 'marked';
 import { emoji } from '../../logic/chat';
@@ -17,8 +16,8 @@ import { showsInline, type PageFile } from '../file-types';
 export interface Degraded {
   images: number;
   attachments: number;
-  /** Tables that had to become lines of text (inside callouts). */
   tables: number;
+  comments: number;
   embeds: number;
   mentions: number;
   /** Links to Outline documents that aren't in the export: they'd point nowhere here. */
@@ -30,6 +29,7 @@ export const noneDegraded = (): Degraded => ({
   images: 0,
   attachments: 0,
   tables: 0,
+  comments: 0,
   embeds: 0,
   mentions: 0,
   links: 0,
@@ -150,29 +150,6 @@ function plainText(nodes: J[] | undefined): string {
     .map((n) => (n.type === 'text' ? (n.text ?? '') : n.type === 'hardBreak' ? ' ' : plainText(n.content)))
     .join('');
 }
-/** Every block of a converted subtree as paragraphs, for places that only hold paragraphs (callouts). */
-function asParagraphs(blocks: J[], ctx: ConvertContext): J[] {
-  const out: J[] = [];
-  for (const b of blocks) {
-    if (b.type === 'paragraph') out.push(b);
-    else if (isFileBlock(b)) out.push(paragraph(placeholder(b, ctx)));
-    else if (b.type === 'heading')
-      out.push(
-        paragraph(
-          (b.content ?? []).map((n) =>
-            n.type === 'text' ? { ...n, marks: withMark(n.marks ?? [], { type: 'bold' }) } : n,
-          ),
-        ),
-      );
-    else if (b.type === 'codeBlock') out.push(paragraph(text(plainText(b.content), [{ type: 'code' }])));
-    else if (b.type === 'horizontalRule' || b.type === 'boardEmbed') continue;
-    else if (b.type === 'table') out.push(...tableLines(b, ctx));
-    else if (b.content?.some((c) => c.type === 'text' || c.type === 'hardBreak'))
-      out.push(paragraph(b.content));
-    else out.push(...asParagraphs(b.content ?? [], ctx));
-  }
-  return out.length ? out : [paragraph()];
-}
 /** List items start with a paragraph in the page schema. */
 function itemContent(blocks: J[]): J[] {
   return blocks[0]?.type === 'paragraph' ? blocks : [paragraph(), ...blocks];
@@ -215,28 +192,6 @@ function table(rows: { header: boolean; attrs?: Record<string, unknown>; content
     }),
   };
 }
-/** A table where only paragraphs fit (callouts): one line per row, cells joined by `|`, header cells bold. */
-function tableLines(t: J, ctx: ConvertContext): J[] {
-  ctx.degraded.tables++;
-  return (t.content ?? []).map((row) => {
-    const out: J[] = [];
-    (row.content ?? []).forEach((cell, i) => {
-      if (i) out.push(...text(' | '));
-      const inline = asParagraphs(cell.content ?? [], ctx).flatMap((p, j) => [
-        ...(j ? text(' ') : []),
-        ...(p.content ?? []),
-      ]);
-      out.push(
-        ...(cell.type === 'tableHeader'
-          ? inline.map((n) =>
-              n.type === 'text' ? { ...n, marks: withMark(n.marks ?? [], { type: 'bold' }) } : n,
-            )
-          : inline),
-      );
-    });
-    return paragraph(out);
-  });
-}
 export function doc(blocks: J[]): J {
   return { type: 'doc', content: blocks.length ? blocks : [paragraph()] };
 }
@@ -269,20 +224,32 @@ const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String
 function outlineMarks(marks: OutlineNode['marks'], ctx: ConvertContext): Mark[] {
   let out: Mark[] = [];
   for (const m of marks ?? []) {
+    if (m.type === 'comment') {
+      // Standard Outline exports carry the anchor, without the discussion's message bodies.
+      ctx.degraded.comments++;
+      out = withMark(out, { type: 'highlight', attrs: { color: '#ffe28a' } });
+      continue;
+    }
+    const color = str(m.attrs?.color);
+    const safe = /^#[0-9a-f]{3,8}$/i.test(color) || /^[a-z]{3,20}$/i.test(color);
     const mapped: Mark | null =
-      m.type === 'strong' || m.type === 'bold'
-        ? { type: 'bold' }
-        : m.type === 'em' || m.type === 'italic'
-          ? { type: 'italic' }
-          : m.type === 'strikethrough'
-            ? { type: 'strike' }
-            : m.type === 'underline'
-              ? { type: 'underline' }
-              : m.type === 'code_inline' || m.type === 'code'
-                ? { type: 'code' }
-                : m.type === 'link'
-                  ? linkMark(str(m.attrs?.href), ctx)
-                  : null; // highlight, comment, placeholder, text colour: no counterpart
+      m.type === 'highlight'
+        ? { type: 'highlight', attrs: { color: safe ? color : '#ffe28a' } }
+        : (m.type === 'color' || m.type === 'text_color' || m.type === 'textStyle') && safe
+          ? { type: 'textStyle', attrs: { color } }
+          : m.type === 'strong' || m.type === 'bold'
+            ? { type: 'bold' }
+            : m.type === 'em' || m.type === 'italic'
+              ? { type: 'italic' }
+              : m.type === 'strikethrough'
+                ? { type: 'strike' }
+                : m.type === 'underline'
+                  ? { type: 'underline' }
+                  : m.type === 'code_inline' || m.type === 'code'
+                    ? { type: 'code' }
+                    : m.type === 'link'
+                      ? linkMark(str(m.attrs?.href), ctx)
+                      : null;
     out = withMark(out, mapped);
   }
   return out;
@@ -320,7 +287,7 @@ function outlineInline(nodes: OutlineNode[] | undefined, ctx: ConvertContext, ma
         if (target) out.push({ type: 'pageRef', attrs: { id: target, label: '' } });
         else {
           ctx.degraded.mentions++;
-          out.push(...text(`@${str(n.attrs?.label) || 'someone'}`, marks));
+          out.push({ type: 'mention', attrs: { label: str(n.attrs?.label) || 'someone' } });
         }
         break;
       }
@@ -329,11 +296,19 @@ function outlineInline(nodes: OutlineNode[] | undefined, ctx: ConvertContext, ma
         out.push(...text((emoji as Record<string, string>)[name] ?? `:${name}:`, marks));
         break;
       }
-      case 'image':
-        out.push(...image(str(n.attrs?.src), str(n.attrs?.alt), ctx, marks));
+      case 'image': {
+        const nodes = image(str(n.attrs?.src), str(n.attrs?.alt), ctx, marks);
+        const first = nodes[0];
+        if (first?.type === 'image' && first.attrs) {
+          const align = str(n.attrs?.align ?? n.attrs?.alignment);
+          if (['left', 'center', 'right'].includes(align)) first.attrs.align = align;
+          if (n.attrs?.caption) first.attrs.caption = str(n.attrs.caption);
+        }
+        out.push(...nodes);
         break;
+      }
       case 'math_inline':
-        out.push(...text(outlineText(n), [{ type: 'code' }]));
+        out.push({ type: 'formula', attrs: { source: outlineText(n) || str(n.attrs?.latex) } });
         break;
       default:
         if (n.content) out.push(...outlineInline(n.content, ctx, marks));
@@ -382,7 +357,11 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
       case 'code_block':
       case 'math_block': {
         const language = n.type === 'math_block' ? 'latex' : str(n.attrs?.language) || null;
-        out.push({ type: 'codeBlock', attrs: { language }, content: text(outlineText(n)) });
+        out.push({
+          type: 'codeBlock',
+          attrs: { language },
+          content: text(outlineText(n) || (n.type === 'math_block' ? str(n.attrs?.latex) : '')),
+        });
         break;
       }
       case 'blockquote':
@@ -392,7 +371,7 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
         out.push({
           type: 'callout',
           attrs: { emoji: NOTICE_EMOJI[str(n.attrs?.style)] ?? '💡' },
-          content: asParagraphs(outlineBlocks(n.content, ctx), ctx),
+          content: nonEmpty(outlineBlocks(n.content, ctx)),
         });
         break;
       case 'container_toggle': {
@@ -424,8 +403,12 @@ function outlineBlocks(nodes: OutlineNode[] | undefined, ctx: ConvertContext): J
         );
         break;
       case 'embed': {
-        ctx.degraded.embeds++;
         const href = str(n.attrs?.href);
+        if (embedUrl(href)) {
+          out.push({ type: 'externalEmbed', attrs: { url: href } });
+          break;
+        }
+        ctx.degraded.embeds++;
         out.push(
           paragraph(
             text(
@@ -518,7 +501,19 @@ function mdInline(tokens: Token[] | undefined, ctx: ConvertContext, marks: Mark[
       case 'text': {
         const tt = t as Tokens.Text;
         if (tt.tokens?.length) out.push(...mdInline(tt.tokens, ctx, marks));
-        else out.push(...text(decode(tt.text), marks));
+        else
+          for (const chunk of decode(tt.text).split(/(\$\$[^$]+\$\$|==[^=]+==)/g)) {
+            if (chunk.startsWith('$$') && chunk.endsWith('$$') && chunk.length > 4)
+              out.push({ type: 'formula', attrs: { source: chunk.slice(2, -2) } });
+            else if (chunk.startsWith('==') && chunk.endsWith('==') && chunk.length > 4)
+              out.push(
+                ...text(
+                  chunk.slice(2, -2),
+                  withMark(marks, { type: 'highlight', attrs: { color: '#ffe28a' } }),
+                ),
+              );
+            else out.push(...text(chunk, marks));
+          }
         break;
       }
       case 'escape':
@@ -544,7 +539,12 @@ function mdInline(tokens: Token[] | undefined, ctx: ConvertContext, marks: Mark[
         if (l.href.startsWith('mention:')) {
           // Outline writes people as `@[Name](mention://…)`; the `@` is already in the text before it.
           ctx.degraded.mentions++;
-          out.push(...text(decode(l.text), marks));
+          const before = out.at(-1);
+          if (before?.type === 'text' && before.text?.endsWith('@')) {
+            before.text = before.text.slice(0, -1);
+            if (!before.text) out.pop();
+          }
+          out.push({ type: 'mention', attrs: { label: decode(l.text) } });
         } else {
           // As in Outline's JSON: a link to an imported page becomes its chip. Outline writes attachments as
           // links to their file in the export (`[name 12 kB](uploads/…)`): those become file blocks.
@@ -700,7 +700,7 @@ function outlineMarkdown(md: string, ctx: ConvertContext): J[] {
       out.push({
         type: 'callout',
         attrs: { emoji: NOTICE_EMOJI[notice[1]] ?? '💡' },
-        content: asParagraphs(inner, ctx),
+        content: nonEmpty(inner),
       });
     } else {
       const summary = toggle![2].trim();

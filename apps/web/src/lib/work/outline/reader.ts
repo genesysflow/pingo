@@ -273,7 +273,7 @@ function fileIds(n: JSONContent, out: Set<string>) {
 }
 /** Converts every document once with every link and file resolved: what would degrade, and which files end up in
  *  a block (the survey's file ids are zip paths). A file the converter resolved but then had to turn into a
- *  placeholder (in a heading or callout) isn't used, so it isn't uploaded. */
+ *  placeholder (in a heading) isn't used, so it isn't uploaded. */
 function survey(nodes: ImportNode[], c: BodyContext, used: Set<string>) {
   for (const n of nodes) {
     const body = n.body?.(c);

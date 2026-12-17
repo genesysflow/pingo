@@ -12,7 +12,7 @@
   "app": {
     "windows": [{ "label": "main", "title": "Pingo", "width": 1280, "height": 850, "minWidth": 780, "minHeight": 560 }],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http: https: data: blob:; font-src 'self' data:; connect-src 'self' ipc: http: https: ws: wss:; media-src 'self' blob: http: https:; worker-src 'self' blob:; object-src 'none'; frame-src 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http: https: data: blob:; font-src 'self' data:; connect-src 'self' ipc: http: https: ws: wss:; media-src 'self' blob: http: https:; worker-src 'self' blob:; object-src 'none'; frame-src https://www.youtube-nocookie.com https://www.figma.com https://embed.figma.com https://docs.google.com https://player.vimeo.com"
     }
   },
   "bundle": {
