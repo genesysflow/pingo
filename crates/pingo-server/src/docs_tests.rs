@@ -1033,3 +1033,37 @@ async fn a_task_description_is_a_hidden_page_readable_as_the_task_is() {
             .unwrap_err();
     assert_eq!(code(err), "forbidden");
 }
+
+#[tokio::test]
+async fn discussion_and_revisions_follow_page_access() {
+    let f = fixture().await;
+    let private = page(&f, f.ann, None, Some(private_room(&f).await), "Plans").await;
+    let public = page(&f, f.ann, None, None, "Public").await;
+    let ann = f.t.as_user(f.ann);
+    let bob = f.t.as_user(f.bob);
+    let root = ann
+        .mutation::<docs::comment>((private, None, String::new(), "Review".into(), vec![]))
+        .await
+        .unwrap();
+    assert!(bob.query::<docs::comments>((private,)).await.is_err());
+    assert!(bob.mutation::<docs::resolve>((root, true)).await.is_err());
+    assert!(
+        bob.mutation::<docs::comment>((public, Some(root), String::new(), "Reply".into(), vec![]))
+            .await
+            .is_err()
+    );
+    ann.mutation::<docs::resolve>((root, true)).await.unwrap();
+    assert!(ann.query::<docs::comments>((private,)).await.unwrap()[0].resolved);
+    for _ in 0..2 {
+        ann.mutation::<docs::checkpoint>((private, "Plans".into(), "data".into()))
+            .await
+            .unwrap();
+    }
+    let history = ann.query::<docs::versions>((private,)).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(bob.query::<docs::version>((history[0].id,)).await.is_err());
+    assert_eq!(
+        ann.query::<docs::version>((history[0].id,)).await.unwrap(),
+        "data"
+    );
+}

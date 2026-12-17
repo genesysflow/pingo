@@ -183,6 +183,12 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | pages | `meetingNotes` | mutation | `room, date /* the caller's local YYYY-MM-DD */, title` | `{ page, created }` (the room's notes for that day: the existing page if the caller can open it, else a new page homed in the room with icon 📝, and a "Started meeting notes" link posted in the room when the caller may send; only the caller that gets `created` fills in the template. `invalid_date`; DMs and discussions are `not_found`) |
 | pages | `remove` / `restore` | mutation | `page` | `null` (creator or MANAGE_WORK; with the subtree; a restored page whose parent is archived returns at the top level) |
 | docs | `connect` | mutation | `page` | `LiveTicket` (VIEW; `canWrite` with EDIT_WORK. Ask again before every reconnect) |
+| docs | `comments` | query | `page` | `CommentView[]` (VIEW, chronological, up to 500 including replies). Fields are `id, author, at, parent, anchor, body, resolved`. A root anchor is empty for a page comment or JSON with a quote and two Yjs relative positions. |
+| docs | `comment` | mutation | `page, parent?, anchor, body, mentions` | `Id<"page_comments">` (EDIT_WORK, replies to an open root on that page only, 4000 body bytes, 4096 anchor bytes, ≤12 user IDs). Only mentioned users who can read the page receive notices. |
+| docs | `resolve` | mutation | `thread, resolved` | `null` (EDIT_WORK on the root's page, also reopens) |
+| docs | `versions` | query | `page` | `{id, author, at, title}[]` (VIEW, last 30 editor checkpoints, newest first) |
+| docs | `version` | query | `version` | `string` (VIEW on the current source page, revision body only) |
+| docs | `checkpoint` | mutation | `page, title, data` | `null` (EDIT_WORK, skips consecutive duplicates). The editor supplies the UTF-8 byte length, colon, then base64 of raw DEFLATE TipTap JSON, at most 512 KiB encoded. Restore is a live edit after saving the current state. Discussion stays separate. |
 | docs | `search` | query | `space, text` | `PageHit[]` (title and text, every word, the last as a prefix; readable pages only; ≤ 20) |
 | docs | `backlinks` | query | `page` | `PageSummary[]` (readable pages whose content links to this one) |
 | docs | `taskPages` | query | `task` | `PageSummary[]` (the task's "Referenced in" pages: readable pages with a chip for it; needs VIEW on the task) |

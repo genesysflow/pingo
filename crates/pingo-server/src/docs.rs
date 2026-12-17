@@ -723,3 +723,239 @@ pub fn mount(app: RxFerrix, routes: axum::Router<App>) -> RxFerrix {
         }
     })
 }
+
+// Discussion and revisions are separate from the editable CRDT. Authors come from the session,
+// and restoring an older document cannot erase its discussion or rewrite history.
+#[table(name = "page_comments")]
+#[index(by_page_at = [page, at])]
+#[aggregate(comment_count, group = [page])]
+pub struct PageComment {
+    pub page: Id<Page>,
+    pub author: Id<User>,
+    pub at: f64,
+    pub parent: Option<Id<PageComment>>,
+    pub anchor: String,
+    pub body: String,
+    pub resolved: bool,
+}
+
+#[object]
+pub struct CommentView {
+    pub id: Id<PageComment>,
+    pub author: Id<User>,
+    pub at: f64,
+    pub parent: Option<Id<PageComment>>,
+    pub anchor: String,
+    pub body: String,
+    pub resolved: bool,
+}
+
+#[query]
+pub async fn comments(ctx: &QueryCtx, page: Id<Page>) -> Result<Vec<CommentView>> {
+    pages::require_page(&ctx.db, page, ctx.auth.require_user()?, Perm::VIEW).await?;
+    let rows = ctx
+        .db
+        .query::<PageComment>()
+        .with_index(PageComment::by_page_at, |q| q.eq(PageComment::page, page))
+        .take(500)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| CommentView {
+            id: r.id,
+            author: r.author,
+            at: r.at,
+            parent: r.parent,
+            anchor: r.anchor.clone(),
+            body: r.body.clone(),
+            resolved: r.resolved,
+        })
+        .collect())
+}
+
+#[mutation]
+pub async fn comment(
+    ctx: &MutationCtx,
+    page: Id<Page>,
+    parent: Option<Id<PageComment>>,
+    anchor: String,
+    body: String,
+    mentions: Vec<Id<User>>,
+) -> Result<Id<PageComment>> {
+    let user = ctx.auth.require_user()?;
+    let (p, _) = pages::require_page(&ctx.db, page, user, Perm::EDIT_WORK).await?;
+    let body = body.trim();
+    if body.is_empty() || body.len() > 4000 || anchor.len() > 4096 || mentions.len() > 12 {
+        return Err(user_error(
+            "invalid_comment",
+            "Check the comment length and mentions",
+        ));
+    }
+    if let Some(id) = parent {
+        ctx.db
+            .get(id)
+            .await?
+            .filter(|r| r.page == page && r.parent.is_none() && !r.resolved)
+            .ok_or_else(|| user_error("not_found", "Thread is closed or unavailable"))?;
+    }
+    rate_limit(ctx, user, "page_comment", 40).await?;
+    if ctx
+        .db
+        .aggregate(PageComment::comment_count)
+        .get(|q| q.eq(PageComment::page, page))
+        .await?
+        .count
+        >= 500
+    {
+        return Err(user_error("too_many", "This page has reached 500 comments"));
+    }
+    for who in mentions
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        if pages::require_page(&ctx.db, page, who, Perm::VIEW)
+            .await
+            .is_ok()
+        {
+            crate::notices::notify(
+                ctx,
+                who,
+                crate::notices::NoticeKind::MentionedInPage,
+                Some(user),
+                p.space,
+                crate::notices::Subject::Page(page),
+            )
+            .await?;
+        }
+    }
+    ctx.db
+        .insert(PageComment {
+            page,
+            author: user,
+            at: ctx.now(),
+            parent,
+            anchor,
+            body: body.into(),
+            resolved: false,
+        })
+        .await
+}
+
+#[mutation]
+pub async fn resolve(ctx: &MutationCtx, thread: Id<PageComment>, resolved: bool) -> Result<()> {
+    let user = ctx.auth.require_user()?;
+    let row = ctx
+        .db
+        .get(thread)
+        .await?
+        .filter(|r| r.parent.is_none())
+        .ok_or_else(|| user_error("not_found", "Thread unavailable"))?;
+    pages::require_page(&ctx.db, row.page, user, Perm::EDIT_WORK).await?;
+    if row.resolved != resolved {
+        ctx.db.patch(thread, json!({"resolved":resolved})).await?;
+    }
+    Ok(())
+}
+
+// Keep the list subscription small. Only a selected revision loads its compressed editor JSON.
+#[table(name = "page_versions")]
+#[index(by_page_at=[page,at])]
+pub struct PageVersion {
+    pub page: Id<Page>,
+    pub author: Id<User>,
+    pub at: f64,
+    pub title: String,
+    pub body: Id<VersionBody>,
+}
+#[table(name = "page_version_bodies")]
+pub struct VersionBody {
+    pub data: String,
+}
+
+#[object]
+pub struct VersionView {
+    pub id: Id<PageVersion>,
+    pub author: Id<User>,
+    pub at: f64,
+    pub title: String,
+}
+#[query]
+pub async fn versions(ctx: &QueryCtx, page: Id<Page>) -> Result<Vec<VersionView>> {
+    pages::require_page(&ctx.db, page, ctx.auth.require_user()?, Perm::VIEW).await?;
+    let rows = ctx
+        .db
+        .query::<PageVersion>()
+        .with_index(PageVersion::by_page_at, |q| q.eq(PageVersion::page, page))
+        .order(Order::Desc)
+        .take(30)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| VersionView {
+            id: r.id,
+            author: r.author,
+            at: r.at,
+            title: r.title.clone(),
+        })
+        .collect())
+}
+#[query]
+pub async fn version(ctx: &QueryCtx, version: Id<PageVersion>) -> Result<String> {
+    let user = ctx.auth.require_user()?;
+    let missing = || user_error("not_found", "Revision unavailable");
+    let row = ctx.db.get(version).await?.ok_or_else(missing)?;
+    pages::require_page(&ctx.db, row.page, user, Perm::VIEW).await?;
+    Ok(ctx
+        .db
+        .get(row.body)
+        .await?
+        .ok_or_else(missing)?
+        .data
+        .clone())
+}
+#[mutation]
+pub async fn checkpoint(
+    ctx: &MutationCtx,
+    page: Id<Page>,
+    title: String,
+    data: String,
+) -> Result<()> {
+    let user = ctx.auth.require_user()?;
+    pages::require_page(&ctx.db, page, user, Perm::EDIT_WORK).await?;
+    if data.is_empty() || data.len() > 512 * 1024 || title.chars().count() > 120 {
+        return Err(user_error("too_large", "Revision too large to save"));
+    }
+    let rows = ctx
+        .db
+        .query::<PageVersion>()
+        .with_index(PageVersion::by_page_at, |q| q.eq(PageVersion::page, page))
+        .order(Order::Desc)
+        .take(30)
+        .await?;
+    if let Some(latest) = rows.first()
+        && latest.title == title
+        && ctx
+            .db
+            .get(latest.body)
+            .await?
+            .is_some_and(|b| b.data == data)
+    {
+        return Ok(());
+    }
+    rate_limit(ctx, user, "page_version", 60).await?;
+    for old in rows.iter().skip(29) {
+        ctx.db.delete(old.body).await?;
+        ctx.db.delete(old.id).await?;
+    }
+    let body = ctx.db.insert(VersionBody { data }).await?;
+    ctx.db
+        .insert(PageVersion {
+            page,
+            author: user,
+            at: ctx.now(),
+            title,
+            body,
+        })
+        .await?;
+    Ok(())
+}
