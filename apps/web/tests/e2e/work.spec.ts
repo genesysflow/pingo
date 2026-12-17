@@ -1,6 +1,7 @@
 // Work journeys, multiple boards and Notion-style docs, end to end on the mock
 // backend. Boards and tasks go through the same API calls as the real server; docs are the W0 prototype.
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { strToU8, zipSync } from 'fflate';
 import { outlineExport, tinyPng } from './outline-fixture';
 
 test.beforeEach(async ({ page }) => {
@@ -592,6 +593,103 @@ test('import from Outline: the export becomes a page tree with content, chips be
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(2);
   await expect(img).toHaveAttribute('alt', 'Bucket layout');
   await expect(prose(page).locator('.page-file')).toContainText('limits.txt');
+});
+
+test('tables: imported from Markdown as tables, edited from their toolbar, made with /table', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const md = [
+    '# Company Startup Runbook With A Title Long Enough To Wrap',
+    '',
+    '## Overview',
+    '',
+    '| Step | What | Start after | Slow part |',
+    '| --- | --- | --- | --- |',
+    '| 1 | Mail and DNS | Now |  |',
+    '| 2 | Bank account | Step 1 | Takes 1–4 weeks |',
+    '',
+    '**Company details**',
+    '',
+    '| Field | Value |',
+    '| --- | --- |',
+    '| Company name |  |',
+    '| Contact email | contact@example.com |',
+  ].join('\n');
+  const zip = zipSync({
+    'Runbooks/Company Startup Runbook With A Title Long Enough To Wrap.md': strToU8(md),
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Import from Outline' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import from Outline' });
+  await dialog
+    .getByLabel('Outline export')
+    .setInputFiles({ name: 'Runbooks.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+  await expect(dialog.getByRole('status')).not.toContainText('lines of text');
+  await dialog.getByRole('button', { name: /^Import \d+ pages?$/ }).click();
+  await dialog.getByRole('button', { name: 'Open the imported pages' }).click();
+  await docsNav(page).getByRole('button', { name: 'Expand Runbooks' }).click();
+  await docsNav(page)
+    .locator('.conversation-name', { hasText: /^Company Startup/ })
+    .click();
+
+  // A long title shows every line it wraps to.
+  const title = page.getByRole('textbox', { name: 'Page title' });
+  await expect(title).toHaveValue(/Long Enough To Wrap$/);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await expect.poll(() => title.evaluate((t) => t.scrollHeight - t.clientHeight)).toBeLessThanOrEqual(1);
+
+  const p = prose(page);
+  const tables = p.locator('table');
+  await expect(tables).toHaveCount(2);
+  await expect(tables.first().locator('th')).toHaveText(['Step', 'What', 'Start after', 'Slow part']);
+  await expect(tables.first().locator('tr').nth(2).locator('td')).toHaveText([
+    '2',
+    'Bank account',
+    'Step 1',
+    'Takes 1–4 weeks',
+  ]);
+  await expect(p).not.toContainText('|');
+
+  const step = tables.first().locator('th').first();
+  const box = (await step.boundingBox())!;
+  const edge = box.x + box.width - 1;
+  const middle = box.y + box.height / 2;
+  await page.mouse.move(edge, middle);
+  await expect(step.locator('.column-resize-handle')).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(edge - 40, middle, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await step.boundingBox())!.width).toBeLessThan(box.width - 30);
+
+  // In a cell, the table's toolbar adds and removes rows and columns where the cursor is.
+  await tables.nth(1).locator('td', { hasText: 'Company name' }).click();
+  const bar = page.getByRole('toolbar', { name: 'Table' });
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Add a row below' }).click();
+  await expect(tables.nth(1).locator('tr')).toHaveCount(4);
+  await expect(tables.nth(1).locator('tr').nth(2).locator('td')).toHaveText(['', '']);
+  await bar.getByRole('button', { name: 'Add a column to the right' }).click();
+  await expect(tables.nth(1).locator('tr').first().locator('th, td')).toHaveCount(3);
+  await bar.getByRole('button', { name: 'Delete this column' }).click();
+  await expect(tables.nth(1).locator('tr').first().locator('th, td')).toHaveCount(2);
+  // Outside a table it goes away.
+  await p.getByText('Company details').click();
+  await expect(bar).toBeHidden();
+
+  // `/table` makes a 3×3 table with a header row, cursor in its first cell.
+  await p.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/table');
+  await page.keyboard.press('Enter');
+  await expect(tables).toHaveCount(3);
+  await page.keyboard.type('Name');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('Owner');
+  await expect(tables.nth(2).locator('th')).toHaveText(['Name', 'Owner', '']);
+  await expect(tables.nth(2).locator('tr')).toHaveCount(3);
+  expect(errors).toEqual([]);
 });
 
 test('images and files in a page: dropped in, or picked from the slash menu', async ({ page }) => {

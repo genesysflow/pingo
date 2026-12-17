@@ -64,7 +64,7 @@ explains whether to update the app or the server. Servers from before that route
 
 1. Set the same version in the root `Cargo.toml` (`[workspace.package]`) and `src-tauri/tauri.conf.json`.
    Merge, then push a `vX.Y.Z` tag. The same tag also publishes the server container.
-2. `.github/workflows/desktop.yml` builds signed AppImage and `.deb` bundles on Ubuntu 22.04. It writes
+2. `.github/workflows/desktop.yml` builds signed AppImage and `.deb` bundles on Ubuntu 24.04. It writes
    `latest.json` with `scripts/update-manifest.ts` and creates a **draft** release.
 3. Check the draft, then publish it. Installed apps only see releases that are published and not marked as
    pre-releases.

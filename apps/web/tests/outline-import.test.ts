@@ -110,12 +110,11 @@ describe('Outline JSON documents', () => {
       'codeBlock',
       'paragraph',
       'paragraph',
-      'paragraph',
-      'paragraph',
+      'table',
       'horizontalRule',
       'paragraph',
     ]);
-    const [, intro, tasks, ordered, callout, details, code, mentions, image, header] = json.content!;
+    const [, intro, tasks, ordered, callout, details, code, mentions, image, table] = json.content!;
     expect(intro.content![1]).toMatchObject({ text: 'boards', marks: [{ type: 'bold' }] });
     // A link to another imported document becomes its page's chip.
     expect(intro.content![3]).toEqual({ type: 'pageRef', attrs: { id: 'page-spec', label: '' } });
@@ -132,8 +131,15 @@ describe('Outline JSON documents', () => {
       { type: 'pageRef', attrs: { id: 'page-spec', label: '' } },
     ]);
     expect(image.content).toEqual([{ type: 'text', text: '[Image: Diagram]' }]);
-    expect(header.content!.map((n) => n.text).join('')).toBe('Name | Owner');
-    expect(c.degraded).toMatchObject({ images: 1, tables: 1, mentions: 1, unknown: 1 });
+    expect(table.content!.map((row) => types(row))).toEqual([
+      ['tableHeader', 'tableHeader'],
+      ['tableCell', 'tableCell'],
+    ]);
+    expect(table.content![1].content![1].content).toEqual([
+      { type: 'paragraph', content: [{ type: 'text', text: 'Ann' }] },
+    ]);
+    expect(c.degraded).toMatchObject({ images: 1, tables: 0, mentions: 1, unknown: 1 });
+    expect(encode(pageSchema(), json).plain).toBe(false);
   });
 
   it('keep outside links, and drop links with unsafe schemes', () => {
@@ -407,15 +413,7 @@ describe('a real Outline Markdown export', () => {
     ].join('\n');
     const c = ctx();
     const json = fromMarkdown(md, 'Meeting Notes', c);
-    expect(types(json)).toEqual([
-      'heading',
-      'bulletList',
-      'taskList',
-      'paragraph',
-      'paragraph',
-      'paragraph',
-      'codeBlock',
-    ]);
+    expect(types(json)).toEqual(['heading', 'bulletList', 'taskList', 'paragraph', 'table', 'codeBlock']);
     expect(JSON.stringify(json)).not.toContain('!!Add');
     expect(json.content![1].content![0].content![0].content).toEqual([
       { type: 'text', text: 'Add agenda items…' },
@@ -428,8 +426,166 @@ describe('a real Outline Markdown export', () => {
       { type: 'text', text: 'Google', marks: [{ type: 'link', attrs: { href: 'https://google.com' } }] },
       { type: 'text', text: '.' },
     ]);
-    expect(json.content![6].content).toEqual([{ type: 'text', text: '!!not a placeholder!!' }]);
-    expect(c.degraded).toMatchObject({ links: 1, tables: 1 });
+    // Header cells keep their bold, and columns their alignment.
+    expect(json.content![4].content!.map((row) => types(row))).toEqual([
+      ['tableHeader', 'tableHeader'],
+      ['tableCell', 'tableCell'],
+    ]);
+    expect(json.content![4].content![0].content![0].content).toEqual([
+      { type: 'paragraph', content: [{ type: 'text', text: 'Phone', marks: [{ type: 'bold' }] }] },
+    ]);
+    expect(json.content![4].content![1].content!.map((c) => c.attrs)).toEqual([
+      { align: 'left' },
+      { align: 'right' },
+    ]);
+    expect(json.content![5].content).toEqual([{ type: 'text', text: '!!not a placeholder!!' }]);
+    expect(c.degraded).toMatchObject({ links: 1, tables: 0 });
+    expect(encode(pageSchema(), json).plain).toBe(false);
+  });
+});
+
+describe('tables', () => {
+  it('come over as tables, with empty cells and short rows filled in', () => {
+    const md = [
+      '**Company details**',
+      '',
+      '| Field | Value |',
+      '| --- | --- |',
+      '| Company name (SRL) |  |',
+      '| Contact email | contact@example.com |',
+      '| Phone |',
+    ].join('\n');
+    const json = fromMarkdown(md, 'Startup', ctx());
+    expect(types(json)).toEqual(['paragraph', 'table']);
+    const rows = json.content![1].content!;
+    expect(rows.map((r) => r.content!.length)).toEqual([2, 2, 2, 2]);
+    expect(rows[1].content![1].content).toEqual([{ type: 'paragraph' }]);
+    expect(rows[3].content![1]).toEqual({ type: 'tableCell', content: [{ type: 'paragraph' }] });
+    expect(encode(pageSchema(), json).plain).toBe(false);
+  });
+
+  it('keep spans, widths and alignment from Outline', () => {
+    const json = fromOutline(
+      {
+        type: 'doc',
+        content: [
+          {
+            type: 'table',
+            content: [
+              {
+                type: 'tr',
+                content: [
+                  {
+                    type: 'th',
+                    attrs: { colspan: 2, colwidth: [120, 200], alignment: 'center' },
+                    content: [p(t('Both'))],
+                  },
+                ],
+              },
+              {
+                type: 'tr',
+                content: [
+                  { type: 'td', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [p(t('A'))] },
+                  {
+                    type: 'td',
+                    content: [
+                      { type: 'bullet_list', content: [{ type: 'list_item', content: [p(t('B'))] }] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      ctx(),
+    );
+    const [head, body] = json.content![0].content!;
+    expect(head.content![0].attrs).toEqual({ align: 'center', colspan: 2, colwidth: [120, 200] });
+    expect(body.content![0].attrs).toBeUndefined();
+    // Cells hold blocks, so a list in a cell stays a list.
+    expect(types(body.content![1])).toEqual(['bulletList']);
+    expect(encode(pageSchema(), json).plain).toBe(false);
+  });
+
+  it('counts vertically merged cells when padding rows and ignores invalid spans', () => {
+    const cell = { type: 'td', content: [p(t('Value'))] };
+    const json = fromOutline(
+      {
+        type: 'doc',
+        content: [
+          {
+            type: 'table',
+            content: [
+              { type: 'tr', content: [{ ...cell, attrs: { rowspan: 2 } }, cell] },
+              { type: 'tr', content: [{ ...cell, attrs: { rowspan: 9, colspan: 1.5 } }] },
+            ],
+          },
+        ],
+      },
+      ctx(),
+    );
+    const rows = json.content![0].content!;
+    expect(rows.map((r) => r.content!.length)).toEqual([2, 1]);
+    expect(rows[0].content![0].attrs).toEqual({ rowspan: 2 });
+    expect(rows[1].content![0].attrs).toBeUndefined();
+    expect(encode(pageSchema(), json).plain).toBe(false);
+  });
+
+  it('inside a callout become lines, since callouts hold only paragraphs', () => {
+    const c = ctx();
+    const json = fromOutline(
+      {
+        type: 'doc',
+        content: [
+          {
+            type: 'container_notice',
+            attrs: { style: 'info' },
+            content: [
+              {
+                type: 'table',
+                content: [
+                  {
+                    type: 'tr',
+                    content: [
+                      { type: 'th', content: [p(t('Name'))] },
+                      { type: 'th', content: [p(t('Owner'))] },
+                    ],
+                  },
+                  {
+                    type: 'tr',
+                    content: [
+                      { type: 'td', content: [p(t('Boards'))] },
+                      { type: 'td', content: [p(t('Ann'))] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      c,
+    );
+    expect(json.content![0].content).toEqual([
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'Name', marks: [{ type: 'bold' }] },
+          { type: 'text', text: ' | ' },
+          { type: 'text', text: 'Owner', marks: [{ type: 'bold' }] },
+        ],
+      },
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'Boards' },
+          { type: 'text', text: ' | ' },
+          { type: 'text', text: 'Ann' },
+        ],
+      },
+    ]);
+    expect(c.degraded.tables).toBe(1);
     expect(encode(pageSchema(), json).plain).toBe(false);
   });
 });
@@ -497,7 +653,7 @@ describe('images and attachments', () => {
       },
       c,
     );
-    expect(types(json)).toEqual(['heading', 'callout', 'paragraph', 'paragraph', 'paragraph', 'paragraph']);
+    expect(types(json)).toEqual(['heading', 'callout', 'table', 'paragraph', 'paragraph', 'paragraph']);
     expect(json.content![0].content).toEqual([
       { type: 'text', text: 'Title ' },
       { type: 'text', text: '[Image: logo]' },
@@ -505,7 +661,10 @@ describe('images and attachments', () => {
     expect(json.content![1].content).toEqual([
       { type: 'paragraph', content: [{ type: 'text', text: '[Image: inside]' }] },
     ]);
-    expect(json.content![2].content).toEqual([{ type: 'text', text: '[Image: cell]' }]);
+    // Table cells hold blocks, so an image there is the image itself.
+    expect(json.content![2].content![0].content![0].content).toEqual([
+      { type: 'image', attrs: { file: 'st-png', name: 'diagram.png', alt: 'cell', size: 3 } },
+    ]);
     // A missing file's Outline URL would lead nowhere here; an image on the web keeps its link.
     expect(json.content![3].content).toEqual([{ type: 'text', text: '[Image: lost]' }]);
     expect(json.content![4].content).toEqual([
@@ -516,7 +675,7 @@ describe('images and attachments', () => {
       },
     ]);
     expect(json.content![5].content).toEqual([{ type: 'text', text: '[Attachment: old.zip]' }]);
-    expect(c.degraded).toMatchObject({ images: 5, attachments: 1 });
+    expect(c.degraded).toMatchObject({ images: 4, attachments: 1 });
     expect(encode(pageSchema(), json).plain).toBe(false);
   });
 

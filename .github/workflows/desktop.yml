@@ -16,8 +16,8 @@ concurrency:
 
 jobs:
   linux:
-    # The oldest supported runner, so the bundles run on older glibc.
-    runs-on: ubuntu-22.04
+    # PipeWire's Rust bindings need the newer SPA video and metadata headers.
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -41,12 +41,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config file patchelf clang cmake nasm python3-pip \
+            build-essential pkg-config file patchelf clang cmake nasm meson ninja-build \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
             libopus-dev libasound2-dev libpipewire-0.3-dev
-          # webrtc-audio-processing needs a newer meson than Ubuntu 22.04 ships.
-          pip3 install --user meson ninja
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
