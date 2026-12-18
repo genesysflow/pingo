@@ -4,7 +4,7 @@ members = ["crates/pingo-proto", "crates/pingo-live", "crates/pingo-server", "cr
 
 [workspace.package]
 edition = "2024"
-version = "0.1.11"
+version = "0.1.12"
 license = "MIT"
 publish = false
 
