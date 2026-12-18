@@ -65,6 +65,7 @@
   let palette = $state(false),
     shortcutSheet = $state(false),
     thread = $state<string | null>(null),
+    searchMessage = $state<string | null>(null),
     members = $state(false),
     stage = $state(false),
     sound = $state(false),
@@ -223,13 +224,14 @@
       !workTitle &&
       (currentRoom.data?.kind === 'chat' || currentRoom.data?.kind === 'stage'),
   );
-  const activeTab = $derived(workUi.view?.kind === 'board' ? 'board' : workUi.view ? 'docs' : 'chat');
+  const activeTab = $derived(workUi.view?.kind === 'page' ? 'docs' : (workUi.view?.kind ?? 'chat'));
   function notice(text: string) {
     toast = text;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast = ''), 5000);
   }
   function navigate(id: string, nextSpace?: string) {
+    searchMessage = null;
     if (nextSpace) space = nextSpace;
     view = 'chat';
     stage = false;
@@ -801,7 +803,12 @@
               aria-selected={activeTab === 'docs'}
               onclick={() => goWork({ kind: 'docs', room: roomId })}
               ><Icon name="page" size={14} />Docs</button
-            >
+            >{#if currentRoom.data?.calendar}<button
+              role="tab"
+              aria-selected={activeTab === 'calendar'}
+              onclick={() => goWork({ kind: 'calendar', room: roomId })}
+              ><Icon name="calendar" size={14} />Calendar</button
+            >{/if}
           </div>{/if}
         <div class="header-actions">
           {#if view === 'chat'}{#if currentRoom.data && currentRoom.data.myPerms & 8 && currentRoom.data.kind !== 'dm'}<button
@@ -811,8 +818,8 @@
                 onclick={() => (roomSettings = true)}><Icon name="settings" size={17} /></button
               >{/if}<button
               class="icon-button"
-              aria-label="Search messages"
-              title="Search"
+              aria-label="Search workspace"
+              title="Search workspace (Ctrl K)"
               onclick={() => (palette = true)}><Icon name="search" size={17} /></button
             ><button
               class="icon-button"
@@ -885,6 +892,7 @@
           />{:else if workUi.view}{#await workMain then W}<W.default
               {space}
               view={workUi.view}
+              currentRoom={currentRoom.data}
               rooms={(rooms.data ?? []).filter((r) => r.kind === 'chat' || r.kind === 'stage')}
             />{/await}{:else if currentRoom.data?.kind === 'lounge'}<Lounge
             room={currentRoom.data}
@@ -895,6 +903,7 @@
               {space}
               {call}
               onThread={(id) => {
+                searchMessage = null;
                 thread = id;
                 members = false;
                 workUi.peek = null;
@@ -910,6 +919,7 @@
                 peek={workUi.peek}
               />{/key}{/await}{:else if view === 'chat' && thread}<Thread
             root={thread}
+            match={searchMessage}
             {space}
             close={() => (thread = null)}
           />{:else if view === 'chat' && members}<Members
@@ -932,6 +942,12 @@
   {#if palette && admitted}<Palette
       {space}
       rooms={rooms.data ?? []}
+      currentRoom={currentRoom.data}
+      openMessage={(room, root, id) => {
+        navigate(room);
+        thread = root;
+        searchMessage = id;
+      }}
       spaces={spaces.data ?? []}
       close={() => (palette = false)}
       {navigate}

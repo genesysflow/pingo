@@ -5,6 +5,36 @@ import { outlineExport, tinyPng } from '../outline-fixture';
 const prose = (page: Page) => page.getByRole('textbox', { name: 'Page content' });
 const docsNav = (page: Page) => page.getByRole('navigation', { name: 'Docs' });
 
+test('document block controls stay clickable when crossing the gutter', async ({ page }) => {
+  await signup(page, 'BlockAlice');
+  await createSpace(page);
+  await page.getByRole('tab', { name: 'Docs' }).click();
+  await page.locator('.docs-list').getByRole('button', { name: 'New page' }).click();
+  const title = page.getByRole('textbox', { name: 'Page title' });
+  await title.fill('Block controls');
+  await title.press('Enter');
+  await expect(prose(page)).toBeFocused();
+  await page.keyboard.type('First block');
+
+  async function clickControl(name: string) {
+    const block = prose(page).getByText('First block', { exact: true });
+    await block.hover({ position: { x: 10, y: 12 } });
+    const button = page.getByRole('button', { name, exact: true });
+    await expect(button).toBeVisible();
+    const box = (await button.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 64 });
+    await expect(button).toBeVisible();
+    await page.mouse.down();
+    await page.mouse.up();
+  }
+
+  await clickControl('Block menu');
+  await expect(page.getByRole('menu', { name: 'Block options' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await clickControl('Add a block below');
+  await expect(prose(page).locator('p')).toHaveText(['First block', '/']);
+});
+
 test('docs on the real server: two live editors, reload, subpage link, delete reaches the other side', async ({
   browser,
 }) => {

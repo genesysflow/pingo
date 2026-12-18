@@ -2134,7 +2134,10 @@ kbd {
 /* Search keeps its field in place while results change height. */
 .modal-backdrop.top {
   align-items: flex-start;
-  padding-top: 14vh;
+  padding-top: clamp(12px, 10dvh, 96px);
+}
+.modal-backdrop.top .modal {
+  max-height: calc(90dvh - 24px);
 }
 .modal {
   width: 480px;
@@ -4165,10 +4168,25 @@ button.dock-chip:hover {
   font-weight: 600;
 }
 
-@media (max-width: 540px) {
-  .room-tabs {
-    margin-left: 0;
+/* Give the room views their own row when the sidebar or viewport leaves little space. */
+@media (max-width: 680px), (min-width: 761px) and (max-width: 1030px) {
+  .main-header:has(.room-tabs) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px;
+    row-gap: 6px;
   }
+  .main-header:has(.room-tabs) .room-heading {
+    flex: 1;
+  }
+  .room-tabs {
+    order: 1;
+    flex-basis: 100%;
+    margin-left: 0;
+    justify-content: center;
+  }
+}
+@media (max-width: 540px) {
   .room-tabs button {
     padding: 0 6px;
   }

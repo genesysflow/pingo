@@ -1,0 +1,53 @@
+import { test, expect } from '@playwright/test';
+import { signup, createSpace, send } from './helpers';
+
+test('workspace search filters and opens messages, boards and future calls', async ({ page }) => {
+  await signup(page, 'SearchAlice');
+  await createSpace(page);
+  await send(page, 'Marigold launch notes');
+  await page.getByRole('tab', { name: 'Board' }).click();
+  await page.getByRole('button', { name: 'Create a board' }).click();
+  const board = page.getByRole('textbox', { name: 'Board name' });
+  await expect(board).toHaveValue('general');
+  await board.fill('Marigold tracker');
+  await board.press('Enter');
+  await page.getByRole('tab', { name: 'Calendar' }).click();
+  await page.getByRole('button', { name: 'Month', exact: true }).click();
+  await page.getByRole('button', { name: 'Next month' }).click();
+  await page.getByRole('button', { name: 'Schedule call' }).click();
+  const form = page.getByRole('dialog');
+  await form.getByLabel('Call title').fill('Marigold planning');
+  await form.getByRole('button', { name: 'Schedule call' }).click();
+  await expect(page.locator('.chip')).toContainText('Marigold planning');
+  await page.getByRole('tab', { name: 'Chat' }).click();
+
+  const search = page.getByRole('dialog', { name: 'Search', exact: true });
+  const input = search.getByRole('combobox');
+  const filter = (name: string) => search.getByRole('button', { name, exact: true }).click();
+  await page.keyboard.press('Control+k');
+  await input.fill('Marigold');
+  await expect(search.getByRole('option')).toHaveCount(3);
+  await filter('Docs');
+  await expect(search.getByText(/No matches/)).toBeVisible();
+  await filter('Search all');
+  await filter('Boards');
+  await expect(search.getByRole('option')).toHaveCount(1);
+  await input.press('Enter');
+  await expect(board).toHaveValue('Marigold tracker');
+  await page.keyboard.press('Control+k');
+  await filter('Messages');
+  await input.fill('Marigold');
+  await search.getByRole('option', { name: /Marigold launch notes/ }).click();
+  await expect(page.getByRole('complementary', { name: 'Thread' })).toContainText('Marigold launch notes');
+  await page.getByRole('button', { name: 'Close thread' }).click();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: 'Search workspace' }).click();
+  await filter('Calls');
+  await input.fill('Marigold');
+  await expect(search.getByRole('option')).toContainText('Marigold planning');
+  expect(await search.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await input.press('Enter');
+  await expect(page.locator('.event.match')).toContainText('Marigold planning');
+  await expect(page.locator('.event.match')).toBeInViewport();
+});

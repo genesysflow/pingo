@@ -47,7 +47,7 @@ export class MockBackend {
           this.notify();
         })
       : null;
-  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs|notices|imports|github):/.test(path);
+  private static isWork = (path: string) => /^(boards|calendar|tasks|views|pages|docs|notices|imports|github):/.test(path);
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
@@ -122,8 +122,10 @@ export class MockBackend {
         return s.rooms
           .filter((r) => r.space === a.space && r.kind !== 'dm')
           .sort((x, y) => x.position - y.position);
-      case 'rooms:get':
-        return this.room(str(a, 'room'));
+      case 'rooms:get': {
+        const room = this.room(str(a, 'room'));
+        return { ...room, calendar: room.kind === 'chat' || room.kind === 'stage' };
+      }
       case 'dms:list':
         return s.rooms
           .filter((r) => r.kind === 'dm')
@@ -147,6 +149,10 @@ export class MockBackend {
           messages: this.queryRaw('messages:search', a),
           tasks: this.work?.query('tasks:search', a) ?? [],
           pages: this.work?.query('docs:search', a) ?? [],
+          calls: this.work?.calls
+            .filter(c => s.rooms.some(r => r.space === a.space && r._id === c.room)
+              && c.title.toLowerCase().includes(str(a, 'text').toLowerCase()))
+            .map(({ _id: id, title, room, start }) => ({ id, title, room, start })) ?? [],
         };
       case 'messages:search': {
         const roomIds = new Set(s.rooms.filter((r) => r.space === a.space).map((r) => r._id));

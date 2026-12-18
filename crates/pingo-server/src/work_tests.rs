@@ -1152,6 +1152,18 @@ async fn search_all_finds_messages_tasks_and_pages_the_reader_may_see() {
     task(&f, f.ann, &open, "Zebra crossing copy").await;
     task(&f, f.ann, &closed, "Zebra acquisition").await;
     send(&f, f.ann, "zebra stripes in the hero").await;
+    for room in [f.room, secret] {
+        f.t.as_user(f.ann)
+            .mutation::<crate::calendar::save>((
+                room,
+                None,
+                "Zebra sync".into(),
+                4_102_444_800_000.0,
+                30,
+            ))
+            .await
+            .unwrap();
+    }
     f.t.as_user(f.ann)
         .mutation::<crate::pages::create>((f.space, None, None, "Zebra guide".into(), None))
         .await
@@ -1172,6 +1184,8 @@ async fn search_all_finds_messages_tasks_and_pages_the_reader_may_see() {
             .await
             .unwrap();
     assert_eq!(bob.messages.len(), 1);
+    assert_eq!(bob.calls.len(), 1);
+    assert_eq!(bob.calls[0].room, f.room);
     assert_eq!(
         bob.tasks
             .iter()
@@ -1191,7 +1205,10 @@ async fn search_all_finds_messages_tasks_and_pages_the_reader_may_see() {
             .query::<crate::search::all>((f.space, "zebra".into()))
             .await
             .unwrap();
-    assert_eq!((ann.tasks.len(), ann.pages.len()), (2, 2));
+    assert_eq!(
+        (ann.tasks.len(), ann.pages.len(), ann.calls.len()),
+        (2, 2, 2)
+    );
     assert!(
         f.t.as_user(f.eve)
             .query::<crate::search::all>((f.space, "zebra".into()))

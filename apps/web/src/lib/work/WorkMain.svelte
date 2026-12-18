@@ -3,12 +3,24 @@
   // page.
   import Icon from '../components/Icon.svelte';
   import { api, errorMessage, useMutation, useQuery } from '../data';
+  import Calendar from './Calendar.svelte';
+  import type { RoomInfo } from '../rxferrix/dataModel';
+  import type { Plain } from '../data/api';
   import Board from './Board.svelte';
   import MyWork from './MyWork.svelte';
   import { workNav, workUi, type WorkView } from './ui.svelte';
 
-  let { space, view, rooms }: { space: string; view: WorkView; rooms: { _id: string; name: string }[] } =
-    $props();
+  let {
+    space,
+    view,
+    rooms,
+    currentRoom,
+  }: {
+    currentRoom?: Plain<RoomInfo>;
+    space: string;
+    view: WorkView;
+    rooms: { _id: string; name: string }[];
+  } = $props();
   // The editor (TipTap, Yjs) stays out of the work chunk until a page opens.
   const pageView = $derived(view.kind === 'page' ? import('./PageView.svelte') : null);
   const boards = useQuery(api.boards.list, () => (space ? { space } : 'skip'));
@@ -74,6 +86,14 @@
         <button class="button primary" onclick={() => newBoard(view.room)}>Create a board</button>
       </div>{/if}
   </div>
+{:else if view.kind === 'calendar'}
+  {#if currentRoom?._id === view.room}
+    {#if currentRoom.calendar}{#key view.focus ?? view.room}<Calendar
+          room={currentRoom}
+          focus={view.focus}
+        />{/key}
+    {:else}<p class="empty-state">This room doesn’t support scheduled calls.</p>{/if}
+  {/if}
 {:else if view.kind === 'mywork'}<MyWork {space} />
 {:else if view.kind === 'docs'}<div class="docs-list">
     <div class="docs-head">

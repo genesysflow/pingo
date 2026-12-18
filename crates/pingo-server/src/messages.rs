@@ -227,6 +227,15 @@ pub async fn search(ctx: &QueryCtx, space: Id<Space>, text: String) -> Result<Ve
     if text.trim().is_empty() {
         return Ok(vec![]);
     }
+    let rooms = searchable_rooms(ctx, space, me).await?;
+    search_in(ctx, me, text, rooms).await
+}
+
+pub(crate) async fn searchable_rooms(
+    ctx: &QueryCtx,
+    space: Id<Space>,
+    me: Id<User>,
+) -> Result<BTreeSet<Id<Room>>> {
     // Filter at the search index, before taking hits, so private rooms neither leak nor starve readable hits.
     let mut readable = BTreeSet::new();
     for r in ctx
@@ -240,6 +249,15 @@ pub async fn search(ctx: &QueryCtx, space: Id<Space>, text: String) -> Result<Ve
             readable.insert(r.id);
         }
     }
+    Ok(readable)
+}
+
+pub(crate) async fn search_in(
+    ctx: &QueryCtx,
+    me: Id<User>,
+    text: String,
+    readable: BTreeSet<Id<Room>>,
+) -> Result<Vec<MessageView>> {
     let hits = ctx
         .db
         .query::<Message>()

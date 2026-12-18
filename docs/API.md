@@ -114,7 +114,10 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | invites | `preview` | query | `code` | `{ spaceName, accent, memberCount } \| null` (no auth required) |
 | invites | `accept` | mutation | `code` | `Id<"spaces">` (allowed before admission: the way into an invite-only server; the email rule still applies) |
 | rooms | `list` | query | `space` | `RoomSummary[]` ordered by position |
-| rooms | `get` | query | `room` | `Room & { myPerms }` |
+| calendar | `list` | query | `room, from, until` | Calls overlapping [from, until) in start order, up to 43 days. Times are Unix ms. Each has `_id, title, organizer` (display name), `start, minutes, canEdit`. Requires VIEW. |
+| calendar | `save` | mutation | `room, call?, title, start, minutes` | Call ID. Chat and stage rooms advertise `calendar` in rooms.get. SEND to schedule, organizer with SEND or MANAGE_ROOMS to edit upcoming calls. Future start, 1–120 character title, 5–480 minutes. Overlap returns `conflict`. |
+| calendar | `cancel` | mutation | `call` | null. Same permissions as editing. Joining uses voice.join for the room. |
+| rooms | `get` | query | `room` | `Room & { myPerms, calendar }` |
 | rooms | `create` | mutation | `space, name, topic?, kind, private` | `Id<"rooms">` (MANAGE_ROOMS) |
 | rooms | `update` | mutation | `room, name?, topic?, audioProfile?, position?` | – (MANAGE_ROOMS) |
 | rooms | `remove` | mutation | `room` | – (MANAGE_ROOMS) |
@@ -203,7 +206,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | github | `taskPrs` | query | `task` | `PrView[]` (VIEW on the task) |
 | github | `boardSettings` | query | `board` | `BoardGithubView` (without a saved setting: on, review = the first column named like "review", done = the first Done column) |
 | github | `setBoard` | mutation | `board, auto, review?, done?` | `null` (the board's creator or MANAGE_WORK; columns of this board only; no column = don't move) |
-| search | `all` | query | `space, text` | `{ messages: MessageView[], tasks: TaskHit[], pages: PageHit[] }` (`messages.search`, `tasks.search` and `docs.search` in one call, each with its own limits and access filtering; for the palette) |
+| search | `all` | query | `space, text` | `{ messages: MessageView[], tasks: TaskHit[], pages: PageHit[], calls: { id, room, title, start }[] }` (up to 30 title matches from readable room calendars plus `messages.search`, `tasks.search` and `docs.search` in one call, each with its own limits and access filtering; for the palette) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
 

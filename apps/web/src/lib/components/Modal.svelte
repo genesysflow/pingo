@@ -30,7 +30,7 @@
         ...element.querySelectorAll<HTMLElement>(
           'button:not(:disabled), input:not(:disabled), textarea, select, a[href], [tabindex="0"]',
         ),
-      ].filter((n) => n.getClientRects().length);
+      ].filter((n) => n.tabIndex >= 0 && n.getClientRects().length);
       const first = nodes[0],
         last = nodes.at(-1);
       if (e.shiftKey && document.activeElement === first) {
