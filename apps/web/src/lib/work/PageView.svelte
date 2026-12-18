@@ -1338,7 +1338,7 @@
     font-size: 16px;
   }
   .page-description .block-handle {
-    left: -28px;
+    padding-right: 4px;
   }
   .page-description .block-handle button:first-child {
     display: none;
@@ -1879,7 +1879,9 @@
   }
   .block-handle {
     position: absolute;
-    left: -54px;
+    /* Keep the gap inside the editor’s hover area on the way to either button. */
+    right: 100%;
+    padding-right: 5px;
     display: flex;
     gap: 1px;
     z-index: 5;
