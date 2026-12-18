@@ -2380,3 +2380,56 @@ mod imports;
 mod notices;
 #[path = "work_tests.rs"]
 mod work;
+
+#[tokio::test]
+async fn calendar_enforces_access_and_non_overlapping_room_calls() {
+    use crate::calendar::{cancel, list, save};
+    let f = fixture().await;
+    let ann = f.t.as_user(f.ann);
+    let bob = f.t.as_user(f.bob);
+    let eve = f.t.as_user(f.eve);
+    let start = 4_102_444_800_000.0;
+    let end = start + 1_800_000.0;
+    let args = (f.room, None, "Planning".to_string(), start, 30);
+    assert!(eve.mutation::<save>(args.clone()).await.is_err());
+    let id = bob.mutation::<save>(args.clone()).await.unwrap();
+    assert_eq!(
+        code(ann.mutation::<save>(args).await.unwrap_err()),
+        "conflict"
+    );
+    let range = (f.room, start + 1.0, end);
+    assert!(eve.query::<list>(range).await.is_err());
+    let calls = ann.query::<list>(range).await.unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].organizer, "Bob");
+    assert!(calls[0].can_edit);
+    let next = ann
+        .mutation::<save>((f.room, None, "Review".into(), end, 15))
+        .await
+        .unwrap();
+    assert!(bob.mutation::<cancel>((next,)).await.is_err());
+    assert!(
+        bob.mutation::<save>((f.room, Some(next), "Moved".into(), end, 20))
+            .await
+            .is_err()
+    );
+    for (title, time, minutes) in [("", start, 20), ("Past", 1.0, 20), ("Long", start, 481)] {
+        assert!(
+            bob.mutation::<save>((f.room, Some(id), title.into(), time, minutes))
+                .await
+                .is_err()
+        );
+    }
+    bob.mutation::<save>((f.room, Some(id), "Moved".into(), start - 3_600_000.0, 30))
+        .await
+        .unwrap();
+    assert!(ann.query::<list>(range).await.unwrap().is_empty());
+    ann.mutation::<cancel>((id,)).await.unwrap();
+    assert_eq!(
+        bob.query::<list>((f.room, start - 3_600_000.0, end + 1.0))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}

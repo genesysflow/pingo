@@ -109,6 +109,7 @@ export type DataModel = {
     subjectTask: Id<"tasks"> | null,
     subjectSpace: Id<"spaces"> | null,
   };
+  "scheduled_calls": { room: Id<"rooms">, organizer: Id<"_users">, title: string, start: number, minutes: number, };
   "space_members": { space: Id<"spaces">, user: Id<"_users">, roles: Array<Id<"roles">>, nick: string | null, };
   "spaces": { name: string, slug: string, icon: Id<"_storage"> | null, accent: string, owner: Id<"_users">, };
   "task_assignees": {
@@ -251,6 +252,8 @@ export type BoardInfo = {
 };
 
 export type BoardSummary = { _id: Id<"boards">, space: Id<"spaces">, name: string, icon: string, room?: Id<"rooms">, rank: string, };
+
+export type CallInfo = { _id: Id<"scheduled_calls">, title: string, organizer: string, start: number, minutes: number, canEdit: boolean, };
 
 export type ColumnCards = {
   status: Id<"task_statuses">,
@@ -440,7 +443,7 @@ export type Reference = { message: MessageView, room: InboxRoom, created: boolea
 
 export type Registration = "open" | "invite";
 
-export type RoomInfo = { myPerms: number, } & Doc<"rooms">;
+export type RoomInfo = { myPerms: number, calendar: boolean, } & Doc<"rooms">;
 
 export type RoomKind = "chat" | "lounge" | "stage" | "dm" | "discussion";
 

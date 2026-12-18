@@ -114,7 +114,10 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | invites | `preview` | query | `code` | `{ spaceName, accent, memberCount } \| null` (no auth required) |
 | invites | `accept` | mutation | `code` | `Id<"spaces">` (allowed before admission: the way into an invite-only server; the email rule still applies) |
 | rooms | `list` | query | `space` | `RoomSummary[]` ordered by position |
-| rooms | `get` | query | `room` | `Room & { myPerms }` |
+| calendar | `list` | query | `room, from, until` | Calls overlapping [from, until) in start order, up to 43 days. Times are Unix ms. Each has `_id, title, organizer` (display name), `start, minutes, canEdit`. Requires VIEW. |
+| calendar | `save` | mutation | `room, call?, title, start, minutes` | Call ID. Chat and stage rooms advertise `calendar` in rooms.get. SEND to schedule, organizer with SEND or MANAGE_ROOMS to edit upcoming calls. Future start, 1–120 character title, 5–480 minutes. Overlap returns `conflict`. |
+| calendar | `cancel` | mutation | `call` | null. Same permissions as editing. Joining uses voice.join for the room. |
+| rooms | `get` | query | `room` | `Room & { myPerms, calendar }` |
 | rooms | `create` | mutation | `space, name, topic?, kind, private` | `Id<"rooms">` (MANAGE_ROOMS) |
 | rooms | `update` | mutation | `room, name?, topic?, audioProfile?, position?` | – (MANAGE_ROOMS) |
 | rooms | `remove` | mutation | `room` | – (MANAGE_ROOMS) |

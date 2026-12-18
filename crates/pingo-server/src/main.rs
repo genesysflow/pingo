@@ -8,6 +8,7 @@
 
 mod access;
 mod boards;
+mod calendar;
 mod dev;
 mod dms;
 mod docs;

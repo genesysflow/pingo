@@ -24,6 +24,7 @@ pub struct RoomInfo {
     #[serde(flatten)]
     pub room: Doc<Room>,
     pub my_perms: u64,
+    pub calendar: bool,
 }
 pub async fn read_state(
     db: &QueryDb,
@@ -101,6 +102,7 @@ pub async fn list(ctx: &QueryCtx, space: Id<Space>) -> Result<Vec<RoomSummary>> 
 pub async fn get(ctx: &QueryCtx, room: Id<Room>) -> Result<RoomInfo> {
     let (room, perms) = require_room(&ctx.db, room, ctx.auth.require_user()?, Perm::VIEW).await?;
     Ok(RoomInfo {
+        calendar: matches!(room.kind, RoomKind::Chat | RoomKind::Stage),
         room,
         my_perms: perms.bits(),
     })
