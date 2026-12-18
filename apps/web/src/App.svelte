@@ -223,7 +223,7 @@
       !workTitle &&
       (currentRoom.data?.kind === 'chat' || currentRoom.data?.kind === 'stage'),
   );
-  const activeTab = $derived(workUi.view?.kind === 'board' ? 'board' : workUi.view ? 'docs' : 'chat');
+  const activeTab = $derived(workUi.view?.kind === 'page' ? 'docs' : (workUi.view?.kind ?? 'chat'));
   function notice(text: string) {
     toast = text;
     clearTimeout(toastTimer);
@@ -801,7 +801,12 @@
               aria-selected={activeTab === 'docs'}
               onclick={() => goWork({ kind: 'docs', room: roomId })}
               ><Icon name="page" size={14} />Docs</button
-            >
+            >{#if currentRoom.data?.calendar}<button
+              role="tab"
+              aria-selected={activeTab === 'calendar'}
+              onclick={() => goWork({ kind: 'calendar', room: roomId })}
+              ><Icon name="calendar" size={14} />Calendar</button
+            >{/if}
           </div>{/if}
         <div class="header-actions">
           {#if view === 'chat'}{#if currentRoom.data && currentRoom.data.myPerms & 8 && currentRoom.data.kind !== 'dm'}<button
@@ -885,6 +890,7 @@
           />{:else if workUi.view}{#await workMain then W}<W.default
               {space}
               view={workUi.view}
+              currentRoom={currentRoom.data}
               rooms={(rooms.data ?? []).filter((r) => r.kind === 'chat' || r.kind === 'stage')}
             />{/await}{:else if currentRoom.data?.kind === 'lounge'}<Lounge
             room={currentRoom.data}

@@ -1,5 +1,6 @@
 // Public names and shapes mirror docs/API.md. These are actual RxFerrix function references.
 import { makeFunctionReference, type PaginationOpts, type PaginationResult } from '@rxferrix/client';
+import { api as generated } from '../rxferrix/api';
 import type {
   Profile,
   SpaceSummary,
@@ -219,6 +220,7 @@ export const api = {
       'github:setBoard',
     ),
   },
+  calendar: generated.calendar,
   views: {
     list: q<{ board: string }, ViewInfo[]>('views:list'),
     save: m<

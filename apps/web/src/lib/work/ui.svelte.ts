@@ -6,6 +6,7 @@ import type { MessageView, RoomSummary } from '../data';
 /** A board on its own (`id`), or through a room's Board tab (`room`, plus `id` when the room has several). */
 export type WorkView =
   | { kind: 'board'; id?: string; room?: string }
+  | { kind: 'calendar'; room: string }
   | { kind: 'docs'; room: string }
   | { kind: 'page'; id: string }
   | { kind: 'mywork' };
@@ -73,17 +74,17 @@ export const workNav: {
 export function workPath(space: string, v: WorkView): string {
   if (v.kind === 'mywork') return `/s/${space}/my-work`;
   if (v.kind === 'page') return `/s/${space}/p/${v.id}`;
-  if (v.kind === 'docs') return `/s/${space}/r/${v.room}/docs`;
+  if (v.kind === 'docs' || v.kind === 'calendar') return `/s/${space}/r/${v.room}/${v.kind}`;
   if (v.room) return `/s/${space}/r/${v.room}/board${v.id ? `/${v.id}` : ''}`;
   return `/s/${space}/b/${v.id}`;
 }
 
 export function parseWorkPath(path: string): WorkView | null {
-  const room = path.match(/^\/s\/[^/]+\/r\/([^/]+)\/(board|docs)(?:\/([^/]+))?$/);
+  const room = path.match(/^\/s\/[^/]+\/r\/([^/]+)\/(board|docs|calendar)(?:\/([^/]+))?$/);
   if (room)
     return room[2] === 'board'
       ? { kind: 'board', room: room[1], id: room[3] }
-      : { kind: 'docs', room: room[1] };
+      : { kind: room[2] === 'calendar' ? 'calendar' : 'docs', room: room[1] };
   if (/^\/s\/[^/]+\/my-work$/.test(path)) return { kind: 'mywork' };
   const page = path.match(/^\/s\/[^/]+\/p\/([^/]+)$/);
   if (page) return { kind: 'page', id: page[1] };

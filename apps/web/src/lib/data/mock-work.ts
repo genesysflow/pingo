@@ -1,5 +1,7 @@
 // Demo-mode boards and tasks, with the same paths and shapes as pingo-server (docs/API.md). Rules follow the
 // server where the UI can notice: keys per space, intake columns, moving between boards, private placeholders.
+import type { Plain } from './api';
+import type { CallInfo } from '../rxferrix/dataModel';
 import type { JSONContent } from '@tiptap/core';
 import type { Bytes } from '@rxferrix/client';
 import { between } from '../logic/rank';
@@ -152,6 +154,7 @@ export class WorkMock {
     },
   ];
 
+  calls: (Plain<CallInfo> & { room: string })[] = [];
   pages: Page[] = [];
   /** Demo only: what a page's editor starts from while its document is empty (seed HTML, or an import's
    *  document). The server never seeds. */
@@ -857,6 +860,13 @@ export class WorkMock {
           )
           .map((p) => this.pageSummary(p));
       }
+      case 'calendar:list':
+        return this.calls
+          .filter(
+            (c) =>
+              c.room === a.room && c.start < Number(a.until) && c.start + c.minutes * 60000 > Number(a.from),
+          )
+          .sort((x, y) => x.start - y.start);
       case 'views:list':
         this.board(a.board as string);
         // Tab order as on the server: shared views, then the caller's own.
@@ -1230,6 +1240,36 @@ export class WorkMock {
           });
         }
         return t.discussion;
+      }
+      case 'calendar:cancel':
+        this.calls = this.calls.filter((c) => c._id !== a.call);
+        return null;
+      case 'calendar:save': {
+        const start = Number(a.start),
+          minutes = Number(a.minutes);
+        if (start <= Date.now()) fail('Choose a future start time');
+        if (
+          this.calls.some(
+            (c) =>
+              c.room === a.room &&
+              c._id !== a.call &&
+              c.start < start + minutes * 60000 &&
+              c.start + c.minutes * 60000 > start,
+          )
+        )
+          fail('Another call is scheduled in this room at that time');
+        const _id = String(a.call ?? crypto.randomUUID());
+        this.calls = this.calls.filter((c) => c._id !== _id);
+        this.calls.push({
+          _id,
+          room: String(a.room),
+          start,
+          minutes,
+          title: String(a.title),
+          organizer: this.host.person(this.host.me)?.name ?? 'You',
+          canEdit: true,
+        });
+        return _id;
       }
       case 'views:save': {
         this.board(a.board as string);

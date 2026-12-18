@@ -47,7 +47,7 @@ export class MockBackend {
           this.notify();
         })
       : null;
-  private static isWork = (path: string) => /^(boards|tasks|views|pages|docs|notices|imports|github):/.test(path);
+  private static isWork = (path: string) => /^(boards|calendar|tasks|views|pages|docs|notices|imports|github):/.test(path);
   typing: { room: string; user: string; name: string }[] = [];
   private listeners = new Set<() => void>();
   subscribe = (fn: () => void) => {
@@ -122,8 +122,10 @@ export class MockBackend {
         return s.rooms
           .filter((r) => r.space === a.space && r.kind !== 'dm')
           .sort((x, y) => x.position - y.position);
-      case 'rooms:get':
-        return this.room(str(a, 'room'));
+      case 'rooms:get': {
+        const room = this.room(str(a, 'room'));
+        return { ...room, calendar: room.kind === 'chat' || room.kind === 'stage' };
+      }
       case 'dms:list':
         return s.rooms
           .filter((r) => r.kind === 'dm')

@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    CalendarDays,
     Hash,
     Video,
     Headphones,
@@ -83,6 +84,7 @@
     Copy,
   } from '@lucide/svelte';
   const icons = {
+    calendar: CalendarDays,
     hash: Hash,
     video: Video,
     headphones: Headphones,
