@@ -273,11 +273,7 @@ export const api = {
     backlinks: q<{ page: string }, PageSummary[]>('docs:backlinks'),
     taskPages: q<{ task: string }, PageSummary[]>('docs:taskPages'),
   },
-  search: {
-    all: q<{ space: string; text: string }, { messages: MessageView[]; tasks: TaskHit[]; pages: PageHit[] }>(
-      'search:all',
-    ),
-  },
+  search: generated.search,
   voice: {
     join: m<{ room: string }, import('../call/media').Admission>('voice:join'),
     participants: q<{ room: string }, VoiceParticipant[]>('voice:participants'),

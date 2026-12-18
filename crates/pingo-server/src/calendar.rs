@@ -4,6 +4,7 @@ use rxferrix::auth::User;
 use rxferrix::prelude::*;
 
 #[table(name = "scheduled_calls")]
+#[search_index(search_title, search = title)]
 #[index(by_room_start = [room, start])]
 pub struct ScheduledCall {
     pub room: Id<Room>,

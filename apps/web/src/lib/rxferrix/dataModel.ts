@@ -253,6 +253,8 @@ export type BoardInfo = {
 
 export type BoardSummary = { _id: Id<"boards">, space: Id<"spaces">, name: string, icon: string, room?: Id<"rooms">, rank: string, };
 
+export type CallHit = { id: Id<"scheduled_calls">, room: Id<"rooms">, title: string, start: number, };
+
 export type CallInfo = { _id: Id<"scheduled_calls">, title: string, organizer: string, start: number, minutes: number, canEdit: boolean, };
 
 export type ColumnCards = {
@@ -449,7 +451,7 @@ export type RoomKind = "chat" | "lounge" | "stage" | "dm" | "discussion";
 
 export type RoomSummary = { _id: Id<"rooms">, name: string, topic: string, kind: RoomKind, private: boolean, position: number, unread: number, mentions: number, voice: Array<VoiceParticipant>, };
 
-export type SearchResults = { messages: Array<MessageView>, tasks: Array<TaskHit>, pages: Array<PageHit>, };
+export type SearchResults = { calls: Array<CallHit>, messages: Array<MessageView>, tasks: Array<TaskHit>, pages: Array<PageHit>, };
 
 export type SpaceInfo = { myPerms: number, memberCount: number, roles: Array<Doc<"roles">>, } & Doc<"spaces">;
 

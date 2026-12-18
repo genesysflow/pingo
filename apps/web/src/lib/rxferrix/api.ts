@@ -184,7 +184,6 @@ export const api = {
     update: makeFunctionReference<"mutation", { room: Id<"rooms">, name?: string | null, topic?: string | null, audioProfile?: AudioProfile | null, position?: number | null, }, null>("mutation", "rooms:update"),
   },
   search: {
-    /** `messages.search`, `tasks.search` and `docs.search` in one round trip, for the palette. */
     all: makeFunctionReference<"query", { space: Id<"spaces">, text: string, }, SearchResults>("query", "search:all"),
   },
   spaces: {

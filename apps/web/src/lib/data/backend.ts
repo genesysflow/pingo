@@ -149,6 +149,10 @@ export class MockBackend {
           messages: this.queryRaw('messages:search', a),
           tasks: this.work?.query('tasks:search', a) ?? [],
           pages: this.work?.query('docs:search', a) ?? [],
+          calls: this.work?.calls
+            .filter(c => s.rooms.some(r => r.space === a.space && r._id === c.room)
+              && c.title.toLowerCase().includes(str(a, 'text').toLowerCase()))
+            .map(({ _id: id, title, room, start }) => ({ id, title, room, start })) ?? [],
         };
       case 'messages:search': {
         const roomIds = new Set(s.rooms.filter((r) => r.space === a.space).map((r) => r._id));

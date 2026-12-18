@@ -206,7 +206,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | github | `taskPrs` | query | `task` | `PrView[]` (VIEW on the task) |
 | github | `boardSettings` | query | `board` | `BoardGithubView` (without a saved setting: on, review = the first column named like "review", done = the first Done column) |
 | github | `setBoard` | mutation | `board, auto, review?, done?` | `null` (the board's creator or MANAGE_WORK; columns of this board only; no column = don't move) |
-| search | `all` | query | `space, text` | `{ messages: MessageView[], tasks: TaskHit[], pages: PageHit[] }` (`messages.search`, `tasks.search` and `docs.search` in one call, each with its own limits and access filtering; for the palette) |
+| search | `all` | query | `space, text` | `{ messages: MessageView[], tasks: TaskHit[], pages: PageHit[], calls: { id, room, title, start }[] }` (up to 30 title matches from readable room calendars plus `messages.search`, `tasks.search` and `docs.search` in one call, each with its own limits and access filtering; for the palette) |
 | voice | `setState` | internal mutation | `room, user, muted, deafened, sharingScreen, video` | – (called by the SFU only; upserts `voice_states`) |
 | voice | `left` | internal mutation | `room, user` | – (called by the SFU only) |
 
