@@ -1160,6 +1160,8 @@ kbd {
   color: var(--faint);
 }
 .room-heading h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 15px;
   font-weight: 650;
   white-space: nowrap;
@@ -4161,4 +4163,16 @@ button.dock-chip:hover {
   background: var(--tint);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+@media (max-width: 540px) {
+  .room-tabs {
+    margin-left: 0;
+  }
+  .room-tabs button {
+    padding: 0 6px;
+  }
+  .room-tabs svg {
+    display: none;
+  }
 }
