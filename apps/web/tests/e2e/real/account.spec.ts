@@ -40,7 +40,7 @@ test('password sessions, profile, uploads, room management, search and email-cod
   await page.getByRole('textbox', { name: 'Edit message', exact: true }).fill('A searchable edited message');
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page.getByRole('article').filter({ hasText: 'A searchable edited message' })).toBeVisible();
-  await page.getByRole('button', { name: 'Search messages', exact: true }).click();
+  await page.getByRole('button', { name: 'Search workspace', exact: true }).click();
   await page.getByRole('combobox').fill('searchable');
   await expect(page.getByRole('option').filter({ hasText: 'A searchable edited message' })).toBeVisible();
   await page.keyboard.press('Escape');

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { api, errorMessage, useMutation, useQuery } from '../data';
   import type { Plain } from '../data/api';
   import type { CallInfo, RoomInfo } from '../rxferrix/dataModel';
@@ -8,7 +8,7 @@
   import { workNav } from './ui.svelte';
 
   type Call = Plain<CallInfo>;
-  let { room }: { room: Plain<RoomInfo> } = $props();
+  let { room, focus }: { room: Plain<RoomInfo>; focus?: { id: string; start: number } } = $props();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
   const date = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -24,8 +24,12 @@
     const timer = setInterval(() => (now = Date.now()), 15000);
     return () => clearInterval(timer);
   });
-  let month = $state(first(new Date()));
-  let selected = $state<Date | null>(null);
+  const initial = untrack(() => (focus ? new Date(focus.start) : null));
+  let month = $state(first(initial ?? new Date()));
+  let selected = $state<Date | null>(initial && shift(initial, 0));
+  function reveal(node: HTMLElement, id: string) {
+    if (id === focus?.id) node.scrollIntoView({ block: 'nearest' });
+  }
   const today = $derived(dayKey(new Date(now)));
   const next = $derived(first(month, 1));
   const calls = useQuery(api.calendar.list, () => ({ room: room._id, from: +month, until: +next }));
@@ -150,7 +154,7 @@
       {:else}
         {#each agenda as c (c._id)}
           {@const ended = end(c) <= now}
-          <article>
+          <article class:match={focus?.id === c._id} use:reveal={c._id}>
             <div class="when">
               {date.format(c.start)} · {time.format(c.start)} – {dayKey(new Date(c.start)) !==
               dayKey(new Date(end(c)))
@@ -223,6 +227,11 @@
 {/if}
 
 <style>
+  .match {
+    box-shadow: inset 3px 0 var(--accent);
+    background: var(--tint);
+    padding-inline: 12px;
+  }
   .calendar {
     flex: 1;
     min-width: 0;

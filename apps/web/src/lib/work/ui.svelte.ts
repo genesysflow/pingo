@@ -6,7 +6,7 @@ import type { MessageView, RoomSummary } from '../data';
 /** A board on its own (`id`), or through a room's Board tab (`room`, plus `id` when the room has several). */
 export type WorkView =
   | { kind: 'board'; id?: string; room?: string }
-  | { kind: 'calendar'; room: string }
+  | { kind: 'calendar'; room: string; focus?: { id: string; start: number } }
   | { kind: 'docs'; room: string }
   | { kind: 'page'; id: string }
   | { kind: 'mywork' };

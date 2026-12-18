@@ -88,7 +88,10 @@
   </div>
 {:else if view.kind === 'calendar'}
   {#if currentRoom?._id === view.room}
-    {#if currentRoom.calendar}{#key view.room}<Calendar room={currentRoom} />{/key}
+    {#if currentRoom.calendar}{#key view.focus ?? view.room}<Calendar
+          room={currentRoom}
+          focus={view.focus}
+        />{/key}
     {:else}<p class="empty-state">This room doesn’t support scheduled calls.</p>{/if}
   {/if}
 {:else if view.kind === 'mywork'}<MyWork {space} />

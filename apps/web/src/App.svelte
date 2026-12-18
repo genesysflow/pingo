@@ -65,6 +65,7 @@
   let palette = $state(false),
     shortcutSheet = $state(false),
     thread = $state<string | null>(null),
+    searchMessage = $state<string | null>(null),
     members = $state(false),
     stage = $state(false),
     sound = $state(false),
@@ -230,6 +231,7 @@
     toastTimer = setTimeout(() => (toast = ''), 5000);
   }
   function navigate(id: string, nextSpace?: string) {
+    searchMessage = null;
     if (nextSpace) space = nextSpace;
     view = 'chat';
     stage = false;
@@ -816,8 +818,8 @@
                 onclick={() => (roomSettings = true)}><Icon name="settings" size={17} /></button
               >{/if}<button
               class="icon-button"
-              aria-label="Search messages"
-              title="Search"
+              aria-label="Search workspace"
+              title="Search workspace (Ctrl K)"
               onclick={() => (palette = true)}><Icon name="search" size={17} /></button
             ><button
               class="icon-button"
@@ -901,6 +903,7 @@
               {space}
               {call}
               onThread={(id) => {
+                searchMessage = null;
                 thread = id;
                 members = false;
                 workUi.peek = null;
@@ -916,6 +919,7 @@
                 peek={workUi.peek}
               />{/key}{/await}{:else if view === 'chat' && thread}<Thread
             root={thread}
+            match={searchMessage}
             {space}
             close={() => (thread = null)}
           />{:else if view === 'chat' && members}<Members
@@ -938,6 +942,12 @@
   {#if palette && admitted}<Palette
       {space}
       rooms={rooms.data ?? []}
+      currentRoom={currentRoom.data}
+      openMessage={(room, root, id) => {
+        navigate(room);
+        thread = root;
+        searchMessage = id;
+      }}
       spaces={spaces.data ?? []}
       close={() => (palette = false)}
       {navigate}

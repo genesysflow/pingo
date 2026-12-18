@@ -2134,7 +2134,10 @@ kbd {
 /* Search keeps its field in place while results change height. */
 .modal-backdrop.top {
   align-items: flex-start;
-  padding-top: 14vh;
+  padding-top: clamp(12px, 10dvh, 96px);
+}
+.modal-backdrop.top .modal {
+  max-height: calc(90dvh - 24px);
 }
 .modal {
   width: 480px;
