@@ -12,12 +12,13 @@ test('workspace search filters and opens messages, boards and future calls', asy
   await board.fill('Marigold tracker');
   await board.press('Enter');
   await page.getByRole('tab', { name: 'Calendar' }).click();
+  await page.getByRole('button', { name: 'Month', exact: true }).click();
   await page.getByRole('button', { name: 'Next month' }).click();
   await page.getByRole('button', { name: 'Schedule call' }).click();
   const form = page.getByRole('dialog');
   await form.getByLabel('Call title').fill('Marigold planning');
   await form.getByRole('button', { name: 'Schedule call' }).click();
-  await expect(page.getByRole('article')).toContainText('Marigold planning');
+  await expect(page.locator('.chip')).toContainText('Marigold planning');
   await page.getByRole('tab', { name: 'Chat' }).click();
 
   const search = page.getByRole('dialog', { name: 'Search', exact: true });
@@ -47,6 +48,6 @@ test('workspace search filters and opens messages, boards and future calls', asy
   await expect(search.getByRole('option')).toContainText('Marigold planning');
   expect(await search.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await input.press('Enter');
-  await expect(page.getByRole('article')).toContainText('Marigold planning');
-  await expect(page.getByRole('button', { name: 'Show month' })).toBeVisible();
+  await expect(page.locator('.event.match')).toContainText('Marigold planning');
+  await expect(page.locator('.event.match')).toBeInViewport();
 });
