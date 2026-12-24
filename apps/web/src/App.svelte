@@ -152,6 +152,7 @@
     acceptInvite = useMutation(api.invites.accept),
     setStatus = useMutation(api.presence.setStatus),
     heartbeat = useMutation(api.presence.heartbeat);
+  let verifyToken = $state('');
   const inviteCode = $derived(path.match(/^\/invite\/([^/]+)/)?.[1]);
   function route(url: string) {
     history.pushState({}, '', url);
@@ -409,6 +410,18 @@
       formError = errorMessage(e);
     }
   }
+  /** A sign-in link opened while signed in: anyone can send one for their own account, so ask first. */
+  async function switchAccount(token: string) {
+    if (!confirm('You’re already signed in. Switch to the account this sign-in link is for?')) return;
+    const result = await auth.verifyMagicLink(token);
+    if (result.mfaRequired) {
+      notice('That account uses two-factor authentication. Sign out, then sign in with its password.');
+      return;
+    }
+    roomId = '';
+    space = '';
+    route(inviteCode ? `/invite/${inviteCode}` : '/');
+  }
   $effect(() => {
     if (!auth.isAuthenticated && call.room) call.leave();
   });
@@ -419,7 +432,9 @@
         if (result?.type === 'signedIn') {
           if (inviteCode) route(`/invite/${inviteCode}`);
           else navigate(roomId);
-        } else if (result?.type === 'error') notice(result.error.message);
+        } else if (result?.type === 'confirmMagicLink') return switchAccount(result.token);
+        else if (result?.type === 'emailVerificationPasswordRequired') verifyToken = result.token;
+        else if (result?.type === 'error') notice(result.error.message);
       })
       .catch((e) => notice(errorMessage(e)));
     const stop = startActivity();
@@ -489,8 +504,13 @@
   style:--accent={accent}
   style:--on-accent={onAccent(accent)}
 >
-  {#if !auth.isAuthenticated || inviteCode || path === '/signin' || path === '/signup'}<Auth
+  {#if !auth.isAuthenticated || inviteCode || verifyToken || path === '/signin' || path === '/signup'}<Auth
       {inviteCode}
+      {verifyToken}
+      verified={(message) => {
+        verifyToken = '';
+        if (message) notice(message);
+      }}
       enter={(s) => {
         if (isDemo) navigate('design', s ?? 'fieldwork');
         else {

@@ -14,8 +14,8 @@
   "dependencies": {
     "@lucide/svelte": "^1.61.0",
     "@mediapipe/tasks-vision": "0.10.32",
-    "@rxferrix/client": "0.22.0",
-    "@rxferrix/svelte": "0.22.0",
+    "@rxferrix/client": "0.25.0",
+    "@rxferrix/svelte": "0.25.0",
     "@tauri-apps/api": "^2",
     "@tiptap/core": "3.34.0",
     "@tiptap/extension-code-block-lowlight": "3.34.0",

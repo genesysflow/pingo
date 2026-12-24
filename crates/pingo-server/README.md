@@ -15,7 +15,7 @@ The UI codegen path above is also the default for `--dev` without `--codegen-out
 Set `PINGO_WEB_DIR` to serve a built UI; `PINGO_APP_URL` sets the auth redirect origin (default
 `http://localhost:5173`). Password, magic-link, GitHub, Google and Discord auth use the reference example's
 configuration. OAuth providers without configured credentials are skipped. The dev mailer logs emails and
-exposes the most recent code through `devApi.dev.last_code`.
+exposes the most recent code through `devApi.dev.last_code` and link through `devApi.dev.last_link`.
 
 The same binary now serves the RxFerrix API and `GET /rtc` WebSocket signaling on the HTTP(S) origin.
 `cargo run -p pingo-server -- serve --dev` works unchanged. Media uses a separate UDP socket:
@@ -118,7 +118,7 @@ api.spaces:    create, get, leave, list, members, update
 api.typing:    list, start
 api.voice:     join, participants
 
-devApi.dev:    last_code, seed
+devApi.dev:    last_code, last_link, seed
 ```
 
 Internal mutations, including `voice:setState` and `voice:left`, are intentionally absent from client codegen.

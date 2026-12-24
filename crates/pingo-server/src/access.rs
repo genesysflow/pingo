@@ -223,6 +223,7 @@ pub async fn guard(ctx: GuardCtx, function: GuardedFunction) -> Result<()> {
         || function.is::<crate::invites::preview>()
         || function.is::<crate::dev::seed>()
         || function.is::<crate::dev::last_code>()
+        || function.is::<crate::dev::last_link>()
     {
         return Ok(());
     }

@@ -7,8 +7,8 @@
       "dependencies": {
         "@lucide/svelte": "^1.61.0",
         "@mediapipe/tasks-vision": "0.10.32",
-        "@rxferrix/client": "0.22.0",
-        "@rxferrix/svelte": "0.22.0",
+        "@rxferrix/client": "0.25.0",
+        "@rxferrix/svelte": "0.25.0",
         "@tauri-apps/api": "^2",
         "@tiptap/core": "3.34.0",
         "@tiptap/extension-code-block-lowlight": "3.34.0",
@@ -249,9 +249,9 @@
 
     "@rollup/rollup-win32-x64-msvc": ["@rollup/rollup-win32-x64-msvc@4.65.0", "", { "os": "win32", "cpu": "x64" }, "sha512-wPWi++K4Bs1VR4XihOhfGi4IGX6Cub7FlerTf8X2v+2BtDHddgSqWCXwGD+h2yAe4/niIhNDwAltioOC+wEogQ=="],
 
-    "@rxferrix/client": ["@rxferrix/client@0.22.0", "", {}, "sha512-Jzzzrw1AsgM716AP3qBtdZpLlZIHngEi6te76Mk2Y8yjFaaPGbWC8QvTLG9i2H6T+O5R86B5Bf9gD607hTYDxQ=="],
+    "@rxferrix/client": ["@rxferrix/client@0.25.0", "", {}, "sha512-XU/pIJdBSYKXOcVQaUrYct3eg2cJhTdYtXjl/oml+wuIlUOW1sGaRu3N+frMTDwmEZdLoPGS4ZVwsADQ//h+uw=="],
 
-    "@rxferrix/svelte": ["@rxferrix/svelte@0.22.0", "", { "dependencies": { "@rxferrix/client": "0.22.0" }, "peerDependencies": { "svelte": "^5.0.0" } }, "sha512-hhXqj9ZLCNvmLYW3q/sHBAB25YD6f1dhMWe2OYHKO7kQRe6tXqys3kX0hvDxenDFxCobxToytvzmr0s/lvWuag=="],
+    "@rxferrix/svelte": ["@rxferrix/svelte@0.25.0", "", { "dependencies": { "@rxferrix/client": "0.25.0" }, "peerDependencies": { "svelte": "^5.0.0" } }, "sha512-j/ESDT9tUUh6MPAi69r8n13gIz/jyv/IHGWxmCd30jfvIxw+SCqA2eBluuUgY2uZIM6dYDvpoIHMoHJjKevjRg=="],
 
     "@sveltejs/acorn-typescript": ["@sveltejs/acorn-typescript@1.0.13", "", { "peerDependencies": { "acorn": "^8.9.0" } }, "sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ=="],
 

@@ -20,10 +20,12 @@ export async function submitAuth(page: Page, button: Locator, endpoint: string) 
 export async function signup(page: Page, name: string) {
   await page.goto('/signup');
   await page.getByLabel('Your name', { exact: true }).fill(name);
-  await page.getByLabel('Email address', { exact: true }).fill(`${name.toLowerCase()}-${crypto.randomUUID()}@pingo.test`);
+  const email = `${name.toLowerCase()}-${crypto.randomUUID()}@pingo.test`;
+  await page.getByLabel('Email address', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill('correct-horse-pingo');
   await submitAuth(page, page.getByRole('button', { name: 'Create account', exact: true }), 'signup');
   await expect(page.getByRole('heading', { name: 'Create your first space' })).toBeVisible();
+  return email;
 }
 export async function createSpace(page: Page) {
   await page.getByLabel('Space name', { exact: true }).fill(`Browser friends ${Date.now()}`);
@@ -48,4 +50,13 @@ export async function send(page: Page, body: string) {
   const input = page.getByRole('textbox', { name: 'Message general', exact: true });
   await input.fill(body); await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByRole('article').filter({ hasText: body }).first()).toBeVisible();
+}
+/** The signed-in user's id. The client keeps other entries (the device token) under the same prefix. */
+export async function userId(page: Page) {
+  return page.evaluate(() => {
+    const entry = Object.entries(localStorage).find(
+      ([key, value]) => key.startsWith('rxferrix.auth:') && value.startsWith('{'),
+    );
+    return entry ? (JSON.parse(entry[1]).userId as string) : '';
+  });
 }

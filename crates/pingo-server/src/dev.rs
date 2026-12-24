@@ -48,6 +48,24 @@ pub async fn last_code(_ctx: &ActionCtx, email: String) -> Result<Option<String>
         .find_map(|e| code_in(&e.body)))
 }
 
+/// The newest link emailed to `email`: a sign-in or an address confirmation one.
+#[action(dev_only)]
+pub async fn last_link(_ctx: &ActionCtx, email: String) -> Result<Option<String>> {
+    let email = email.trim().to_lowercase();
+    let emails = INBOX.emails.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(emails
+        .iter()
+        .rev()
+        .filter(|e| e.to == email)
+        .find_map(|e| link_in(&e.body)))
+}
+
+fn link_in(body: &str) -> Option<String> {
+    body.split_whitespace()
+        .find(|word| word.contains("#rxferrix_"))
+        .map(str::to_owned)
+}
+
 fn code_in(body: &str) -> Option<String> {
     let rest = &body[body.find("Your code: ")? + "Your code: ".len()..];
     let code: String = rest.chars().take_while(char::is_ascii_digit).collect();
