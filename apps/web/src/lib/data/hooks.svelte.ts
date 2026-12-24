@@ -125,8 +125,14 @@ export function usePaginatedQuery<Q extends PaginatedQueryReference>(
     get isLoading() {
       return args() === 'skip';
     },
+    get isStale() {
+      return false;
+    },
     get error() {
       return read().error;
+    },
+    reset() {
+      pages = { key, opts: initial() };
     },
     loadMore(n: number) {
       if (!Number.isInteger(n) || n < 1) throw new Error('Page size must be a positive integer.');

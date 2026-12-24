@@ -306,6 +306,12 @@ Change `PINGO_IMAGE` (or `image` in your Compose file) first to move between pin
 versions, and back up before upgrading. Keep the same directory or Compose project name so Docker reuses your
 existing data volume.
 
+**From 0.1.12 or earlier, back up first: there is no way back without a backup.** The first start of the next
+version rebuilds the database's tables, before it serves, and older versions can't open the result. It takes
+seconds for most servers (up to 40 s per GB) and needs free disk space of about three times the database's size.
+If your reverse proxy reaches Pingo from a public address, such as a CDN's, also list its addresses in
+`RXFERRIX_TRUST_PROXY_FROM`: `RXFERRIX_TRUST_PROXY` alone now believes private and loopback addresses only.
+
 To restore, stop the container and run the restore against the data volume:
 
 ```sh

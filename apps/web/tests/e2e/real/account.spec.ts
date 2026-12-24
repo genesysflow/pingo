@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { signup, createSpace, send, submitAuth } from './helpers';
+import { signup, createSpace, send, submitAuth, userId } from './helpers';
 
 test('password sessions, profile, uploads, room management, search and email-code sign-in', async ({
   page,
@@ -9,11 +9,7 @@ test('password sessions, profile, uploads, room management, search and email-cod
   await signup(page, 'Robin');
   await createSpace(page);
   const roomUrl = page.url();
-  const email = await page.evaluate(() => {
-    const entry = Object.entries(localStorage).find(([key]) => key.startsWith('rxferrix.auth:'));
-    return entry ? (JSON.parse(entry[1]).userId as string) : '';
-  });
-  expect(email).not.toBe('');
+  expect(await userId(page)).not.toBe('');
   await page.getByRole('button', { name: 'Your profile', exact: true }).click();
   await page.getByLabel('Your name', { exact: true }).fill('RobinUpdated');
   await page.getByRole('button', { name: 'Save profile' }).click();

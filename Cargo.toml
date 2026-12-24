@@ -14,7 +14,7 @@ pingo-sfu = { path = "crates/pingo-sfu" }
 pingo-media = { path = "crates/pingo-media" }
 pingo-denoise = { path = "crates/pingo-denoise" }
 pingo-live = { path = "crates/pingo-live" }
-rxferrix = "0.22.0"
+rxferrix = { version = "0.25.0", features = ["mimalloc"] }
 str0m = "0.24"
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws"] }

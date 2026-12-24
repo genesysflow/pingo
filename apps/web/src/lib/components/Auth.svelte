@@ -6,7 +6,18 @@
   import Icon from './Icon.svelte';
   import AuthStory from './AuthStory.svelte';
   import { nativeDesktop, serverOrigin, chooseServer } from '../desktop/bridge';
-  let { inviteCode, enter }: { inviteCode?: string; enter: (space?: string) => void } = $props();
+  let {
+    inviteCode,
+    verifyToken = '',
+    enter,
+    verified = () => {},
+  }: {
+    inviteCode?: string;
+    /** From an email confirmation link that needs the account's password. */
+    verifyToken?: string;
+    enter: (space?: string) => void;
+    verified?: (message?: string) => void;
+  } = $props();
   const auth = useAuth(),
     preview = useQuery(api.invites.preview, () => (inviteCode ? { code: inviteCode } : 'skip')),
     accept = useMutation(api.invites.accept),
@@ -46,6 +57,21 @@
         sent = false;
         code = '';
       } else await finish();
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+  }
+  /** The link was opened without the account's session, so its password proves whose account it is. */
+  async function verifyAddress(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    error = '';
+    try {
+      await auth.verifyEmail({ token: verifyToken }, { password });
+      password = '';
+      verified('Your email address is confirmed.');
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -106,7 +132,30 @@
   <main class="auth-form-side">
     <div class="auth-form">
       <a class="auth-brand auth-brand-compact" href="/"><img src="/pingo.svg" alt="" />Pingo</a>
-      {#if inviteCode && preview.data === null}<h2>This invite has expired</h2>
+      {#if verifyToken}<h2>Confirm your email</h2>
+        <p class="settings-description">
+          Enter your Pingo password to confirm this address. If you didn’t create an account, ignore the email.
+        </p>
+        <form onsubmit={verifyAddress}>
+          <label class="field"
+            >Password<input
+              type="password"
+              autocomplete="current-password"
+              bind:value={password}
+              required
+            /></label
+          >
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          <button class="button primary full" disabled={busy}>Confirm email</button>
+        </form>
+        <button
+          class="text-button"
+          onclick={() => {
+            error = '';
+            verified();
+          }}>Not now</button
+        >
+      {:else if inviteCode && preview.data === null}<h2>This invite has expired</h2>
         <p class="settings-description">Ask whoever sent it for a new link.</p>
         <button
           class="button primary"

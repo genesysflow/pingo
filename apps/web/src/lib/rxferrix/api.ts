@@ -270,6 +270,8 @@ export const devApi = {
   dev: {
     /** The newest 6-digit code emailed to `email`. */
     last_code: makeFunctionReference<"action", { email: string, }, string | null>("action", "dev:last_code"),
+    /** The newest link emailed to `email`: a sign-in or an address confirmation one. */
+    last_link: makeFunctionReference<"action", { email: string, }, string | null>("action", "dev:last_link"),
     /** Idempotent sample data for a fresh development server; never callable in production. */
     seed: makeFunctionReference<"mutation", Record<string, never>, Id<"spaces">>("mutation", "dev:seed"),
   },
