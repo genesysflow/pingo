@@ -1,4 +1,4 @@
-//! Inbox items that aren't messages: being assigned a task, a task falling due, being
+//! Inbox items that aren't messages: being assigned a task, a task falling due or no longer blocked, being
 //! mentioned in a page. `mentions` stays message-only (old apps read it through `inbox.list`), so these live
 //! in their own small table. At most one pending notice per (user, kind, subject): a repeat refreshes the
 //! row instead of adding one. Items are rechecked for access when listed, so losing access hides them
@@ -23,6 +23,8 @@ pub enum NoticeKind {
     Assigned,
     DueSoon,
     MentionedInPage,
+    /// The last open task it waited for closed.
+    Unblocked,
 }
 
 #[table(name = "notices")]
@@ -201,8 +203,13 @@ pub struct NoticeView {
 }
 
 /// The caller's notices, newest first, leaving out any whose task or page they can no longer read.
+/// `includeUnblocked`: also "unblocked" ones. Older apps don't pass it, and would show them as page mentions.
 #[query]
-pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<NoticeView>> {
+pub async fn list(
+    ctx: &QueryCtx,
+    include_done: Option<bool>,
+    include_unblocked: Option<bool>,
+) -> Result<Vec<NoticeView>> {
     let user = ctx.auth.require_user()?;
     let mut rows = Vec::new();
     for done in [false, true] {
@@ -220,6 +227,7 @@ pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<Noti
                 .await?,
         );
     }
+    rows.retain(|n| n.kind != NoticeKind::Unblocked || include_unblocked.unwrap_or(false));
     rows.sort_by(|a, b| b.at.total_cmp(&a.at));
     rows.truncate(LIST_MAX);
     let mut readable = pages::Readable::default();

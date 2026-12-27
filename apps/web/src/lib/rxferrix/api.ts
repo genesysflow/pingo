@@ -131,8 +131,11 @@ export const api = {
     done: makeFunctionReference<"mutation", { notice: Id<"notices">, done?: boolean | null, }, null>("mutation", "notices:done"),
     /** Marks all of the caller's pending notices done, a bounded batch at a time. */
     doneAll: makeFunctionReference<"mutation", Record<string, never>, null>("mutation", "notices:doneAll"),
-    /** The caller's notices, newest first, leaving out any whose task or page they can no longer read. */
-    list: makeFunctionReference<"query", { includeDone?: boolean | null, }, Array<NoticeView>>("query", "notices:list"),
+    /**
+     * The caller's notices, newest first, leaving out any whose task or page they can no longer read.
+     * `includeUnblocked`: also "unblocked" ones. Older apps don't pass it, and would show them as page mentions.
+     */
+    list: makeFunctionReference<"query", { includeDone?: boolean | null, includeUnblocked?: boolean | null, }, Array<NoticeView>>("query", "notices:list"),
   },
   pages: {
     /** A new page at the end of its siblings. A subpage takes its parent's room; `room` only applies at the top. */
@@ -200,7 +203,6 @@ export const api = {
     /** Adds (`on`) or removes an assignee. */
     assign: makeFunctionReference<"mutation", { task: Id<"tasks">, user: Id<"_users">, on: boolean, }, null>("mutation", "tasks:assign"),
     /**
-     * Resolves a key's number (`FW-12` → 12) in a space, for links and routes.
      * Chips for the tasks a page shows, in one subscription: unreadable ones come back as "Private task", and
      * ids that don't exist are left out. At most 200.
      */
@@ -209,12 +211,19 @@ export const api = {
     column: makeFunctionReference<"query", { board: Id<"boards">, status: Id<"task_statuses">, }, ColumnCards>("query", "tasks:column"),
     create: makeFunctionReference<"mutation", { board: Id<"boards">, title: string, status?: Id<"task_statuses"> | null, assignees?: Array<Id<"_users">> | null, priority?: Priority | null, due?: number | null, labels?: Array<string> | null, parent?: Id<"tasks"> | null, sourceMessage?: Id<"messages"> | null, }, Created>("mutation", "tasks:create"),
     /**
+     * Makes `task` wait for `blocker` (`on`), or not any more. Both are in one space, and no chain of
+     * dependencies may lead back to where it started. Needs `EDIT_WORK` on `task`; adding also needs to read
+     * `blocker`, while removing doesn't, so a task never stays stuck on something its editors can't open.
+     */
+    depend: makeFunctionReference<"mutation", { task: Id<"tasks">, blocker: Id<"tasks">, on: boolean, }, null>("mutation", "tasks:depend"),
+    /**
      * The task's description page, created on first use, for the editor to open over `/live`. Writing a
      * description needs `EDIT_WORK`; reading one goes through the page, with the task's access.
      */
     description: makeFunctionReference<"mutation", { task: Id<"tasks">, }, Id<"pages">>("mutation", "tasks:description"),
     /** The task's discussion room, created on first use. Commenting needs `SEND` in the space. */
     discussion: makeFunctionReference<"mutation", { task: Id<"tasks">, }, Id<"rooms">>("mutation", "tasks:discussion"),
+    /** Resolves a key's number (`FW-12` → 12) in a space, for links and routes. */
     find: makeFunctionReference<"query", { space: Id<"spaces">, number: number, }, Id<"tasks"> | null>("query", "tasks:find"),
     get: makeFunctionReference<"query", { task: Id<"tasks">, }, TaskDetail>("query", "tasks:get"),
     /** Open tasks assigned to me, across spaces. */

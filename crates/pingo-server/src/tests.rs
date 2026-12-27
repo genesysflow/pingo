@@ -2378,6 +2378,8 @@ mod github;
 mod imports;
 #[path = "notices_tests.rs"]
 mod notices;
+#[path = "task_deps_tests.rs"]
+mod task_deps;
 #[path = "work_tests.rs"]
 mod work;
 

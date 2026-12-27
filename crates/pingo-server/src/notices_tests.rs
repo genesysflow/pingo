@@ -44,7 +44,7 @@ async fn create(
 }
 async fn feed(f: &Fixture, who: Id<User>) -> Vec<(NoticeKind, String)> {
     f.t.as_user(who)
-        .query::<notices::list>((None,))
+        .query::<notices::list>((None, Some(true)))
         .await
         .unwrap()
         .into_iter()
@@ -72,7 +72,7 @@ async fn assignments_notify_once_skip_yourself_and_withdraw_when_undone() {
     // Bob hears about it from Ann; Ann assigned herself, so she doesn't.
     let items =
         f.t.as_user(f.bob)
-            .query::<notices::list>((None,))
+            .query::<notices::list>((None, Some(true)))
             .await
             .unwrap();
     assert_eq!(items.len(), 1);
@@ -99,7 +99,7 @@ async fn assignments_notify_once_skip_yourself_and_withdraw_when_undone() {
     // Done clears the badge and the default list; `includeDone` still shows it, and undo brings it back.
     let id =
         f.t.as_user(f.bob)
-            .query::<notices::list>((None,))
+            .query::<notices::list>((None, Some(true)))
             .await
             .unwrap()[0]
             .id;
@@ -111,7 +111,7 @@ async fn assignments_notify_once_skip_yourself_and_withdraw_when_undone() {
     assert!(feed(&f, f.bob).await.is_empty());
     let all =
         f.t.as_user(f.bob)
-            .query::<notices::list>((Some(true),))
+            .query::<notices::list>((Some(true), Some(true)))
             .await
             .unwrap();
     assert!(all.len() == 1 && all[0].done);
@@ -192,7 +192,7 @@ async fn due_soon_fires_a_day_before_for_current_assignees_and_follows_date_chan
     );
     let item =
         f.t.as_user(f.bob)
-            .query::<notices::list>((None,))
+            .query::<notices::list>((None, Some(true)))
             .await
             .unwrap()
             .remove(0);
@@ -273,7 +273,7 @@ async fn a_new_mention_in_a_page_notifies_readers_once() {
     flush(&f, plan, vec![bob.clone(), format!("u:{}", f.ann)], f.ann).await;
     let items =
         f.t.as_user(f.bob)
-            .query::<notices::list>((None,))
+            .query::<notices::list>((None, Some(true)))
             .await
             .unwrap();
     assert_eq!(items.len(), 1);

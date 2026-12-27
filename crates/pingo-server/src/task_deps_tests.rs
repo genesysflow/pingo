@@ -1,0 +1,338 @@
+//! Dependencies between tasks and subtasks: the counts on cards, loops, access, and "unblocked" notices.
+use super::*;
+use crate::boards::{self, BoardInfo};
+use crate::notices::{self, NoticeKind};
+use crate::refs::TaskLink;
+use crate::tasks::{self, Task, TaskDetail, TaskProgress};
+
+struct Work {
+    f: Fixture,
+    b: BoardInfo,
+}
+impl Work {
+    async fn new() -> Self {
+        let f = fixture().await;
+        let b = Self::board(&f, None).await;
+        Self { f, b }
+    }
+    async fn board(f: &Fixture, room: Option<Id<Room>>) -> BoardInfo {
+        let ann = f.t.as_user(f.ann);
+        let id = ann
+            .mutation::<boards::create>((f.space, "Work".into(), None, room))
+            .await
+            .unwrap();
+        ann.query::<boards::get>((id,)).await.unwrap()
+    }
+    async fn add(&self, b: &BoardInfo, title: &str, parent: Option<Id<Task>>) -> Id<Task> {
+        self.f
+            .t
+            .as_user(self.f.ann)
+            .mutation::<tasks::create>((
+                b.board.id,
+                title.into(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                parent,
+                None,
+            ))
+            .await
+            .unwrap()
+            .id
+    }
+    async fn task(&self, title: &str) -> Id<Task> {
+        self.add(&self.b, title, None).await
+    }
+    async fn depend(&self, task: Id<Task>, blocker: Id<Task>, on: bool) -> Result<()> {
+        self.f
+            .t
+            .as_user(self.f.ann)
+            .mutation::<tasks::depend>((task, blocker, on))
+            .await
+    }
+    async fn move_to(&self, task: Id<Task>, column: usize) {
+        self.f
+            .t
+            .as_user(self.f.ann)
+            .mutation::<tasks::moveTask>((task, self.b.columns[column].id, None, None))
+            .await
+            .unwrap();
+    }
+    async fn get(&self, who: Id<User>, task: Id<Task>) -> TaskDetail {
+        self.f
+            .t
+            .as_user(who)
+            .query::<tasks::get>((task,))
+            .await
+            .unwrap()
+    }
+    async fn blockers(&self, task: Id<Task>) -> Option<u32> {
+        self.get(self.f.ann, task).await.card.blockers
+    }
+    async fn progress(&self, task: Id<Task>) -> Option<(u32, u32)> {
+        let p = self.get(self.f.ann, task).await.card.progress;
+        p.map(|TaskProgress { done, total }| (done, total))
+    }
+    /// Bob's "unblocked" items.
+    async fn unblocked(&self) -> usize {
+        self.f
+            .t
+            .as_user(self.f.bob)
+            .query::<notices::list>((None, Some(true)))
+            .await
+            .unwrap()
+            .iter()
+            .filter(|n| n.kind == NoticeKind::Unblocked)
+            .count()
+    }
+}
+const TODO: usize = 0;
+const DONE: usize = 2;
+
+#[tokio::test]
+async fn a_task_is_blocked_until_everything_it_waits_for_closes() {
+    let w = Work::new().await;
+    let (ship, build, review) = (
+        w.task("Ship").await,
+        w.task("Build").await,
+        w.task("Review").await,
+    );
+    w.depend(ship, build, true).await.unwrap();
+    w.depend(ship, review, true).await.unwrap();
+    // Adding it again changes nothing.
+    w.depend(ship, review, true).await.unwrap();
+    assert_eq!(w.blockers(ship).await, Some(2));
+    let d = w.get(w.f.bob, ship).await;
+    let titles = |l: &Option<Vec<TaskLink>>| -> Vec<String> {
+        l.as_ref()
+            .unwrap()
+            .iter()
+            .map(|l| l.title.clone().unwrap())
+            .collect()
+    };
+    assert_eq!(titles(&d.blocked_by), ["Build", "Review"]);
+    assert_eq!(titles(&w.get(w.f.bob, build).await.blocks), ["Ship"]);
+    // The board's cards carry the count too.
+    let column =
+        w.f.t
+            .as_user(w.f.bob)
+            .query::<tasks::column>((w.b.board.id, w.b.columns[TODO].id))
+            .await
+            .unwrap();
+    assert_eq!(column.cards[0].blockers, Some(2));
+    assert_eq!(column.cards[1].blockers, None);
+
+    w.move_to(build, DONE).await;
+    assert_eq!(w.blockers(ship).await, Some(1));
+    // Reopening, archiving and restoring count as well.
+    w.move_to(build, TODO).await;
+    assert_eq!(w.blockers(ship).await, Some(2));
+    let ann = w.f.t.as_user(w.f.ann);
+    ann.mutation::<tasks::archive>((build,)).await.unwrap();
+    assert_eq!(w.blockers(ship).await, Some(1));
+    assert_eq!(titles(&w.get(w.f.ann, ship).await.blocked_by), ["Review"]);
+    ann.mutation::<tasks::restore>((build,)).await.unwrap();
+    assert_eq!(w.blockers(ship).await, Some(2));
+    // So does a bulk move.
+    ann.mutation::<tasks::moveMany>((
+        vec![build, review],
+        Some(w.b.columns[DONE].id),
+        None,
+        None,
+        None,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(w.blockers(ship).await, None);
+    // Closed blockers stay listed; removing one from a task that isn't blocked is fine.
+    w.depend(ship, build, false).await.unwrap();
+    assert_eq!(titles(&w.get(w.f.ann, ship).await.blocked_by), ["Review"]);
+    // A blocked task can still be moved: the block is shown, not enforced.
+    w.move_to(review, TODO).await;
+    assert_eq!(w.blockers(ship).await, Some(1));
+    w.move_to(ship, DONE).await;
+}
+
+#[tokio::test]
+async fn moving_a_blocker_to_a_board_that_closes_or_reopens_it_counts() {
+    let w = Work::new().await;
+    let (ship, build) = (w.task("Ship").await, w.task("Build").await);
+    w.depend(ship, build, true).await.unwrap();
+    let ann = w.f.t.as_user(w.f.ann);
+    // A board whose only "To do" is a closed column: moving there by name closes the task.
+    let other = Work::board(&w.f, None).await;
+    ann.mutation::<boards::updateColumn>((
+        other.columns[TODO].id,
+        Some("Later".into()),
+        None,
+        None,
+        None,
+    ))
+    .await
+    .unwrap();
+    ann.mutation::<boards::updateColumn>((
+        other.columns[DONE].id,
+        Some("To do".into()),
+        None,
+        None,
+        None,
+    ))
+    .await
+    .unwrap();
+    ann.mutation::<tasks::moveToBoard>((build, other.board.id))
+        .await
+        .unwrap();
+    assert_eq!(w.blockers(ship).await, None);
+    ann.mutation::<tasks::moveToBoard>((build, w.b.board.id))
+        .await
+        .unwrap();
+    assert_eq!(w.blockers(ship).await, Some(1));
+}
+
+#[tokio::test]
+async fn dependencies_never_loop_or_leave_the_space() {
+    let w = Work::new().await;
+    let (a, b, c) = (w.task("A").await, w.task("B").await, w.task("C").await);
+    assert_eq!(code(w.depend(a, a, true).await.unwrap_err()), "loop");
+    w.depend(a, b, true).await.unwrap();
+    assert_eq!(code(w.depend(b, a, true).await.unwrap_err()), "loop");
+    w.depend(b, c, true).await.unwrap();
+    assert_eq!(code(w.depend(c, a, true).await.unwrap_err()), "loop");
+    // A diamond isn't a loop.
+    w.depend(a, c, true).await.unwrap();
+    // Once the chain is cut, the other direction works.
+    w.depend(a, b, false).await.unwrap();
+    w.depend(a, c, false).await.unwrap();
+    w.depend(c, a, true).await.unwrap();
+
+    let ann = w.f.t.as_user(w.f.ann);
+    let space = ann
+        .mutation::<spaces::create>(("Elsewhere".into(), None))
+        .await
+        .unwrap();
+    let board = ann
+        .mutation::<boards::create>((space, "Other".into(), None, None))
+        .await
+        .unwrap();
+    let there = ann.query::<boards::get>((board,)).await.unwrap();
+    let far = w.add(&there, "Far", None).await;
+    assert_eq!(code(w.depend(a, far, true).await.unwrap_err()), "not_found");
+    // Eve isn't in the space.
+    let err =
+        w.f.t
+            .as_user(w.f.eve)
+            .mutation::<tasks::depend>((b, a, true))
+            .await
+            .unwrap_err();
+    assert_eq!(code(err), "forbidden");
+}
+
+#[tokio::test]
+async fn a_blocker_on_a_private_board_shows_no_details_but_can_be_removed() {
+    let w = Work::new().await;
+    let secret_room =
+        w.f.t
+            .as_user(w.f.ann)
+            .mutation::<rooms::create>((w.f.space, "secret".into(), None, RoomKind::Chat, true))
+            .await
+            .unwrap();
+    let secret = Work::board(&w.f, Some(secret_room)).await;
+    let hidden = w.add(&secret, "Hush", None).await;
+    let ship = w.task("Ship").await;
+    let bob = w.f.t.as_user(w.f.bob);
+    // Bob can't point at what he can't read.
+    let err = bob
+        .mutation::<tasks::depend>((ship, hidden, true))
+        .await
+        .unwrap_err();
+    assert_eq!(code(err), "forbidden");
+    w.depend(ship, hidden, true).await.unwrap();
+    let d = w.get(w.f.bob, ship).await;
+    let link = &d.blocked_by.as_ref().unwrap()[0];
+    assert!(link.private && link.title.is_none() && link.key.is_none());
+    assert_eq!(d.card.blockers, Some(1));
+    // Neither does the history name it.
+    assert!(!serde_json::to_string(&d).unwrap().contains("Hush"));
+    bob.mutation::<tasks::depend>((ship, hidden, false))
+        .await
+        .unwrap();
+    assert_eq!(w.blockers(ship).await, None);
+}
+
+#[tokio::test]
+async fn assignees_hear_when_the_last_blocker_closes() {
+    let w = Work::new().await;
+    let (ship, build, review) = (
+        w.task("Ship").await,
+        w.task("Build").await,
+        w.task("Review").await,
+    );
+    let ann = w.f.t.as_user(w.f.ann);
+    ann.mutation::<tasks::assign>((ship, w.f.bob, true))
+        .await
+        .unwrap();
+    w.depend(ship, build, true).await.unwrap();
+    w.depend(ship, review, true).await.unwrap();
+    w.move_to(build, DONE).await;
+    assert_eq!(w.unblocked().await, 0, "one is still open");
+    w.move_to(review, DONE).await;
+    assert_eq!(w.unblocked().await, 1);
+    // Apps that don't know the kind don't get it.
+    let old =
+        w.f.t
+            .as_user(w.f.bob)
+            .query::<notices::list>((None, None))
+            .await
+            .unwrap();
+    assert!(old.iter().all(|n| n.kind != NoticeKind::Unblocked));
+    // Blocked again before Bob looked: the news no longer holds.
+    w.move_to(review, TODO).await;
+    assert_eq!(w.unblocked().await, 0);
+    // Dropping the dependency is an edit, not news; closing your own blocker isn't either.
+    w.depend(ship, review, false).await.unwrap();
+    assert_eq!(w.unblocked().await, 0);
+    w.depend(ship, review, true).await.unwrap();
+    w.f.t
+        .as_user(w.f.bob)
+        .mutation::<tasks::moveTask>((review, w.b.columns[DONE].id, None, None))
+        .await
+        .unwrap();
+    assert_eq!(w.unblocked().await, 0);
+    // Nor is a closed task coming unblocked.
+    w.move_to(review, TODO).await;
+    w.move_to(ship, DONE).await;
+    w.move_to(review, DONE).await;
+    assert_eq!(w.unblocked().await, 0);
+}
+
+#[tokio::test]
+async fn parents_count_their_subtasks() {
+    let w = Work::new().await;
+    let launch = w.task("Launch").await;
+    assert_eq!(w.progress(launch).await, None);
+    let post = w.add(&w.b, "Post", Some(launch)).await;
+    let video = w.add(&w.b, "Video", Some(launch)).await;
+    assert_eq!(w.progress(launch).await, Some((0, 2)));
+    w.move_to(post, DONE).await;
+    assert_eq!(w.progress(launch).await, Some((1, 2)));
+    let d = w.get(w.f.bob, launch).await;
+    let titles: Vec<_> = d
+        .subtasks
+        .unwrap()
+        .into_iter()
+        .map(|l| l.title.unwrap())
+        .collect();
+    assert_eq!(titles, ["Post", "Video"]);
+    let d = w.get(w.f.bob, post).await;
+    assert_eq!(d.card.parent, Some(launch));
+    assert_eq!(d.parent_task.unwrap().title.as_deref(), Some("Launch"));
+    let ann = w.f.t.as_user(w.f.ann);
+    ann.mutation::<tasks::archive>((video,)).await.unwrap();
+    assert_eq!(w.progress(launch).await, Some((1, 1)));
+    ann.mutation::<tasks::archive>((post,)).await.unwrap();
+    assert_eq!(w.progress(launch).await, None);
+    ann.mutation::<tasks::restore>((video,)).await.unwrap();
+    assert_eq!(w.progress(launch).await, Some((0, 1)));
+}

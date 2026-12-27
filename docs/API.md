@@ -15,7 +15,7 @@ Every function requires a signed-in user unless noted, and that user must be adm
 
 `spaces`, `space_members`, `roles`, `rooms`, `messages`, `reactions`, `read_states`, `typing`, `presence`,
 `voice_states`, `mentions`, `invites`, `profiles`, and for work: `boards`, `task_statuses`
-(board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_events`, `task_views`, `refs`,
+(board columns), `task_settings`, `task_counters`, `tasks`, `task_assignees`, `task_deps`, `task_events`, `task_views`, `refs`,
 and for docs: `pages` (the tree only), `page_snapshots`, `page_updates`, `page_text` (content, never read by a
 subscription except search), and `notices` (inbox items that aren't messages). GitHub: `github_installs`, `github_pending`, `github_settings`, `task_prs`, `github_heads`, `board_github`.
 
@@ -59,7 +59,7 @@ TaskLink       { task, created: boolean, private: boolean /* unreadable: no key/
 PageLink       { page, private: boolean /* unreadable: no title/icon */, title?, icon? }
 InboxItem      { _id, kind: "mention" | "reply" | "dm", message: MessageView, room: { _id, name, kind },
                  space?: { _id, name }, task?: { _id, key, title } /* comments on a task */, done: boolean }
-NoticeView     { _id, kind: "assigned" | "dueSoon" | "mentionedInPage", actor?: { user, name, color, avatarUrl? },
+NoticeView     { _id, kind: "assigned" | "dueSoon" | "mentionedInPage" | "unblocked", actor?: { user, name, color, avatarUrl? },
                  space: { _id, name }, task?: { _id, key, title }, due?, page?: { _id, title, icon?, task? },
                  at /* when it last happened */, done: boolean }
 TypingUser     { user, name }
@@ -74,7 +74,9 @@ PageHit        { page: PageSummary, snippet /* start of the body text */ }
 LiveTicket     { token /* 60 s, for /live/<page>?token= */, canWrite }
 TaskCard       { _id, key /* "FW-12" */, number, board, status, rank, title, priority, due?, labels: string[],
                  assignees: Id<"_users">[], doneAt?, comments: number /* discussion messages; set by
-                 tasks.column and tasks.get, 0 elsewhere */, github?: TaskGithub }
+                 tasks.column and tasks.get, 0 elsewhere */, github?: TaskGithub,
+                 blockers?: number /* open tasks it waits for */, progress?: { done, total } /* its subtasks */,
+                 parent?: Id<"tasks"> /* it's a subtask of */ }
 TaskGithub     { prs: number, state: PrState /* any open, else draft, else merged, else closed */,
                  env? /* furthest environment a merged PR reached: by the space's order */ }
 PrState        "open" | "draft" | "merged" | "closed"
@@ -87,9 +89,13 @@ InstallChoice  { installation: number, account }
 BoardGithubView { auto, review?: Id<"task_statuses">, done?: Id<"task_statuses">, connected, canManage }
 ColumnCards    { status, cards: TaskCard[] /* ≤ 200, rank order */, count /* all open cards in the column */ }
 TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusName, category, createdBy, createdAt,
-                 sourceMessage?, parent?, archived, canEdit, discussion?: Id<"rooms">, page?: Id<"pages"> /* description */,
+                 sourceMessage?, archived, canEdit, discussion?: Id<"rooms">, page?: Id<"pages"> /* description */,
                  events: { actor? /* absent: GitHub did it */, kind, detail, at }[] /* newest 20; GitHub adds kinds
-                 "pr", "prMerged" (detail "owner/repo#n"), "env", "envGone" (detail: the environment) */ }
+                 "pr", "prMerged" (detail "owner/repo#n"), "env", "envGone" (detail: the environment);
+                 "blockedBy", "unblockedBy" carry the other task's id, never its key */,
+                 blockedBy?: TaskLink[], blocks?: TaskLink[], subtasks?: TaskLink[], parentTask?: TaskLink
+                 /* archived tasks left out, unreadable ones private; the three lists are absent on servers from
+                 before them, and clients hide those sections then */ }
 TaskReference  { message: MessageView, room: { _id, name, kind }, created: boolean }
 ViewInfo       { _id, board, name, shared: boolean, layout: "board" | "list", group: "status" | "assignee" | "priority",
                  mine: boolean /* assigned to the viewer */, assignee?, priorities: Priority[] /* any of; [] = any */,
@@ -142,7 +148,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | inbox | `markRead` | mutation | `messages: Id<"messages">[]` | – (max 100; completes only the caller's inbox items for these readable messages; skips no-op writes; clients acknowledge visible messages in chat/thread views, not inbox previews or hidden tabs) |
 | inbox | `markAllDone` | mutation | – | – |
 | inbox | `feedCount` | query | – | `number` (pending mentions plus pending notices: the badge for clients that show notices; `count` stays mentions-only) |
-| notices | `list` | query | `includeDone?` | `NoticeView[]` (≤ 100, newest first; items whose task or page the caller can't read, or whose task is archived, are left out. `assigned`: someone else assigned you, withdrawn if undone before you saw it. `dueSoon`: 24 h before `due`, at once if it's less than a day away, to whoever is assigned then; never for a closed, archived or past-due task. One pending item per kind and subject; a repeat moves it to the top) |
+| notices | `list` | query | `includeDone?, includeUnblocked?` | `NoticeView[]` (≤ 100, newest first; items whose task or page the caller can't read, or whose task is archived, are left out. `assigned`: someone else assigned you, withdrawn if undone before you saw it. `dueSoon`: 24 h before `due`, at once if it's less than a day away, to whoever is assigned then; never for a closed, archived or past-due task. `unblocked`: someone else, or GitHub, closed or archived the last open task yours waited for; withdrawn if it's blocked again before you saw it; only with `includeUnblocked`, which older apps don't send, though the badge counts it. One pending item per kind and subject; a repeat moves it to the top) |
 | notices | `done` | mutation | `notice, done?` | `null` (the caller's own; `done: false` undoes) |
 | notices | `doneAll` | mutation | – | `null` (up to 500 pending) |
 | voice | `join` | mutation | `room` | `{ token, url: "/rtc", iceServers: { urls: string[], username: string, credential: string }[], iceExpiresAt: number \| null }` – signs a `pingo_proto::MediaClaims` token (60 s) with env `PINGO_MEDIA_SECRET`; capabilities from perms. Optional coturn REST credentials last one hour; `iceExpiresAt` is Unix milliseconds. TURN disabled: `[]` and `null`. |
@@ -163,12 +169,13 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | tasks | `find` | query | `space, number` | `Id<"tasks"> \| null` (resolves `FW-12` links; null if unreadable) |
 | tasks | `mine` | query | – | `TaskHit[]` (open tasks assigned to me, all spaces, ≤ 200) |
 | tasks | `search` | query | `space, text` | `TaskHit[]` (exact key or number first, then title FTS; ≤ 20) |
-| tasks | `create` | mutation | `board, title, status?, assignees?, priority?, due?, labels?, parent?, sourceMessage?` | `{ id, key }` (EDIT_WORK; lands in `status` or the intake; open columns append, closed ones prepend; rate-limited) |
+| tasks | `create` | mutation | `board, title, status?, assignees?, priority?, due?, labels?, parent?, sourceMessage?` | `{ id, key }` (EDIT_WORK; lands in `status` or the intake; open columns append, closed ones prepend; rate-limited; ≤ 100 subtasks per `parent`) |
 | tasks | `update` | mutation | `task, title?, priority?, due?, clearDue?, labels?` | – (EDIT_WORK; skips no-op writes) |
 | tasks | `moveTask` | mutation | `task, status, before?, after?` | new rank (EDIT_WORK; `before`/`after` = neighbours' ranks in the mover's view; `stale_rank` if out of order; neither = the column's edge: the top of a closed column, the bottom of an open one) |
 | tasks | `moveToBoard` | mutation | `task, board` | – (same space; keeps the key; same-named column, else the intake for to-do work, else the same category) |
 | tasks | `moveMany` | mutation | `tasks: Id<"tasks">[], status?, priority?, assignee?, archived?` | `null` (multi-select; EDIT_WORK on each; ≤ 100 tasks, all on one board, else `too_large` / `not_found`; a column move puts them at its edge in board order and skips tasks already there; `assignee` adds that person) |
 | tasks | `assign` | mutation | `task, user, on` | – (assignees must be space members; ≤ 10) |
+| tasks | `depend` | mutation | `task, blocker, on` | – (`task` waits for `blocker`, or no longer does. EDIT_WORK on `task`; adding also needs VIEW on `blocker`. Same space; `loop` if they'd wait for each other through any chain; ≤ 30 each way. The block is shown on cards, not enforced: moves always work) |
 | tasks | `archive` / `restore` | mutation | `task` | – (soft delete, for undo) |
 | tasks | `description` | mutation | `task` | `Id<"pages">` (the task's description page, created on first call; EDIT_WORK, `archived` for an archived task. It's edited over `/live` like any page, never shows in `pages.tree`, carries the task's title (renames follow), and is readable exactly as the task is, wherever its board moves. Tree operations on it (`update`, `moveTo`, `setRoom`, `remove`, `restore`, `create` under it, `imports.content`) are `task_description`) |
 | tasks | `discussion` | mutation | `task` | `Id<"rooms">` (the task's comment room, created on first call; needs SEND. Comments notify the task's creator and assignees as `reply` items) |
