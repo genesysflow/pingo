@@ -1401,8 +1401,9 @@
   .page-cover:hover .cover-actions {
     opacity: 1;
   }
+  /* Grows with the pane so big screens aren't mostly margin; the cap keeps lines readable. */
   .page-column {
-    max-width: 760px;
+    max-width: clamp(760px, 80cqi, 1200px);
     margin: 0 auto;
     padding: 30px 64px 120px;
   }
