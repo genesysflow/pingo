@@ -736,7 +736,7 @@ export class WorkMock {
         const all = this.cards(a.board as string, a.status as string);
         return {
           status: a.status as string,
-          cards: all.slice(0, 200).map((t) => this.card(t)),
+          cards: all.slice(0, Math.min((a.limit as number) ?? 200, 1000)).map((t) => this.card(t)),
           count: all.length,
         } satisfies ColumnCards;
       }

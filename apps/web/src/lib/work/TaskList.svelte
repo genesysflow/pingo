@@ -6,6 +6,7 @@
   import Icon from '../components/Icon.svelte';
   import type { ColumnInfo, Member, TaskCard, ViewGroup } from '../data';
   import { workUi } from './ui.svelte';
+  import LoadMore from './LoadMore.svelte';
   import { groupCards, overdue, shortDate } from './views';
 
   let {
@@ -15,6 +16,10 @@
     selected,
     canEdit,
     setStatus,
+    loaded,
+    total,
+    complete,
+    more,
   }: {
     columns: (ColumnInfo & { cards: TaskCard[] })[];
     group: ViewGroup;
@@ -22,9 +27,29 @@
     selected: SvelteSet<string>;
     canEdit: boolean;
     setStatus: (t: TaskCard, status: string) => void;
+    /** Cards the board has, out of all of them; `more` asks for the next step. */
+    loaded: number;
+    total: number;
+    /** No more cards will come, even if `total` says there are more. */
+    complete: boolean;
+    more: () => void;
   } = $props();
-  const person = (user: string) => members.find((m) => m.user === user);
+  const people = $derived(new Map(members.map((m) => [m.user, m])));
+  const person = (user: string) => people.get(user);
   const groups = $derived(groupCards(columns, group, (u) => person(u)?.name ?? 'Someone'));
+  /** Rows drawn: a screenful or two at first, more as the end comes near, so opening a long list is quick. */
+  const ROWS = 100;
+  let drawn = $state(ROWS);
+  const rows = $derived(groups.reduce((n, g) => n + g.cards.length, 0));
+  const shown = $derived.by(() => {
+    let left = drawn;
+    return groups.flatMap((g) => {
+      if (left <= 0) return [];
+      const cards = g.cards.slice(0, left);
+      left -= cards.length;
+      return [{ ...g, cards, count: g.cards.length }];
+    });
+  });
   const column = (id: string) => columns.find((c) => c._id === id);
   function toggle(id: string) {
     if (selected.has(id)) selected.delete(id);
@@ -32,9 +57,9 @@
   }
 </script>
 
-<div class="task-list">
-  {#each groups as g (g.key)}<section aria-label={g.name}>
-      <h3>{g.name} <span class="muted">{g.cards.length}</span></h3>
+<div class="task-list" data-scroller>
+  {#each shown as g (g.key)}<section aria-label={g.name}>
+      <h3>{g.name} <span class="muted">{g.count}</span></h3>
       {#each g.cards as t (t._id)}{@const col = column(t.status)}{@const done =
           col?.category === 'done' || col?.category === 'canceled'}
         <div
@@ -94,7 +119,12 @@
                 />{/if}{/each}</span
           >
         </div>{/each}
-    </section>{:else}<p class="muted empty">No tasks match this view.</p>{/each}
+    </section>{:else}{#if complete}<p class="muted empty">No tasks match this view.</p>{/if}{/each}
+  {#if rows > drawn || total > loaded}<LoadMore
+      step={`${drawn} ${loaded}`}
+      more={() => (rows > drawn ? (drawn += ROWS) : more())}
+      >{#if total > loaded}{loaded} of {total} loaded{/if}</LoadMore
+    >{/if}
 </div>
 
 <style>
@@ -115,6 +145,9 @@
     padding: 0 8px;
   }
   .row {
+    /* Off screen, a row costs no layout or paint. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 38px;
     display: flex;
     align-items: center;
     gap: 10px;

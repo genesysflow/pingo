@@ -154,7 +154,7 @@ export const api = {
     removeColumn: m<{ status: string }, null>('boards:removeColumn'),
   },
   tasks: {
-    column: q<{ board: string; status: string }, ColumnCards>('tasks:column'),
+    column: q<{ board: string; status: string; limit?: number }, ColumnCards>('tasks:column'),
     get: q<{ task: string }, TaskDetail>('tasks:get'),
     find: q<{ space: string; number: number }, string | null>('tasks:find'),
     mine: q<Empty, TaskHit[]>('tasks:mine'),
