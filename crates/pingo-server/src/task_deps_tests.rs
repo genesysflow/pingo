@@ -496,3 +496,61 @@ async fn restoring_a_subtask_keeps_to_the_limit() {
         .unwrap();
     assert_eq!(w.progress(parent).await, Some((0, 100)));
 }
+
+/// As a parent was stored before cards counted subtasks.
+#[internal_mutation]
+async fn forget_progress(ctx: &MutationCtx, task: Id<Task>) -> Result<()> {
+    ctx.db.patch(task, json!({ "progress": null })).await
+}
+
+#[tokio::test]
+async fn the_migration_counts_subtasks_made_before_there_was_a_count() {
+    let w = Work::new().await;
+    let parent = w.task("Parent").await;
+    let done = w.add(&w.b, "Done", Some(parent)).await;
+    w.add(&w.b, "Open", Some(parent)).await;
+    w.move_to(done, DONE).await;
+    w.f.t.mutation::<forget_progress>((parent,)).await.unwrap();
+    assert_eq!(w.progress(parent).await, None);
+    let report =
+        w.f.t
+            .app()
+            .run_migration::<crate::migrations::task_progress>(rxferrix::migrations::RunOptions {
+                restart: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    assert_eq!(report.changed, 1, "{report:?}");
+    assert_eq!(w.progress(parent).await, Some((1, 2)));
+}
+
+#[tokio::test]
+async fn archived_tasks_make_room_for_new_dependencies() {
+    let w = Work::new().await;
+    let ann = w.f.t.as_user(w.f.ann);
+    let ship = w.task("Ship").await;
+    let others = many(&w, 31, None).await;
+    for b in &others[..30] {
+        w.depend(ship, *b, true).await.unwrap();
+    }
+    assert_eq!(
+        code(w.depend(ship, others[30], true).await.unwrap_err()),
+        "too_large"
+    );
+    for b in &others[..2] {
+        ann.mutation::<tasks::archive>((*b,)).await.unwrap();
+    }
+    w.depend(ship, others[30], true).await.unwrap();
+    assert_eq!(w.blockers(ship).await, Some(29));
+    // The other way round: a task holding up 30, one of them archived.
+    let held = many(&w, 31, None).await;
+    for t in &held[..30] {
+        w.depend(*t, ship, true).await.unwrap();
+    }
+    ann.mutation::<tasks::archive>((held[0],)).await.unwrap();
+    w.depend(held[30], ship, true).await.unwrap();
+    ann.mutation::<tasks::restore>((held[0],)).await.unwrap();
+    assert_eq!(w.blockers(held[0]).await, None);
+    assert_eq!(w.blockers(held[30]).await, Some(1));
+}

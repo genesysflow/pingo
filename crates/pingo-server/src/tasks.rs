@@ -601,12 +601,16 @@ async fn sync_blockers(ctx: &MutationCtx, task: Id<Task>) -> Result<u32> {
     Ok(open)
 }
 
-async fn sync_progress(ctx: &MutationCtx, parent: Id<Task>) -> Result<()> {
-    let all = children(&ctx.db, parent).await?;
-    let progress = (!all.is_empty()).then(|| TaskProgress {
+pub(crate) async fn count_progress(db: &QueryDb, parent: Id<Task>) -> Result<Option<TaskProgress>> {
+    let all = children(db, parent).await?;
+    Ok((!all.is_empty()).then(|| TaskProgress {
         done: all.iter().filter(|t| !is_open(t)).count() as u32,
         total: all.len() as u32,
-    });
+    }))
+}
+
+async fn sync_progress(ctx: &MutationCtx, parent: Id<Task>) -> Result<()> {
+    let progress = count_progress(&ctx.db, parent).await?;
     if let Some(t) = ctx.db.get(parent).await?
         && t.progress != progress
     {
@@ -615,6 +619,28 @@ async fn sync_progress(ctx: &MutationCtx, parent: Id<Task>) -> Result<()> {
             .await?;
     }
     Ok(())
+}
+
+/// Whether one more fits next to `rows`, the dependencies on one side of a task. When they're at the limit, ones
+/// with an archived task give way: the panel doesn't list them, so nobody could remove them by hand.
+async fn make_room(ctx: &MutationCtx, rows: Vec<Doc<TaskDep>>, user: Id<User>) -> Result<bool> {
+    let mut left = rows.len();
+    if left < MAX_DEPS {
+        return Ok(true);
+    }
+    for d in rows {
+        let mut archived = false;
+        for id in [d.task, d.blocker] {
+            archived |= ctx.db.get(id).await?.is_none_or(|t| t.archived);
+        }
+        if archived {
+            ctx.db.delete(d.id).await?;
+            log(ctx, d.task, user, "unblockedBy", d.blocker.to_string()).await?;
+            sync_blockers(ctx, d.task).await?;
+            left -= 1;
+        }
+    }
+    Ok(left < MAX_DEPS)
 }
 
 /// Makes `task` wait for `blocker` (`on`), or not any more. Both are in one space, and no chain of
@@ -641,9 +667,9 @@ pub async fn depend(ctx: &MutationCtx, task: Id<Task>, blocker: Id<Task>, on: bo
             if t.archived || b.archived {
                 return Err(user_error("archived", "Restore the task first"));
             }
-            if blockers_of(&ctx.db, task).await?.len() >= MAX_DEPS
-                || waiting_for(&ctx.db, blocker).await?.len() >= MAX_DEPS
-            {
+            let full = !make_room(ctx, blockers_of(&ctx.db, task).await?, user).await?
+                || !make_room(ctx, waiting_for(&ctx.db, blocker).await?, user).await?;
+            if full {
                 return Err(user_error(
                     "too_large",
                     "A task can wait for, or hold up, at most 30 others",
