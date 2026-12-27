@@ -5,6 +5,7 @@ use crate::boards::{self, Board, Readable, StatusCategory, TaskStatus, require_b
 use crate::model::*;
 use crate::notices::{self, NoticeKind, Subject};
 use crate::rank::between;
+use crate::refs::{TaskLink, task_link};
 use rxferrix::QueryDb;
 use rxferrix::auth::User;
 use rxferrix::prelude::*;
@@ -68,6 +69,29 @@ pub struct Task {
     pub page: Option<Id<crate::pages::Page>>,
     /// Linked pull requests, summed up for the card (`github.rs` keeps it current).
     pub github: Option<crate::github::TaskGithub>,
+    /// Open tasks this one waits for; `None` = none. Kept here (`sync_blockers`) so a column doesn't read
+    /// every card's dependencies.
+    pub blockers: Option<u32>,
+    /// Its subtasks, summed up for the card (`sync_progress`); `None` = no subtasks.
+    pub progress: Option<TaskProgress>,
+}
+
+/// How many of a task's subtasks are closed. Archived ones don't count.
+#[object]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskProgress {
+    pub done: u32,
+    pub total: u32,
+}
+
+/// `task` can't start until `blocker` closes. Shown, not enforced: people know when a rule doesn't fit, and
+/// GitHub moves tasks on its own.
+#[table(name = "task_deps")]
+#[index(by_task = [task, blocker])]
+#[index(by_blocker = [blocker])]
+pub struct TaskDep {
+    pub task: Id<Task>,
+    pub blocker: Id<Task>,
 }
 
 /// Join table: `Vec` fields can't be indexed. Powers My work.
@@ -119,6 +143,18 @@ pub struct TaskCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub github: Option<crate::github::TaskGithub>,
+    /// Open tasks it waits for; absent when nothing holds it up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blockers: Option<u32>,
+    /// Absent without subtasks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<TaskProgress>,
+    /// The task this one is a subtask of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent: Option<Id<Task>>,
 }
 
 #[object]
@@ -160,9 +196,6 @@ pub struct TaskDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_message: Option<Id<Message>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub parent: Option<Id<Task>>,
     pub archived: bool,
     pub can_edit: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -174,6 +207,23 @@ pub struct TaskDetail {
     pub page: Option<Id<crate::pages::Page>>,
     /// Newest first, at most 20.
     pub events: Vec<TaskEventView>,
+    /// Tasks this one waits for, closed ones included; archived ones are left out of all three lists, and
+    /// ones on boards the reader can't open come back `private`. Optional because a desktop app may meet a
+    /// server from before them, and hides the sections then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked_by: Option<Vec<TaskLink>>,
+    /// Tasks waiting for this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocks: Option<Vec<TaskLink>>,
+    /// Oldest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subtasks: Option<Vec<TaskLink>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent_task: Option<TaskLink>,
 }
 
 /// A task in My work or search results: the card plus where it lives.
@@ -196,9 +246,17 @@ pub struct Created {
     pub key: String,
 }
 
-const COLUMN_TAKE: usize = 200;
+/// Cards a column query returns unless asked for more, and the most it ever does: the board asks for more as
+/// someone scrolls, so an update normally resends a short column.
+const COLUMN_TAKE: u32 = 200;
+const COLUMN_MAX: u32 = 1000;
 const MAX_LABELS: usize = 10;
 const MAX_ASSIGNEES: usize = 10;
+/// Tasks one task may wait for, and tasks that may wait for it: closing a task updates each of the latter.
+const MAX_DEPS: usize = 30;
+const MAX_SUBTASKS: usize = 100;
+/// Tasks the loop check visits before giving up.
+const MAX_CHAIN: usize = 1000;
 
 pub async fn prefix(db: &QueryDb, space: Id<Space>) -> Result<String> {
     Ok(settings(db, space)
@@ -258,6 +316,9 @@ fn card(t: &Doc<Task>, prefix: &str) -> TaskCard {
         done_at: t.done_at,
         comments: 0,
         github: t.github.clone(),
+        blockers: t.blockers,
+        progress: t.progress,
+        parent: t.parent,
     }
 }
 
@@ -441,13 +502,231 @@ async fn sync_open(ctx: &MutationCtx, task: Id<Task>, open: bool) -> Result<()> 
     Ok(())
 }
 
-/// The board's column for one open subscription: up to 200 cards in rank order, plus the full count.
+/// Neither closed nor archived: it still holds up whatever waits for it.
+fn is_open(t: &Task) -> bool {
+    !t.archived && t.done_at.is_none()
+}
+
+async fn blockers_of(db: &QueryDb, task: Id<Task>) -> Result<Vec<Doc<TaskDep>>> {
+    db.query::<TaskDep>()
+        .with_index(TaskDep::by_task, |q| q.eq(TaskDep::task, task))
+        .take(MAX_DEPS)
+        .await
+}
+async fn waiting_for(db: &QueryDb, blocker: Id<Task>) -> Result<Vec<Doc<TaskDep>>> {
+    db.query::<TaskDep>()
+        .with_index(TaskDep::by_blocker, |q| q.eq(TaskDep::blocker, blocker))
+        .take(MAX_DEPS)
+        .await
+}
+/// A task's subtasks, archived ones left out, oldest first.
+async fn children(db: &QueryDb, parent: Id<Task>) -> Result<Vec<Doc<Task>>> {
+    db.query::<Task>()
+        .with_index(Task::by_parent, |q| q.eq(Task::parent, Some(parent)))
+        .filter(|t| !t.archived)
+        .take(MAX_SUBTASKS)
+        .await
+}
+
+/// Chips for related tasks, as `user` may see them.
+async fn links(
+    db: &QueryDb,
+    user: Id<User>,
+    readable: &mut Readable,
+    ids: Vec<Id<Task>>,
+) -> Result<Vec<TaskLink>> {
+    let mut out = Vec::new();
+    for id in ids {
+        if let Some(t) = db.get(id).await?.filter(|t| !t.archived) {
+            out.push(task_link(db, user, readable, &t, false).await?);
+        }
+    }
+    Ok(out)
+}
+
+/// Call after `t` opened, closed, was archived or came back: updates the cards of the tasks that wait for it
+/// and of its parent. `actor` did it (`None`: an integration).
+async fn sync_related(ctx: &MutationCtx, t: &Doc<Task>, actor: Option<Id<User>>) -> Result<()> {
+    for d in waiting_for(&ctx.db, t.id).await? {
+        let was = ctx.db.get(d.task).await?;
+        let left = sync_blockers(ctx, d.task).await?;
+        if left == 0
+            && let Some(w) = was.filter(|w| is_open(w) && w.blockers.is_some())
+        {
+            for user in &w.assignees {
+                notices::notify(
+                    ctx,
+                    *user,
+                    NoticeKind::Unblocked,
+                    actor,
+                    w.space,
+                    Subject::Task(w.id),
+                )
+                .await?;
+            }
+        }
+    }
+    if let Some(parent) = t.parent {
+        sync_progress(ctx, parent).await?;
+    }
+    // Finished or put away, it no longer matters that it can start. This also covers a bulk move that closes
+    // a task right after its last blocker.
+    if let Some(now) = ctx.db.get(t.id).await?.filter(|t| !is_open(t)) {
+        for user in &now.assignees {
+            notices::withdraw(ctx, *user, NoticeKind::Unblocked, Subject::Task(t.id)).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Recounts what `task` waits for and returns the count. Being blocked again withdraws an unseen "unblocked".
+async fn sync_blockers(ctx: &MutationCtx, task: Id<Task>) -> Result<u32> {
+    let mut open = 0;
+    for d in blockers_of(&ctx.db, task).await? {
+        if ctx.db.get(d.blocker).await?.is_some_and(|b| is_open(&b)) {
+            open += 1;
+        }
+    }
+    let blockers = (open > 0).then_some(open);
+    if let Some(t) = ctx.db.get(task).await?
+        && t.blockers != blockers
+    {
+        ctx.db.patch(task, json!({ "blockers": blockers })).await?;
+        if t.blockers.is_none() {
+            for user in &t.assignees {
+                notices::withdraw(ctx, *user, NoticeKind::Unblocked, Subject::Task(task)).await?;
+            }
+        }
+    }
+    Ok(open)
+}
+
+pub(crate) async fn count_progress(db: &QueryDb, parent: Id<Task>) -> Result<Option<TaskProgress>> {
+    let all = children(db, parent).await?;
+    Ok((!all.is_empty()).then(|| TaskProgress {
+        done: all.iter().filter(|t| !is_open(t)).count() as u32,
+        total: all.len() as u32,
+    }))
+}
+
+async fn sync_progress(ctx: &MutationCtx, parent: Id<Task>) -> Result<()> {
+    let progress = count_progress(&ctx.db, parent).await?;
+    if let Some(t) = ctx.db.get(parent).await?
+        && t.progress != progress
+    {
+        ctx.db
+            .patch(parent, json!({ "progress": progress }))
+            .await?;
+    }
+    Ok(())
+}
+
+/// Whether one more fits next to `rows`, the dependencies on one side of a task. When they're at the limit, ones
+/// with an archived task give way: the panel doesn't list them, so nobody could remove them by hand.
+async fn make_room(ctx: &MutationCtx, rows: Vec<Doc<TaskDep>>, user: Id<User>) -> Result<bool> {
+    let mut left = rows.len();
+    if left < MAX_DEPS {
+        return Ok(true);
+    }
+    for d in rows {
+        let mut archived = false;
+        for id in [d.task, d.blocker] {
+            archived |= ctx.db.get(id).await?.is_none_or(|t| t.archived);
+        }
+        if archived {
+            ctx.db.delete(d.id).await?;
+            log(ctx, d.task, user, "unblockedBy", d.blocker.to_string()).await?;
+            sync_blockers(ctx, d.task).await?;
+            left -= 1;
+        }
+    }
+    Ok(left < MAX_DEPS)
+}
+
+/// Makes `task` wait for `blocker` (`on`), or not any more. Both are in one space, and no chain of
+/// dependencies may lead back to where it started. Needs `EDIT_WORK` on `task`; adding also needs to read
+/// `blocker`, while removing doesn't, so a task never stays stuck on something its editors can't open.
+#[mutation]
+pub async fn depend(ctx: &MutationCtx, task: Id<Task>, blocker: Id<Task>, on: bool) -> Result<()> {
+    let user = ctx.auth.require_user()?;
+    let (t, _, _) = require_task(&ctx.db, task, user, Perm::EDIT_WORK).await?;
+    let row = ctx
+        .db
+        .query::<TaskDep>()
+        .with_index(TaskDep::by_task, |q| {
+            q.eq(TaskDep::task, task).eq(TaskDep::blocker, blocker)
+        })
+        .first()
+        .await?;
+    match (on, row) {
+        (true, None) => {
+            let (b, _, _) = require_task(&ctx.db, blocker, user, Perm::VIEW).await?;
+            if b.space != t.space {
+                return Err(user_error("not_found", "That task isn't in this space"));
+            }
+            if t.archived || b.archived {
+                return Err(user_error("archived", "Restore the task first"));
+            }
+            let full = !make_room(ctx, blockers_of(&ctx.db, task).await?, user).await?
+                || !make_room(ctx, waiting_for(&ctx.db, blocker).await?, user).await?;
+            if full {
+                return Err(user_error(
+                    "too_large",
+                    "A task can wait for, or hold up, at most 30 others",
+                ));
+            }
+            if waits_for(&ctx.db, blocker, task).await? {
+                return Err(user_error(
+                    "loop",
+                    "Those tasks would end up waiting for each other",
+                ));
+            }
+            ctx.db.insert(TaskDep { task, blocker }).await?;
+            log(ctx, task, user, "blockedBy", blocker.to_string()).await?;
+        }
+        (false, Some(r)) => {
+            ctx.db.delete(r.id).await?;
+            log(ctx, task, user, "unblockedBy", blocker.to_string()).await?;
+        }
+        _ => return Ok(()),
+    }
+    sync_blockers(ctx, task).await?;
+    Ok(())
+}
+
+/// Whether `from` is `to`, or waits for it through any chain of dependencies.
+async fn waits_for(db: &QueryDb, from: Id<Task>, to: Id<Task>) -> Result<bool> {
+    let mut seen = std::collections::HashSet::from([from]);
+    let mut queue = vec![from];
+    while let Some(at) = queue.pop() {
+        if at == to {
+            return Ok(true);
+        }
+        if seen.len() > MAX_CHAIN {
+            return Err(user_error(
+                "too_large",
+                "Too many tasks depend on each other here",
+            ));
+        }
+        for d in blockers_of(db, at).await? {
+            if seen.insert(d.blocker) {
+                queue.push(d.blocker);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The board's column for one open subscription: up to `limit` cards (200, at most 1000) in rank order, plus the
+/// full count.
 #[query]
 pub async fn column(
     ctx: &QueryCtx,
     board: Id<Board>,
     status: Id<TaskStatus>,
+    limit: Option<u32>,
 ) -> Result<ColumnCards> {
+    let limit = limit.unwrap_or(COLUMN_TAKE).clamp(1, COLUMN_MAX);
     let user = ctx.auth.require_user()?;
     let (b, _) = require_board(&ctx.db, board, user, Perm::VIEW).await?;
     let prefix = prefix(&ctx.db, b.space).await?;
@@ -459,7 +738,7 @@ pub async fn column(
                 .eq(Task::archived, false)
                 .eq(Task::status, status)
         })
-        .take(COLUMN_TAKE)
+        .take(limit as usize)
         .await?;
     let mut cards = Vec::with_capacity(rows.len());
     for t in &rows {
@@ -487,6 +766,21 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
         .order(Order::Desc)
         .take(20)
         .await?;
+    let db = &ctx.db;
+    let mut readable = Readable::default();
+    let blockers = blockers_of(db, task).await?;
+    let ids = blockers.iter().map(|d| d.blocker).collect();
+    let blocked_by = links(db, user, &mut readable, ids).await?;
+    let waiting = waiting_for(db, task).await?;
+    let ids = waiting.iter().map(|d| d.task).collect();
+    let blocks = links(db, user, &mut readable, ids).await?;
+    let mut subtasks = Vec::new();
+    for c in children(db, task).await? {
+        subtasks.push(task_link(db, user, &mut readable, &c, false).await?);
+    }
+    let parent_task = links(db, user, &mut readable, t.parent.into_iter().collect())
+        .await?
+        .pop();
     Ok(TaskDetail {
         card: TaskCard {
             comments: comment_count(&ctx.db, t.discussion).await?,
@@ -501,7 +795,6 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
         created_by: t.created_by,
         created_at: t.creation_time,
         source_message: t.source_message,
-        parent: t.parent,
         archived: t.archived,
         can_edit: perms.contains(Perm::EDIT_WORK),
         discussion: t.discussion,
@@ -515,28 +808,32 @@ pub async fn get(ctx: &QueryCtx, task: Id<Task>) -> Result<TaskDetail> {
                 at: e.creation_time,
             })
             .collect(),
+        blocked_by: Some(blocked_by),
+        blocks: Some(blocks),
+        subtasks: Some(subtasks),
+        parent_task,
     })
 }
 
-/// Resolves a key's number (`FW-12` → 12) in a space, for links and routes.
 /// Chips for the tasks a page shows, in one subscription: unreadable ones come back as "Private task", and
 /// ids that don't exist are left out. At most 200.
 #[query]
-pub async fn chips(ctx: &QueryCtx, tasks: Vec<Id<Task>>) -> Result<Vec<crate::refs::TaskLink>> {
+pub async fn chips(ctx: &QueryCtx, tasks: Vec<Id<Task>>) -> Result<Vec<TaskLink>> {
     let user = ctx.auth.require_user()?;
     let mut readable = crate::boards::Readable::default();
-    let mut out: Vec<crate::refs::TaskLink> = Vec::new();
+    let mut out: Vec<TaskLink> = Vec::new();
     for id in tasks.into_iter().take(200) {
         if out.iter().any(|l| l.task == id) {
             continue;
         }
         if let Some(t) = ctx.db.get(id).await? {
-            out.push(crate::refs::task_link(&ctx.db, user, &mut readable, &t, false).await?);
+            out.push(task_link(&ctx.db, user, &mut readable, &t, false).await?);
         }
     }
     Ok(out)
 }
 
+/// Resolves a key's number (`FW-12` → 12) in a space, for links and routes.
 #[query]
 pub async fn find(ctx: &QueryCtx, space: Id<Space>, number: u32) -> Result<Option<Id<Task>>> {
     let user = ctx.auth.require_user()?;
@@ -588,17 +885,20 @@ pub async fn create(
     if status.board != board {
         return Err(user_error("not_found", "That column isn't on this board"));
     }
-    if let Some(parent) = parent
-        && require_task(&ctx.db, parent, user, Perm::VIEW)
-            .await?
-            .0
-            .space
-            != b.space
-    {
-        return Err(user_error(
-            "not_found",
-            "The parent task isn't in this space",
-        ));
+    if let Some(parent) = parent {
+        let (p, _, _) = require_task(&ctx.db, parent, user, Perm::VIEW).await?;
+        if p.space != b.space {
+            return Err(user_error(
+                "not_found",
+                "The parent task isn't in this space",
+            ));
+        }
+        if p.archived {
+            return Err(user_error("archived", "Restore the task first"));
+        }
+        if children(&ctx.db, parent).await?.len() >= MAX_SUBTASKS {
+            return Err(user_error("too_large", "A task has at most 100 subtasks"));
+        }
     }
     if let Some(m) = source_message {
         // Only a message the creator can read; a DM may feed any board, a room or comment only its own space.
@@ -674,8 +974,13 @@ pub async fn create(
             archived: false,
             page: None,
             github: None,
+            blockers: None,
+            progress: None,
         })
         .await?;
+    if let Some(parent) = parent {
+        sync_progress(ctx, parent).await?;
+    }
     for a in assignees {
         ctx.db
             .insert(TaskAssignee {
@@ -880,11 +1185,13 @@ async fn place_as(
         return Ok(());
     }
     let mut patch = json!({ "status": to.id, "rank": rank });
+    let mut turned = false;
     if t.status != to.id {
         let from = boards::column(&ctx.db, t.status).await.ok();
         let was_closed = from.as_ref().is_some_and(|f| f.category.closed());
         let closed = to.category.closed();
-        if closed != was_closed {
+        turned = closed != was_closed;
+        if turned {
             patch["doneAt"] = json!(closed.then(|| ctx.now()));
             if !t.archived {
                 sync_open(ctx, t.id, !closed).await?;
@@ -893,6 +1200,9 @@ async fn place_as(
         log_as(ctx, t.id, user, "status", to.name.clone()).await?;
     }
     ctx.db.patch(t.id, patch).await?;
+    if turned {
+        sync_related(ctx, t, user).await?;
+    }
     Ok(())
 }
 
@@ -925,13 +1235,17 @@ pub async fn moveToBoard(ctx: &MutationCtx, task: Id<Task>, board: Id<Board>) ->
     let rank = edge_rank(&ctx.db, board, to).await?;
     let closed = to.category.closed();
     let mut patch = json!({ "board": board, "status": to.id, "rank": rank });
-    if closed != from.category.closed() {
+    let turned = closed != from.category.closed();
+    if turned {
         patch["doneAt"] = json!(closed.then(|| ctx.now()));
         if !t.archived {
             sync_open(ctx, task, !closed).await?;
         }
     }
     ctx.db.patch(task, patch).await?;
+    if turned {
+        sync_related(ctx, &t, Some(user)).await?;
+    }
     log(ctx, task, user, "board", b.name.clone()).await?;
     Ok(())
 }
@@ -1036,7 +1350,9 @@ async fn set_assignee(
             let rest: Vec<_> = t.assignees.iter().copied().filter(|u| *u != user).collect();
             ctx.db.patch(task, json!({ "assignees": rest })).await?;
             log(ctx, task, me, "unassigned", user.to_string()).await?;
-            notices::withdraw(ctx, user, NoticeKind::Assigned, Subject::Task(task)).await?;
+            for kind in [NoticeKind::Assigned, NoticeKind::Unblocked] {
+                notices::withdraw(ctx, user, kind, Subject::Task(task)).await?;
+            }
         }
         _ => {}
     }
@@ -1142,6 +1458,15 @@ async fn set_archived(ctx: &MutationCtx, task: Id<Task>, archived: bool) -> Resu
     if t.archived == archived {
         return Ok(());
     }
+    if !archived
+        && let Some(parent) = t.parent
+        && children(&ctx.db, parent).await?.len() >= MAX_SUBTASKS
+    {
+        return Err(user_error(
+            "too_large",
+            "Its parent already has 100 subtasks",
+        ));
+    }
     let status = boards::column(&ctx.db, t.status).await?;
     // Back at the edge of its column, so it doesn't collide with a rank taken meanwhile.
     let rank = if archived {
@@ -1153,6 +1478,7 @@ async fn set_archived(ctx: &MutationCtx, task: Id<Task>, archived: bool) -> Resu
         .patch(task, json!({ "archived": archived, "rank": rank }))
         .await?;
     sync_open(ctx, task, !archived && !status.category.closed()).await?;
+    sync_related(ctx, &t, Some(user)).await?;
     log(
         ctx,
         task,

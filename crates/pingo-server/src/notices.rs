@@ -1,4 +1,4 @@
-//! Inbox items that aren't messages: being assigned a task, a task falling due, being
+//! Inbox items that aren't messages: being assigned a task, a task falling due or no longer blocked, being
 //! mentioned in a page. `mentions` stays message-only (old apps read it through `inbox.list`), so these live
 //! in their own small table. At most one pending notice per (user, kind, subject): a repeat refreshes the
 //! row instead of adding one. Items are rechecked for access when listed, so losing access hides them
@@ -23,6 +23,8 @@ pub enum NoticeKind {
     Assigned,
     DueSoon,
     MentionedInPage,
+    /// The last open task it waited for closed.
+    Unblocked,
 }
 
 #[table(name = "notices")]
@@ -30,6 +32,7 @@ pub enum NoticeKind {
 #[index(by_user_task = [user, task])]
 #[index(by_user_page = [user, page])]
 #[aggregate(pending_notices, group = [user, done])]
+#[aggregate(pending_notices_of_kind, group = [user, done, kind])]
 pub struct Notice {
     pub user: Id<User>,
     pub kind: NoticeKind,
@@ -201,9 +204,15 @@ pub struct NoticeView {
 }
 
 /// The caller's notices, newest first, leaving out any whose task or page they can no longer read.
+/// `includeUnblocked`: also "unblocked" ones. Older apps don't pass it, and would show them as page mentions.
 #[query]
-pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<NoticeView>> {
+pub async fn list(
+    ctx: &QueryCtx,
+    include_done: Option<bool>,
+    include_unblocked: Option<bool>,
+) -> Result<Vec<NoticeView>> {
     let user = ctx.auth.require_user()?;
+    let unblocked = include_unblocked.unwrap_or(false);
     let mut rows = Vec::new();
     for done in [false, true] {
         if done && !include_done.unwrap_or(false) {
@@ -216,6 +225,8 @@ pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<Noti
                     q.eq(Notice::user, user).eq(Notice::done, done)
                 })
                 .order(Order::Desc)
+                // Before `take`, so items an older app can't show don't push out ones it can.
+                .filter(move |n| unblocked || n.kind != NoticeKind::Unblocked)
                 .take(LIST_MAX)
                 .await?,
         );
@@ -285,13 +296,26 @@ pub async fn list(ctx: &QueryCtx, include_done: Option<bool>) -> Result<Vec<Noti
 }
 
 /// Pending notices, for the badge. Counts rows, so one the caller can no longer read still counts until
-/// it's marked done; the list hides it.
-pub async fn pending_count(db: &QueryDb, user: Id<User>) -> Result<u64> {
-    Ok(db
+/// it's marked done; the list hides it. Without `unblocked`, as an older app asks, those are left out.
+pub async fn pending_count(db: &QueryDb, user: Id<User>, unblocked: bool) -> Result<u64> {
+    let all = db
         .aggregate(Notice::pending_notices)
         .get(|q| q.eq(Notice::user, user).eq(Notice::done, false))
         .await?
-        .count)
+        .count;
+    if unblocked {
+        return Ok(all);
+    }
+    let hidden = db
+        .aggregate(Notice::pending_notices_of_kind)
+        .get(|q| {
+            q.eq(Notice::user, user)
+                .eq(Notice::done, false)
+                .eq(Notice::kind, NoticeKind::Unblocked)
+        })
+        .await?
+        .count;
+    Ok(all.saturating_sub(hidden))
 }
 
 /// Marks one of the caller's notices done (or not done again, for undo).

@@ -9,6 +9,7 @@
   import Message from '../components/Message.svelte';
   import { createReadObserver } from '../logic/read-messages';
   import { onDestroy } from 'svelte';
+  import TaskLinks from './TaskLinks.svelte';
   import { copyWorkLink, taskNumber, workNav, workUi } from './ui.svelte';
   import { serverOrigin } from '../desktop/bridge';
 
@@ -132,6 +133,8 @@
       error = errorMessage(e);
     }
   }
+  const others = $derived((task?.assignees ?? []).slice(1));
+  /** Swaps the first assignee; the others are added and removed one by one. */
   function setAssignee(user: string) {
     if (!task) return;
     const old = task.assignees[0];
@@ -147,6 +150,8 @@
   const ago = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   function describe(kind: string, detail: string) {
     const name = (u: string) => person(u)?.name.split(' ')[0] ?? 'someone';
+    // The history holds the other task's id, so a private one's key never leaks through it.
+    const other = () => task?.blockedBy?.find((l) => l.task === detail)?.key ?? 'another task';
     switch (kind) {
       case 'created':
         return 'created this task';
@@ -162,6 +167,10 @@
         return 'renamed it';
       case 'priority':
         return `set priority to ${detail}`;
+      case 'blockedBy':
+        return `made it wait for ${other()}`;
+      case 'unblockedBy':
+        return `stopped it waiting for ${other()}`;
       case 'pr':
         return `linked ${detail}`;
       case 'prMerged':
@@ -250,6 +259,14 @@
             >Restore</button
           >
         </p>{/if}
+      {#if task.parentTask}{@const up = task.parentTask}<button
+          class="parent"
+          disabled={up.private}
+          onclick={() => (workUi.peek = up.task)}
+          ><Icon name="subtasks" size={13} /><span
+            >Subtask of {up.private ? "a task you can't open" : `${up.key} ${up.title}`}</span
+          ></button
+        >{/if}
       <textarea
         class="task-title"
         aria-label="Task title"
@@ -288,6 +305,28 @@
                 >{p.name}</option
               >{/each}</select
           >
+          {#each others as user (user)}{@const p = person(user)}<span class="also"
+              ><Avatar name={p?.name ?? '?'} color={p?.color} size={18} />{p?.name ??
+                'Someone'}{#if task.canEdit}<button
+                  aria-label={`Unassign ${p?.name ?? 'this person'}`}
+                  onclick={() => run(assign({ task: id, user, on: false }))}
+                  ><Icon name="close" size={12} /></button
+                >{/if}</span
+            >{/each}
+          {#if who && task.canEdit && task.assignees.length < 10}<select
+              class="add-person"
+              aria-label="Add another assignee"
+              value=""
+              onchange={(e) => {
+                const user = e.currentTarget.value;
+                e.currentTarget.value = '';
+                if (user) run(assign({ task: id, user, on: true }));
+              }}
+              ><option value="">+ Add</option
+              >{#each (members.data ?? []).filter((p) => !task.assignees.includes(p.user)) as p}<option
+                  value={p.user}>{p.name}</option
+                >{/each}</select
+            >{/if}
         </dd>
         <dt>Priority</dt>
         <dd>
@@ -351,6 +390,7 @@
             onclick={startDescription}>Add a description…</button
           >{:else}<p class="muted empty">No description.</p>{/if}
       </section>
+      {#key id}<TaskLinks {task} report={(message) => (error = message)} />{/key}
       {#if prs.data?.length || github.data?.installs.length}<section class="task-prs" aria-label="Pull requests">
           <h3>
             Pull requests<button
@@ -547,8 +587,51 @@
   }
   .with-avatar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+  }
+  .also {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 4px 2px 3px;
+    border-radius: 999px;
+    background: var(--hover);
+  }
+  .also button {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    color: var(--faint);
+  }
+  .also button:hover {
+    color: var(--text);
+  }
+  .add-person {
+    width: 76px;
+    margin-left: 0;
+    color: var(--muted);
+  }
+  .parent {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: calc(100% - 36px);
+    margin: 0 18px 4px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .parent span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .parent:hover:not(:disabled) {
+    color: var(--text);
   }
   select {
     font: inherit;

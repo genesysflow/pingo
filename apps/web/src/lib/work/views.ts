@@ -50,6 +50,12 @@ export function matches(t: TaskCard, v: ViewState, me?: string): boolean {
   return true;
 }
 
+/** Before today, in the reader's own day, and still open. */
+export const overdue = (due: number, isClosed: boolean, now = Date.now()) =>
+  !isClosed && due < new Date(now).setHours(0, 0, 0, 0);
+export const shortDate = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
 export const filtering = (v: ViewState) =>
   v.mine || !!v.assignee || v.priorities.length > 0 || !!normLabel(v.label);
 

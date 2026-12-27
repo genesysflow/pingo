@@ -3,12 +3,14 @@
   import { api, useQuery, useAuth, type InboxItem, type NoticeView } from '../data';
   import { nativeDesktop } from '../desktop/bridge';
   import { hasWork } from '../server.svelte';
-  // Alerts for new inbox items (mentions, thread replies, DMs) and notices (assigned, due soon, page mentions)
-  // while Pingo is in the background, following the Notifications settings and Do not disturb. The inbox is
-  // already the server's filter for what deserves attention.
+  // Alerts for new inbox items (mentions, thread replies, DMs) and notices (assigned, due soon, unblocked, page
+  // mentions) while Pingo is in the background, following the Notifications settings and Do not disturb. The
+  // inbox is already the server's filter for what deserves attention.
   const auth = useAuth();
   const inbox = useQuery(api.inbox.list, () => (auth.isAuthenticated ? {} : 'skip'));
-  const notices = useQuery(api.notices.list, () => (auth.isAuthenticated && hasWork() ? {} : 'skip'));
+  const notices = useQuery(api.notices.list, () =>
+    auth.isAuthenticated && hasWork() ? { includeUnblocked: true } : 'skip',
+  );
   const me = useQuery(api.profiles.me, () => (auth.isAuthenticated ? {} : 'skip'));
   let seen: Set<string> | undefined;
   /** A repeated notice keeps its id and moves `at`, and deserves a new alert. */
@@ -21,7 +23,9 @@
       ? { title: `${who} assigned you a task`, body: task }
       : n.kind === 'dueSoon'
         ? { title: 'A task is due soon', body: task }
-        : { title: `${who} mentioned you in a page`, body: n.page?.title || 'Untitled' };
+        : n.kind === 'unblocked'
+          ? { title: 'A task is no longer blocked', body: task }
+          : { title: `${who} mentioned you in a page`, body: n.page?.title || 'Untitled' };
   }
   let audio: AudioContext | undefined;
   function title(item: InboxItem) {

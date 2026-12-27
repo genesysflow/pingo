@@ -2,9 +2,8 @@
   // A board: one live query per column (ColumnFeed), pointer drag with rects measured once per drag and
   // FLIP on every card that shifts, click to peek, keyboard moves, quick-add per column and undo.
   // Moves show at once: a local override holds the card's new place until its column's result agrees.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { flip } from 'svelte/animate';
   import Avatar from '../components/Avatar.svelte';
   import Icon from '../components/Icon.svelte';
   import {
@@ -21,7 +20,9 @@
   import ColumnFeed from './ColumnFeed.svelte';
   import TaskList from './TaskList.svelte';
   import ViewBar from './ViewBar.svelte';
-  import { defaultView, filtering, matches, type ViewState } from './views';
+  import LoadMore from './LoadMore.svelte';
+  import { COLUMN_STEP, complete, nextLimit, slider } from './cards';
+  import { defaultView, filtering, matches, overdue, shortDate, type ViewState } from './views';
   import { workIcons } from './icons';
   import { workNav, workUi } from './ui.svelte';
 
@@ -64,7 +65,16 @@
     updateTask = useMutation(api.tasks.update),
     assign = useMutation(api.tasks.assign);
 
-  const feeds = $state<Record<string, ColumnCards | undefined>>({});
+  // Raw: results are replaced whole, and tracking every field of a thousand cards costs more than it saves.
+  let feeds = $state.raw<Record<string, ColumnCards | undefined>>({});
+  /** Cards asked for per column; grows as the end of the column comes into view. */
+  const limits = $state<Record<string, number>>({});
+  const limitOf = (status: string) => limits[status] ?? COLUMN_STEP;
+  function loadMore(status: string) {
+    limits[status] = nextLimit(limitOf(status), feeds[status]);
+  }
+  const loaded = (of: (c: ColumnCards) => number) =>
+    (board?.columns ?? []).reduce((n, { _id }) => n + (feeds[_id] ? of(feeds[_id]) : 0), 0);
   /** Card id → where the user just put it, until the server's columns show the same. */
   const moves = $state<Record<string, { status: string; rank: string }>>({});
   const byRank = (a: TaskCard, b: TaskCard) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0);
@@ -79,13 +89,23 @@
         const o = moves[card._id];
         all.set(card._id, o ? { ...card, ...o } : card);
       }
-    return (board?.columns ?? []).map((c) => ({
-      ...c,
-      cards: [...all.values()]
-        .filter((t) => t.status === c._id && (embedded || matches(t, view, me.data?.user)))
-        .sort(byRank),
-    }));
+    const by = new Map<string, TaskCard[]>((board?.columns ?? []).map((c) => [c._id, []]));
+    const user = me.data?.user;
+    for (const t of all.values()) if (embedded || matches(t, view, user)) by.get(t.status)?.push(t);
+    return (board?.columns ?? []).map((c) => ({ ...c, cards: by.get(c._id)!.sort(byRank) }));
   });
+  /** Card id → key, so a subtask can name its parent when that's on this board. */
+  const keys = $derived(
+    new Map(
+      Object.values(feeds).flatMap((f) => (f?.cards ?? []).map((t): [string, string] => [t._id, t.key])),
+    ),
+  );
+  const isClosed = (c?: { category: string }) => c?.category === 'done' || c?.category === 'canceled';
+  /** Moving a blocked task on is allowed, but said out loud. */
+  const stillBlocked = (t: TaskCard, to?: { category: string }) =>
+    t.blockers && to?.category !== 'todo' && to?.category !== 'canceled'
+      ? `, still waiting for ${t.blockers} open task${t.blockers === 1 ? '' : 's'}`
+      : '';
   $effect(() => {
     for (const [card, o] of Object.entries(moves)) {
       const settled = Object.values(feeds).some((f) =>
@@ -102,7 +122,8 @@
   $effect(() => {
     if (!embedded) workUi.lastBoard = id;
   });
-  const person = (user?: string) => (user ? members.data?.find((m) => m.user === user) : undefined);
+  const people = $derived(new Map(members.data?.map((m) => [m.user, m])));
+  const person = (user?: string) => (user ? people.get(user) : undefined);
 
   type Drag = {
     card: TaskCard;
@@ -160,6 +181,19 @@
   }
   const plural = (n: number) => `${n} task${n === 1 ? '' : 's'}`;
   let bodies: HTMLElement[] = $state([]);
+  // Cards slide to their places whenever a column's cards change, or one is picked up or dropped.
+  const slide = slider(160);
+  const dragged = $derived(drag?.card._id);
+  $effect.pre(() => {
+    void columns;
+    void dragged;
+    untrack(() => slide.before(bodies));
+  });
+  $effect(() => {
+    void columns;
+    void dragged;
+    slide.after();
+  });
   let mids: number[][] = [];
   let rects: DOMRect[] = [];
   let adding = $state<string | null>(null),
@@ -185,6 +219,10 @@
       .then((r) => {
         // The server may pick another rank (a collision, or Done prepending); hold that one instead.
         if (latest[t._id] === seq && moves[t._id] && r !== rank) moves[t._id] = { status, rank: r };
+        // Past the loaded part of a long column it never shows up to settle; don't hold it there for good.
+        setTimeout(() => {
+          if (latest[t._id] === seq) delete moves[t._id];
+        }, 5000);
       })
       .catch((e) => {
         if (latest[t._id] === seq) delete moves[t._id];
@@ -206,8 +244,11 @@
     if (t.status === columns[c]._id && t.rank > (before ?? '') && (after === undefined || t.rank < after))
       return;
     const was = { status: t.status, rank: t.rank };
-    say(t.status === columns[c]._id ? `Moved ${t.key}` : `Moved ${t.key} to ${columns[c].name}`, () =>
-      putBack(t, was.status, was.rank),
+    say(
+      t.status === columns[c]._id
+        ? `Moved ${t.key}`
+        : `Moved ${t.key} to ${columns[c].name}${stillBlocked(t, columns[c])}`,
+      () => putBack(t, was.status, was.rank),
     );
     send(t, columns[c]._id, before, after);
   }
@@ -364,7 +405,8 @@
 {#each board?.columns ?? [] as col (col._id)}<ColumnFeed
     board={id}
     status={col._id}
-    bind:data={feeds[col._id]}
+    limit={limitOf(col._id)}
+    onData={(data) => (feeds = { ...feeds, [col._id]: data })}
   />{/each}
 {#if board}<div
     class="board-shell"
@@ -376,7 +418,7 @@
     <header class="board-head">
       {#if embedded}<button class="board-title-link" onclick={() => workNav.go({ kind: 'board', id })}
           ><span>{board.icon}</span><strong>{board.name}</strong><Icon name="upRight" size={13} /></button
-        ><span class="muted">{columns.reduce((n, c) => n + c.cards.length, 0)} tasks</span>
+        ><span class="muted">{loaded((f) => f.count)} tasks</span>
       {:else}<div class="icon-wrap">
           <button
             class="board-icon"
@@ -471,9 +513,13 @@
         setStatus={(t, status) => {
           const col = columns.find((c) => c._id === status);
           if (!col || t.status === status) return;
-          say(`Moved ${t.key} to ${col.name}`, () => putBack(t, t.status, t.rank));
+          say(`Moved ${t.key} to ${col.name}${stillBlocked(t, col)}`, () => putBack(t, t.status, t.rank));
           moveTask({ task: t._id, status }).catch((e) => say(errorMessage(e)));
         }}
+        loaded={loaded((f) => f.cards.length)}
+        total={loaded((f) => f.count)}
+        complete={board.columns.every((c) => complete(feeds[c._id]))}
+        more={() => board?.columns.forEach((c) => loadMore(c._id))}
       />{:else}
       <div
         bind:contentRect={boardRect}
@@ -518,9 +564,8 @@
                   ><Icon name="close" size={13} /></button
                 >{/if}
             </h2>
-            <div class="work-cards" bind:this={bodies[c]}>
-              {#each col.cards.filter((x) => x._id !== drag?.card._id) as card, i (card._id)}
-                {@const who = person(card.assignees[0])}
+            <div class="work-cards" data-scroller bind:this={bodies[c]}>
+              {#each col.cards.filter((x) => x._id !== dragged) as card, i (card._id)}
                 <div
                   data-id={card._id}
                   role="button"
@@ -530,13 +575,20 @@
                   class:selected={selected.has(card._id)}
                   tabindex="0"
                   aria-label={`${card.key} ${card.title}${selected.has(card._id) ? ', selected' : ''}`}
-                  animate:flip={{ duration: 160 }}
                   onpointerdown={(e) => down(e, card)}
                   onkeydown={(e) => keydown(e, card, c, i)}
                 >
                   <p>{card.title}</p>
                   <footer>
                     <span class="key">{card.key}</span>
+                    {#if card.parent && keys.has(card.parent)}<span class="key" title="Subtask"
+                        >↳ {keys.get(card.parent)}</span
+                      >{/if}
+                    {#if card.blockers && !isClosed(col)}<span
+                        class="badge blocked"
+                        title={`Waiting for ${card.blockers} open task${card.blockers === 1 ? '' : 's'}`}
+                        ><Icon name="blocked" size={12} />Blocked</span
+                      >{/if}
                     {#if card.priority === 'high' || card.priority === 'urgent' || card.priority === 'medium'}<span
                         class="prio"
                         class:high={card.priority !== 'medium'}
@@ -544,6 +596,17 @@
                       >{/if}
                     {#each card.labels.slice(0, 2) as label}<span class="tag">#{label}</span>{/each}
                     <span class="spacer"></span>
+                    {#if card.due !== undefined && !isClosed(col)}<span
+                        class="badge"
+                        class:late={overdue(card.due, false)}
+                        title={overdue(card.due, false) ? 'Overdue' : 'Due'}
+                        ><Icon name="calendar" size={12} />{shortDate(card.due)}</span
+                      >{/if}
+                    {#if card.progress}<span
+                        class="badge"
+                        title={`${card.progress.done} of ${card.progress.total} subtasks done`}
+                        ><Icon name="subtasks" size={12} />{card.progress.done}/{card.progress.total}</span
+                      >{/if}
                     {#if card.github}{@const g = card.github}<span
                         class="gh {g.state}"
                         title={`${g.prs} pull request${g.prs === 1 ? '' : 's'}, ${g.state}${g.env ? `, in ${g.env}` : ''}`}
@@ -555,13 +618,26 @@
                     {#if card.comments}<span class="comments" title={`${card.comments} comments`}
                         ><Icon name="thread" size={12} />{card.comments}</span
                       >{/if}
-                    {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}
+                    {#if card.assignees.length}<span class="people"
+                        >{#each card.assignees.slice(0, 3) as user (user)}{@const who =
+                            person(user)}{#if who}<Avatar
+                              name={who.name}
+                              color={who.color}
+                              size={20}
+                            />{/if}{/each}{#if card.assignees.length > 3}+{card.assignees.length -
+                            3}{/if}</span
+                      >{/if}
                   </footer>
                 </div>
               {/each}
               {#if drag?.target?.column === c && drag.target.index >= col.cards.filter((x) => x._id !== drag?.card._id).length}
                 <div class="slot"></div>
               {/if}
+              {#if feeds[col._id] && feeds[col._id]!.count > feeds[col._id]!.cards.length}<LoadMore
+                  step={feeds[col._id]!.cards.length}
+                  more={() => loadMore(col._id)}
+                  >{feeds[col._id]!.cards.length} of {feeds[col._id]!.count} loaded</LoadMore
+                >{/if}
               {#if board.canEdit}{#if adding === col._id}
                   <!-- svelte-ignore a11y_autofocus -->
                   <input
@@ -894,7 +970,6 @@
   }
   .work-board.dragging {
     cursor: grabbing;
-    user-select: none;
   }
   /* Scoped tighter than a page's heading styles, so an embedded board looks the same as the full one. */
   .board-shell .column-head {
@@ -917,6 +992,9 @@
     min-height: 40px;
   }
   .work-card {
+    /* Off screen, a card costs no layout or paint; it keeps the height it last had. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 76px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 9px;
@@ -924,6 +1002,8 @@
     margin-bottom: 7px;
     cursor: grab;
     touch-action: none;
+    /* Always, not just while dragging: else the browser selects text under every move of a drag. */
+    user-select: none;
     transition: margin-top 0.12s ease-out;
   }
   .work-card:hover {
@@ -978,12 +1058,25 @@
   .gh.merged {
     color: #8250df;
   }
-  .comments {
+  .comments,
+  .badge {
     display: inline-flex;
     align-items: center;
     gap: 3px;
     font-size: 11.5px;
     color: var(--faint);
+    white-space: nowrap;
+  }
+  .badge.blocked {
+    color: var(--warn);
+  }
+  .badge.late {
+    color: var(--danger);
+  }
+  .people {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
   }
   .spacer {
     flex: 1;

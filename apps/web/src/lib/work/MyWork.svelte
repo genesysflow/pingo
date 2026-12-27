@@ -50,8 +50,11 @@
           class="row"
           class:peeked={workUi.peek === t._id}
           onclick={() => (workUi.peek = t._id)}
-          ><span class="key">{t.key}</span><span class="title">{t.title}</span
-          >{#if t.priority === 'urgent' || t.priority === 'high'}<span class="priority {t.priority}"
+          ><span class="key">{t.key}</span><span class="title">{t.title}</span>{#if t.blockers}<span
+              class="blocked"
+              title={`Waiting for ${t.blockers} open task${t.blockers === 1 ? '' : 's'}`}
+              ><Icon name="blocked" size={12} />Blocked</span
+            >{/if}{#if t.priority === 'urgent' || t.priority === 'high'}<span class="priority {t.priority}"
               >{t.priority}</span
             >{/if}<span class="status">{t.statusName}</span><span class="board"
             >{t.boardIcon} {t.boardName}</span
@@ -131,6 +134,13 @@
     font-size: 12px;
     color: var(--muted);
     white-space: nowrap;
+  }
+  .blocked {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--warn);
   }
   .status {
     background: var(--raised);

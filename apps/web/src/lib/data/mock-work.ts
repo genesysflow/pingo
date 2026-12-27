@@ -66,6 +66,7 @@ interface Task {
   discussion?: string;
   /** The description page, once someone started one. */
   page?: string;
+  parent?: string;
   archived: boolean;
   events: TaskEventView[];
 }
@@ -121,6 +122,8 @@ export class WorkMock {
   boards: Board[] = [];
   columns: Column[] = [];
   tasks: Task[] = [];
+  /** `task` waits for `blocker`. */
+  deps: { task: string; blocker: string }[] = [];
   refs: Ref[] = [];
   prefixes: Record<string, string> = { fieldwork: 'FW' };
   counters: Record<string, number> = {};
@@ -426,6 +429,12 @@ export class WorkMock {
       });
     });
     this.counters.fieldwork = rows.length + 1;
+    // The demo waits for the palette and the typeface; the palette has two subtasks, one done.
+    this.deps = [
+      { task: 't10', blocker: 't1' },
+      { task: 't10', blocker: 't9' },
+    ];
+    for (const id of ['t7', 't13']) this.task(id).parent = 't1';
     this.github.fieldwork = {
       installs: [{ installation: 1, account: 'fieldwork-studio' }],
       choices: [],
@@ -502,6 +511,12 @@ export class WorkMock {
         }
       : { task: t._id, created, private: true, assignees: [] };
   }
+  private related(ids: string[]) {
+    return ids
+      .map((id) => this.task(id))
+      .filter((t) => !t.archived)
+      .map((t) => this.chip(t, false));
+  }
   private page(id: string) {
     const p = this.pages.find((p) => p._id === id && !p.archived);
     return p && this.pageReadable(p) ? p : fail('Page no longer exists');
@@ -543,7 +558,39 @@ export class WorkMock {
       doneAt: t.doneAt,
       comments: t.discussion ? this.host.messages.filter((m) => m.room === t.discussion).length : 0,
       github: this.githubSummary(t),
+      blockers: this.openBlockers(t) || undefined,
+      progress: this.progress(t),
+      parent: t.parent,
     };
+  }
+  private isOpen(t: Task) {
+    return !t.archived && !closed(this.column(t.status).category);
+  }
+  private openBlockers(t: Task) {
+    return this.deps.filter((d) => d.task === t._id && this.isOpen(this.task(d.blocker))).length;
+  }
+  private children(t: Task) {
+    return this.tasks.filter((c) => c.parent === t._id && !c.archived);
+  }
+  private progress(t: Task) {
+    const all = this.children(t);
+    return all.length ? { done: all.filter((c) => !this.isOpen(c)).length, total: all.length } : undefined;
+  }
+  private waitsFor(from: string, to: string, seen = new Set<string>()): boolean {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return this.deps.some((d) => d.task === from && this.waitsFor(d.blocker, to, seen));
+  }
+  /** Runs `change` on `t`, then tells assignees of open tasks it was the last to hold up. */
+  private unblocking<T>(t: Task, change: () => T): T {
+    const waiting = this.deps.filter((d) => d.blocker === t._id).map((d) => this.task(d.task));
+    const blocked = waiting.filter((w) => this.openBlockers(w));
+    const out = change();
+    for (const w of blocked)
+      if (this.isOpen(w) && !this.openBlockers(w))
+        for (const u of w.assignees) this.notify(u, 'unblocked', this.host.me, w.space, { task: w._id });
+    return out;
   }
   /** As the server's card summary: any open PR shows as open, else draft, merged, closed. */
   private githubSummary(t: Task): TaskGithub | undefined {
@@ -594,6 +641,9 @@ export class WorkMock {
       : between(cards.at(-1)?.rank, undefined)!;
   }
   private place(t: Task, to: Column, rank: string) {
+    this.unblocking(t, () => this.put(t, to, rank));
+  }
+  private put(t: Task, to: Column, rank: string) {
     const from = this.column(t.status);
     if (to._id !== t.status) {
       if (closed(to.category) !== closed(from.category))
@@ -686,7 +736,7 @@ export class WorkMock {
         const all = this.cards(a.board as string, a.status as string);
         return {
           status: a.status as string,
-          cards: all.slice(0, 200).map((t) => this.card(t)),
+          cards: all.slice(0, Math.min((a.limit as number) ?? 200, 1000)).map((t) => this.card(t)),
           count: all.length,
         } satisfies ColumnCards;
       }
@@ -710,6 +760,10 @@ export class WorkMock {
           discussion: t.discussion,
           page: t.page,
           events: [...t.events],
+          blockedBy: this.related(this.deps.filter((d) => d.task === t._id).map((d) => d.blocker)),
+          blocks: this.related(this.deps.filter((d) => d.blocker === t._id).map((d) => d.task)),
+          subtasks: this.related(this.children(t).map((c) => c._id)),
+          parentTask: t.parent ? this.related([t.parent])[0] : undefined,
         } satisfies TaskDetail;
       }
       case 'github:status': {
@@ -1038,6 +1092,7 @@ export class WorkMock {
           createdBy: this.host.me,
           createdAt: Date.now(),
           sourceMessage: a.sourceMessage as string | undefined,
+          parent: (a.parent as string | null) ?? undefined,
           archived: false,
           events: [],
         };
@@ -1137,9 +1192,8 @@ export class WorkMock {
           cols[0];
         if (closed(to.category) !== closed(from.category))
           t.doneAt = closed(to.category) ? Date.now() : undefined;
-        t.board = b._id;
-        t.status = to._id;
-        t.rank = this.edge(b._id, to);
+        const rank = this.edge(b._id, to);
+        this.unblocking(t, () => Object.assign(t, { board: b._id, status: to._id, rank }));
         this.log(t, 'board', b.name);
         return null;
       }
@@ -1159,13 +1213,29 @@ export class WorkMock {
         }
         return null;
       }
+      case 'tasks:depend': {
+        const t = this.task(a.task as string),
+          b = this.task(a.blocker as string);
+        const at = this.deps.findIndex((d) => d.task === t._id && d.blocker === b._id);
+        if (a.on && at < 0) {
+          if (b.space !== t.space) fail("That task isn't in this space");
+          if (t.archived || b.archived) fail('Restore the task first');
+          if (this.waitsFor(b._id, t._id)) fail('Those tasks would end up waiting for each other');
+          this.deps.push({ task: t._id, blocker: b._id });
+          this.log(t, 'blockedBy', b._id);
+        } else if (!a.on && at >= 0) {
+          this.deps.splice(at, 1);
+          this.log(t, 'unblockedBy', b._id);
+        }
+        return null;
+      }
       case 'tasks:archive':
       case 'tasks:restore': {
         const t = this.task(a.task as string);
         const archived = path === 'tasks:archive';
         if (t.archived === archived) return null;
         if (!archived) t.rank = this.edge(t.board, this.column(t.status));
-        t.archived = archived;
+        this.unblocking(t, () => (t.archived = archived));
         this.log(t, archived ? 'archived' : 'restored');
         return null;
       }

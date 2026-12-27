@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ColumnInfo, TaskCard } from '../src/lib/data/types';
-import { defaultView, filtering, groupCards, matches, sameView } from '../src/lib/work/views';
+import { defaultView, filtering, groupCards, matches, overdue, sameView } from '../src/lib/work/views';
 
 const card = (id: string, o: Partial<TaskCard> = {}): TaskCard => ({
   _id: id,
@@ -25,6 +25,14 @@ const col = (id: string, cards: TaskCard[]): ColumnInfo & { cards: TaskCard[] } 
 });
 
 describe('board views', () => {
+  it('calls a task overdue from the day after its due date, until it closes', () => {
+    const now = new Date(2026, 11, 28, 9).getTime();
+    const noon = (day: number) => new Date(2026, 11, day, 12).getTime();
+    expect(overdue(noon(27), false, now)).toBe(true);
+    expect(overdue(noon(28), false, new Date(2026, 11, 28, 23).getTime())).toBe(false);
+    expect(overdue(noon(29), false, now)).toBe(false);
+    expect(overdue(noon(27), true, now)).toBe(false);
+  });
   it('filters by me, assignee, priority and label (case and # ignored)', () => {
     const t = card('1', { assignees: ['ann'], priority: 'high', labels: ['Bug'] });
     expect(matches(t, defaultView())).toBe(true);

@@ -119,7 +119,9 @@
     dms = useQuery(api.dms.list, () => (admitted ? {} : 'skip')),
     // Notices (assigned, due soon, page mentions) count too where the server has them.
     messageCount = useQuery(api.inbox.count, () => (admitted && !hasWork() ? {} : 'skip')),
-    feedCount = useQuery(api.inbox.feedCount, () => (admitted && hasWork() ? {} : 'skip'));
+    feedCount = useQuery(api.inbox.feedCount, () =>
+      admitted && hasWork() ? { includeUnblocked: true } : 'skip',
+    );
   const inboxCount = $derived(hasWork() ? feedCount.data : messageCount.data);
   const roomInfo = useQuery(api.rooms.get, () => (admitted && roomId ? { room: roomId } : 'skip'));
   const callInfo = useQuery(api.rooms.get, () => (call.room ? { room: call.room } : 'skip'));

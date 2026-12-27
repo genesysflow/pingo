@@ -3,9 +3,11 @@
   // Shift/Ctrl/Cmd-click or `x` to select, and the status menu moves a task to the end of a column.
   import type { SvelteSet } from 'svelte/reactivity';
   import Avatar from '../components/Avatar.svelte';
+  import Icon from '../components/Icon.svelte';
   import type { ColumnInfo, Member, TaskCard, ViewGroup } from '../data';
   import { workUi } from './ui.svelte';
-  import { groupCards } from './views';
+  import LoadMore from './LoadMore.svelte';
+  import { groupCards, overdue, shortDate } from './views';
 
   let {
     columns,
@@ -14,6 +16,10 @@
     selected,
     canEdit,
     setStatus,
+    loaded,
+    total,
+    complete,
+    more,
   }: {
     columns: (ColumnInfo & { cards: TaskCard[] })[];
     group: ViewGroup;
@@ -21,26 +27,46 @@
     selected: SvelteSet<string>;
     canEdit: boolean;
     setStatus: (t: TaskCard, status: string) => void;
+    /** Cards the board has, out of all of them; `more` asks for the next step. */
+    loaded: number;
+    total: number;
+    /** No more cards will come, even if `total` says there are more. */
+    complete: boolean;
+    more: () => void;
   } = $props();
-  const person = (user: string) => members.find((m) => m.user === user);
+  const people = $derived(new Map(members.map((m) => [m.user, m])));
+  const person = (user: string) => people.get(user);
   const groups = $derived(groupCards(columns, group, (u) => person(u)?.name ?? 'Someone'));
+  /** Rows drawn: a screenful or two at first, more as the end comes near, so opening a long list is quick. */
+  const ROWS = 100;
+  let drawn = $state(ROWS);
+  const rows = $derived(groups.reduce((n, g) => n + g.cards.length, 0));
+  const shown = $derived.by(() => {
+    let left = drawn;
+    return groups.flatMap((g) => {
+      if (left <= 0) return [];
+      const cards = g.cards.slice(0, left);
+      left -= cards.length;
+      return [{ ...g, cards, count: g.cards.length }];
+    });
+  });
   const column = (id: string) => columns.find((c) => c._id === id);
-  const date = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   function toggle(id: string) {
     if (selected.has(id)) selected.delete(id);
     else selected.add(id);
   }
 </script>
 
-<div class="task-list">
-  {#each groups as g (g.key)}<section aria-label={g.name}>
-      <h3>{g.name} <span class="muted">{g.cards.length}</span></h3>
-      {#each g.cards as t (t._id)}{@const who = person(t.assignees[0] ?? '')}{@const col = column(t.status)}
+<div class="task-list" data-scroller>
+  {#each shown as g (g.key)}<section aria-label={g.name}>
+      <h3>{g.name} <span class="muted">{g.count}</span></h3>
+      {#each g.cards as t (t._id)}{@const col = column(t.status)}{@const done =
+          col?.category === 'done' || col?.category === 'canceled'}
         <div
           class="row"
           class:peeked={workUi.peek === t._id}
           class:selected={selected.has(t._id)}
-          class:closed={col?.category === 'done' || col?.category === 'canceled'}
+          class:closed={done}
           role="button"
           tabindex="0"
           aria-label={`${t.key} ${t.title}${selected.has(t._id) ? ', selected' : ''}`}
@@ -62,11 +88,21 @@
         >
           <span class="key">{t.key}</span>
           <span class="title">{t.title}</span>
+          {#if t.blockers && !done}<span
+              class="tag blocked"
+              title={`Waiting for ${t.blockers} open task${t.blockers === 1 ? '' : 's'}`}
+              ><Icon name="blocked" size={12} />Blocked</span
+            >{/if}
+          {#if t.progress}<span class="tag" title={`${t.progress.done} of ${t.progress.total} subtasks done`}
+              ><Icon name="subtasks" size={12} />{t.progress.done}/{t.progress.total}</span
+            >{/if}
           {#each t.labels.slice(0, 2) as l}<span class="tag">#{l}</span>{/each}
           {#if t.priority !== 'none'}<span class="prio {t.priority}"
               >{t.priority[0].toUpperCase() + t.priority.slice(1)}</span
             >{/if}
-          {#if t.due !== undefined}<span class="due">{date(t.due)}</span>{/if}
+          {#if t.due !== undefined}<span class="due" class:late={overdue(t.due, done)}
+              >{shortDate(t.due)}</span
+            >{/if}
           <select
             class="status"
             aria-label={`Status of ${t.key}`}
@@ -76,10 +112,19 @@
             >{#each columns as c}<option value={c._id}>{c.name}</option>{/each}</select
           >
           <span class="who"
-            >{#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}</span
+            >{#each t.assignees.slice(0, 3) as user (user)}{@const who = person(user)}{#if who}<Avatar
+                  name={who.name}
+                  color={who.color}
+                  size={20}
+                />{/if}{/each}</span
           >
         </div>{/each}
-    </section>{:else}<p class="muted empty">No tasks match this view.</p>{/each}
+    </section>{:else}{#if complete}<p class="muted empty">No tasks match this view.</p>{/if}{/each}
+  {#if rows > drawn || total > loaded}<LoadMore
+      step={`${drawn} ${loaded}`}
+      more={() => (rows > drawn ? (drawn += ROWS) : more())}
+      >{#if total > loaded}{loaded} of {total} loaded{/if}</LoadMore
+    >{/if}
 </div>
 
 <style>
@@ -100,6 +145,9 @@
     padding: 0 8px;
   }
   .row {
+    /* Off screen, a row costs no layout or paint. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 38px;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -149,8 +197,22 @@
     font-size: 12px;
     max-width: 130px;
   }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .blocked {
+    color: var(--warn);
+  }
+  .late {
+    color: var(--danger, #c0392b);
+  }
   .who {
-    width: 20px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 2px;
+    min-width: 20px;
     flex-shrink: 0;
   }
   .empty {

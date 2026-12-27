@@ -116,7 +116,7 @@ export interface PageLink {
 /** An inbox item that isn't a message (docs/API.md `notices`). */
 export interface NoticeView {
   _id: string;
-  kind: 'assigned' | 'dueSoon' | 'mentionedInPage';
+  kind: 'assigned' | 'dueSoon' | 'mentionedInPage' | 'unblocked';
   actor?: MessageView['author'];
   space: { _id: string; name: string };
   task?: { _id: string; key: string; title: string };
@@ -188,6 +188,12 @@ export interface TaskCard {
   comments: number;
   /** Linked pull requests, summed up. */
   github?: TaskGithub;
+  /** Open tasks it waits for; absent when nothing holds it up. */
+  blockers?: number;
+  /** Subtasks closed, out of all; absent without subtasks. */
+  progress?: { done: number; total: number };
+  /** The task it's a subtask of. */
+  parent?: string;
 }
 export type PrState = 'open' | 'draft' | 'merged' | 'closed';
 export interface TaskGithub {
@@ -253,13 +259,17 @@ export interface TaskDetail extends TaskCard {
   createdBy: string;
   createdAt: number;
   sourceMessage?: string;
-  parent?: string;
   archived: boolean;
   canEdit: boolean;
   discussion?: string;
   /** The description page, once someone started one. */
   page?: string;
   events: TaskEventView[];
+  /** Tasks it waits for, tasks waiting for it, and subtasks. Absent on a server from before them. */
+  blockedBy?: TaskLink[];
+  blocks?: TaskLink[];
+  subtasks?: TaskLink[];
+  parentTask?: TaskLink;
 }
 export interface TaskHit extends TaskCard {
   space: string;

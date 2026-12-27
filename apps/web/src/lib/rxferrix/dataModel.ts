@@ -120,6 +120,7 @@ export type DataModel = {
     open: boolean,
   };
   "task_counters": { space: Id<"spaces">, nextNumber: number, };
+  "task_deps": { task: Id<"tasks">, blocker: Id<"tasks">, };
   "task_events": {
     task: Id<"tasks">,
     /** `None` for what an integration did (GitHub moving a task), not a person. */
@@ -186,6 +187,13 @@ export type DataModel = {
     page: Id<"pages"> | null,
     /** Linked pull requests, summed up for the card (`github.rs` keeps it current). */
     github: TaskGithub | null,
+    /**
+     * Open tasks this one waits for; `None` = none. Kept here (`sync_blockers`) so a column doesn't read
+     * every card's dependencies.
+     */
+    blockers: number | null,
+    /** Its subtasks, summed up for the card (`sync_progress`); `None` = no subtasks. */
+    progress: TaskProgress | null,
   };
   "typing": { room: Id<"rooms">, user: Id<"_users">, expiresAt: number, };
   "voice_states": { room: Id<"rooms">, user: Id<"_users">, muted: boolean, deafened: boolean, sharingScreen: boolean, video: boolean, joinedAt: number, updatedAt: number, };
@@ -354,7 +362,7 @@ export type NewPage = {
   within?: number,
 };
 
-export type NoticeKind = "assigned" | "dueSoon" | "mentionedInPage";
+export type NoticeKind = "assigned" | "dueSoon" | "mentionedInPage" | "unblocked";
 
 export type NoticePage = {
   _id: Id<"pages">,
@@ -477,6 +485,12 @@ export type TaskCard = {
   /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
   comments: number,
   github?: TaskGithub,
+  /** Open tasks it waits for; absent when nothing holds it up. */
+  blockers?: number,
+  /** Absent without subtasks. */
+  progress?: TaskProgress,
+  /** The task this one is a subtask of. */
+  parent?: Id<"tasks">,
 };
 
 export type TaskDetail = {
@@ -489,7 +503,6 @@ export type TaskDetail = {
   createdBy: Id<"_users">,
   createdAt: number,
   sourceMessage?: Id<"messages">,
-  parent?: Id<"tasks">,
   archived: boolean,
   canEdit: boolean,
   discussion?: Id<"rooms">,
@@ -497,6 +510,17 @@ export type TaskDetail = {
   page?: Id<"pages">,
   /** Newest first, at most 20. */
   events: Array<TaskEventView>,
+  /**
+   * Tasks this one waits for, closed ones included; archived ones are left out of all three lists, and
+   * ones on boards the reader can't open come back `private`. Optional because a desktop app may meet a
+   * server from before them, and hides the sections then.
+   */
+  blockedBy?: Array<TaskLink>,
+  /** Tasks waiting for this one. */
+  blocks?: Array<TaskLink>,
+  /** Oldest first. */
+  subtasks?: Array<TaskLink>,
+  parentTask?: TaskLink,
   _id: Id<"tasks">,
   key: string,
   number: number,
@@ -512,6 +536,12 @@ export type TaskDetail = {
   /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
   comments: number,
   github?: TaskGithub,
+  /** Open tasks it waits for; absent when nothing holds it up. */
+  blockers?: number,
+  /** Absent without subtasks. */
+  progress?: TaskProgress,
+  /** The task this one is a subtask of. */
+  parent?: Id<"tasks">,
 };
 
 export type TaskEventView = {
@@ -547,10 +577,19 @@ export type TaskHit = {
   /** Messages in the task's discussion; board columns and `tasks.get` fill it (0 elsewhere). */
   comments: number,
   github?: TaskGithub,
+  /** Open tasks it waits for; absent when nothing holds it up. */
+  blockers?: number,
+  /** Absent without subtasks. */
+  progress?: TaskProgress,
+  /** The task this one is a subtask of. */
+  parent?: Id<"tasks">,
 };
 
 /** A task chip under a message. Tasks the reader can't see show as "Private task". */
 export type TaskLink = { task: Id<"tasks">, created: boolean, private: boolean, key?: string, title?: string, statusName?: string, category?: StatusCategory, assignees: Array<Id<"_users">>, };
+
+/** How many of a task's subtasks are closed. Archived ones don't count. */
+export type TaskProgress = { done: number, total: number, };
 
 export type Thread = { root: MessageView, replies: Array<MessageView>, };
 

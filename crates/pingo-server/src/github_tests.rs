@@ -841,6 +841,27 @@ async fn merge(f: &Fixture, number: u32, branch: &str, sha: &str) {
 }
 
 #[tokio::test]
+async fn a_merge_unblocks_what_waited_for_it() {
+    let f = fixture().await;
+    configure(&f).await;
+    let (_, ids) = board_with_review(&f).await;
+    connect(&f).await;
+    let ann = f.t.as_user(f.ann);
+    ann.mutation::<tasks::depend>((ids[1], ids[0], true))
+        .await
+        .unwrap();
+    // A pull request moves a blocked task all the same: the block is shown, not enforced.
+    deliver(&f, "pull_request", pr(open_pr(2, "tea-2", "y"), 7)).await;
+    let d = detail(&f, ids[1]).await;
+    assert_eq!(
+        (d.status_name.as_str(), d.card.blockers),
+        ("In review", Some(1))
+    );
+    merge(&f, 1, "tea-1", "c1").await;
+    assert_eq!(detail(&f, ids[1]).await.card.blockers, None);
+}
+
+#[tokio::test]
 async fn merged_prs_follow_branches_and_deployments_into_environments() {
     let f = fixture().await;
     let fake = configure(&f).await;

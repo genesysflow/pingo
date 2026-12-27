@@ -17,8 +17,8 @@
   } = $props();
   // The count always included task comments, so the list does too. Servers without work have no notices.
   const items = useQuery(api.inbox.list, () => ({ includeWork: true })),
-    notices = useQuery(api.notices.list, () => (hasWork() ? {} : 'skip')),
-    feedCount = useQuery(api.inbox.feedCount, () => (hasWork() ? {} : 'skip')),
+    notices = useQuery(api.notices.list, () => (hasWork() ? { includeUnblocked: true } : 'skip')),
+    feedCount = useQuery(api.inbox.feedCount, () => (hasWork() ? { includeUnblocked: true } : 'skip')),
     messageCount = useQuery(api.inbox.count, () => (hasWork() ? 'skip' : {})),
     done = useMutation(api.inbox.markDone),
     allDone = useMutation(api.inbox.markAllDone),
@@ -61,7 +61,12 @@
     (e.notice ? noticeDone({ notice: e.notice._id }) : done({ item: e.item!._id })).catch(
       (err) => (error = errorMessage(err)),
     );
-  const noticeLabel = { assigned: 'Assigned to you', dueSoon: 'Due soon', mentionedInPage: 'Page mention' };
+  const noticeLabel = {
+    assigned: 'Assigned to you',
+    dueSoon: 'Due soon',
+    mentionedInPage: 'Page mention',
+    unblocked: 'Unblocked',
+  };
   const dueText = (due?: number) =>
     due
       ? new Date(due).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
@@ -134,6 +139,8 @@
               {:else if n.kind === 'dueSoon'}<strong>{n.task?.key}</strong>
                 {n.task?.title} is due
                 {dueText(n.due)}
+              {:else if n.kind === 'unblocked'}<strong>{n.task?.key}</strong>
+                {n.task?.title} is no longer blocked
               {:else}<strong>{n.actor?.name ?? 'Someone'}</strong> mentioned you in
                 <strong>{n.page?.icon ?? '📄'} {n.page?.title || 'Untitled'}</strong>{/if}
             </p>

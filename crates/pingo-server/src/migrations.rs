@@ -2,6 +2,7 @@
 //! (`RXFERRIX_MIGRATE`, set by default in `main`).
 use crate::model::{Perm, Role};
 use crate::pages::Page;
+use crate::tasks::{self, Task};
 use rxferrix::prelude::*;
 use serde_json::Value;
 
@@ -33,6 +34,23 @@ pub async fn page_task(_ctx: &MutationCtx, doc: Value) -> Result<Option<Value>> 
 
 fn no_task(doc: &Value) -> Option<Value> {
     doc.get("task").is_none().then(|| json!({ "task": null }))
+}
+
+/// Subtasks could be made before cards showed their count, and it's otherwise only kept up as they change.
+#[migration(table = Task, name = "0003_task_progress")]
+pub async fn task_progress(ctx: &MutationCtx, doc: Value) -> Result<Option<Value>> {
+    if doc.get("progress").is_some_and(|p| !p.is_null()) {
+        return Ok(None);
+    }
+    let Some(id) = doc
+        .get("_id")
+        .and_then(Value::as_str)
+        .and_then(|id| id.parse().ok())
+    else {
+        return Ok(None);
+    };
+    let progress = tasks::count_progress(&ctx.db, id).await?;
+    Ok(progress.map(|p| json!({ "progress": p })))
 }
 
 #[cfg(test)]
