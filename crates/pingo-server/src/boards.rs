@@ -548,7 +548,14 @@ pub async fn removeColumn(ctx: &MutationCtx, status: Id<TaskStatus>) -> Result<(
         ));
     }
     for t in archived {
-        ctx.db.patch(t.id, json!({ "status": fallback.id })).await?;
+        // `doneAt` follows the column, or a task restored later would sit in an open one and count as done.
+        let done_at = fallback
+            .category
+            .closed()
+            .then(|| t.done_at.unwrap_or_else(|| ctx.now()));
+        ctx.db
+            .patch(t.id, json!({ "status": fallback.id, "doneAt": done_at }))
+            .await?;
     }
     if b.intake == Some(status) {
         let intake = rest

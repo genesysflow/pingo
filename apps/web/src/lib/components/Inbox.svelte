@@ -18,7 +18,7 @@
   // The count always included task comments, so the list does too. Servers without work have no notices.
   const items = useQuery(api.inbox.list, () => ({ includeWork: true })),
     notices = useQuery(api.notices.list, () => (hasWork() ? { includeUnblocked: true } : 'skip')),
-    feedCount = useQuery(api.inbox.feedCount, () => (hasWork() ? {} : 'skip')),
+    feedCount = useQuery(api.inbox.feedCount, () => (hasWork() ? { includeUnblocked: true } : 'skip')),
     messageCount = useQuery(api.inbox.count, () => (hasWork() ? 'skip' : {})),
     done = useMutation(api.inbox.markDone),
     allDone = useMutation(api.inbox.markAllDone),

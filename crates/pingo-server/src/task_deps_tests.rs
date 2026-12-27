@@ -287,6 +287,12 @@ async fn assignees_hear_when_the_last_blocker_closes() {
             .await
             .unwrap();
     assert!(old.iter().all(|n| n.kind != NoticeKind::Unblocked));
+    // Nor does their badge count it: it always matches their list.
+    let bob = w.f.t.as_user(w.f.bob);
+    let badge = bob.query::<inbox::feedCount>((None,)).await.unwrap();
+    assert_eq!(badge, old.len() as u64);
+    let badge = bob.query::<inbox::feedCount>((Some(true),)).await.unwrap();
+    assert_eq!(badge, old.len() as u64 + 1);
     // Blocked again before Bob looked: the news no longer holds.
     w.move_to(review, TODO).await;
     assert_eq!(w.unblocked().await, 0);
@@ -335,4 +341,41 @@ async fn parents_count_their_subtasks() {
     assert_eq!(w.progress(launch).await, None);
     ann.mutation::<tasks::restore>((video,)).await.unwrap();
     assert_eq!(w.progress(launch).await, Some((0, 1)));
+}
+
+#[tokio::test]
+async fn a_task_restored_after_its_done_column_went_blocks_again() {
+    let w = Work::new().await;
+    let (ship, build) = (w.task("Ship").await, w.task("Build").await);
+    w.depend(ship, build, true).await.unwrap();
+    let ann = w.f.t.as_user(w.f.ann);
+    w.move_to(build, DONE).await;
+    ann.mutation::<tasks::archive>((build,)).await.unwrap();
+    // Its column goes, so it comes back to the intake: open work again.
+    ann.mutation::<boards::removeColumn>((w.b.columns[DONE].id,))
+        .await
+        .unwrap();
+    ann.mutation::<tasks::restore>((build,)).await.unwrap();
+    assert_eq!(w.get(w.f.ann, build).await.card.done_at, None);
+    assert_eq!(w.blockers(ship).await, Some(1));
+}
+
+/// Tasks stored before dependencies have neither key; the server refuses to start on a row it can't read.
+#[tokio::test]
+async fn tasks_from_before_dependencies_still_load() {
+    let w = Work::new().await;
+    let id = w.task("Old").await;
+    let mut old = json!({
+        "space": w.f.space, "board": w.b.board.id, "number": 1, "title": "Old",
+        "status": w.b.columns[TODO].id, "rank": "a0", "doneAt": null, "parent": null, "priority": "none",
+        "due": null, "labels": [], "assignees": [], "createdBy": w.f.ann, "sourceMessage": null,
+        "discussion": null, "archived": false, "page": null, "github": null
+    });
+    let t: Task = serde_json::from_value(old.clone()).unwrap();
+    assert!(t.blockers.is_none() && t.progress.is_none());
+    old["parent"] = json!(id);
+    assert_eq!(
+        serde_json::from_value::<Task>(old).unwrap().parent,
+        Some(id)
+    );
 }

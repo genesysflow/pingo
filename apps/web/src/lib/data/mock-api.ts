@@ -119,7 +119,7 @@ export const api = {
     markDone: m<{ item: string }>('inbox:markDone'),
     markRead: m<{ messages: string[] }>('inbox:markRead'),
     markAllDone: m<Empty>('inbox:markAllDone'),
-    feedCount: q<Empty, number>('inbox:feedCount'),
+    feedCount: q<{ includeUnblocked?: boolean }, number>('inbox:feedCount'),
   },
   notices: {
     list: q<{ includeDone?: boolean; includeUnblocked?: boolean }, NoticeView[]>('notices:list'),

@@ -293,13 +293,25 @@ pub async fn list(
 }
 
 /// Pending notices, for the badge. Counts rows, so one the caller can no longer read still counts until
-/// it's marked done; the list hides it.
-pub async fn pending_count(db: &QueryDb, user: Id<User>) -> Result<u64> {
-    Ok(db
+/// it's marked done; the list hides it. Without `unblocked`, as an older app asks, those are left out.
+pub async fn pending_count(db: &QueryDb, user: Id<User>, unblocked: bool) -> Result<u64> {
+    let all = db
         .aggregate(Notice::pending_notices)
         .get(|q| q.eq(Notice::user, user).eq(Notice::done, false))
         .await?
-        .count)
+        .count;
+    if unblocked {
+        return Ok(all);
+    }
+    let hidden = db
+        .query::<Notice>()
+        .with_index(Notice::by_user_done, |q| {
+            q.eq(Notice::user, user).eq(Notice::done, false)
+        })
+        .filter(|n| n.kind == NoticeKind::Unblocked)
+        .take(500)
+        .await?;
+    Ok(all.saturating_sub(hidden.len() as u64))
 }
 
 /// Marks one of the caller's notices done (or not done again, for undo).

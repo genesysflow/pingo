@@ -59,7 +59,7 @@ async fn assign(f: &Fixture, task: Id<tasks::Task>, who: Id<User>, on: bool) {
 }
 async fn badge(f: &Fixture, who: Id<User>) -> u64 {
     f.t.as_user(who)
-        .query::<inbox::feedCount>(())
+        .query::<inbox::feedCount>((Some(true),))
         .await
         .unwrap()
 }

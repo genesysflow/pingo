@@ -137,12 +137,13 @@ pub async fn count(ctx: &QueryCtx) -> Result<u64> {
         .count)
 }
 /// The Catch up badge for clients that show notices: pending mentions plus pending notices. `count` stays
-/// mentions-only for older apps.
+/// mentions-only for older apps. `includeUnblocked` as in `notices.list`, so the badge counts what the list shows.
 #[query]
 #[allow(non_snake_case)]
-pub async fn feedCount(ctx: &QueryCtx) -> Result<u64> {
+pub async fn feedCount(ctx: &QueryCtx, include_unblocked: Option<bool>) -> Result<u64> {
     let user = ctx.auth.require_user()?;
-    Ok(count(ctx).await? + crate::notices::pending_count(&ctx.db, user).await?)
+    let unblocked = include_unblocked.unwrap_or(false);
+    Ok(count(ctx).await? + crate::notices::pending_count(&ctx.db, user, unblocked).await?)
 }
 #[mutation]
 #[allow(non_snake_case)]

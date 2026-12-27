@@ -103,9 +103,9 @@ export const api = {
     count: makeFunctionReference<"query", Record<string, never>, number>("query", "inbox:count"),
     /**
      * The Catch up badge for clients that show notices: pending mentions plus pending notices. `count` stays
-     * mentions-only for older apps.
+     * mentions-only for older apps. `includeUnblocked` as in `notices.list`, so the badge counts what the list shows.
      */
-    feedCount: makeFunctionReference<"query", Record<string, never>, number>("query", "inbox:feedCount"),
+    feedCount: makeFunctionReference<"query", { includeUnblocked?: boolean | null, }, number>("query", "inbox:feedCount"),
     /** `includeWork`: also task comments. Older apps don't pass it, and couldn't open a discussion room. */
     list: makeFunctionReference<"query", { includeDone?: boolean | null, includeWork?: boolean | null, }, Array<InboxItem>>("query", "inbox:list"),
     markAllDone: makeFunctionReference<"mutation", Record<string, never>, null>("mutation", "inbox:markAllDone"),
