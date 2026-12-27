@@ -246,7 +246,10 @@ pub struct Created {
     pub key: String,
 }
 
-const COLUMN_TAKE: usize = 200;
+/// Cards a column query returns unless asked for more, and the most it ever does: the board asks for more as
+/// someone scrolls, so an update normally resends a short column.
+const COLUMN_TAKE: u32 = 200;
+const COLUMN_MAX: u32 = 1000;
 const MAX_LABELS: usize = 10;
 const MAX_ASSIGNEES: usize = 10;
 /// Tasks one task may wait for, and tasks that may wait for it: closing a task updates each of the latter.
@@ -681,13 +684,16 @@ async fn waits_for(db: &QueryDb, from: Id<Task>, to: Id<Task>) -> Result<bool> {
     Ok(false)
 }
 
-/// The board's column for one open subscription: up to 200 cards in rank order, plus the full count.
+/// The board's column for one open subscription: up to `limit` cards (200, at most 1000) in rank order, plus the
+/// full count.
 #[query]
 pub async fn column(
     ctx: &QueryCtx,
     board: Id<Board>,
     status: Id<TaskStatus>,
+    limit: Option<u32>,
 ) -> Result<ColumnCards> {
+    let limit = limit.unwrap_or(COLUMN_TAKE).clamp(1, COLUMN_MAX);
     let user = ctx.auth.require_user()?;
     let (b, _) = require_board(&ctx.db, board, user, Perm::VIEW).await?;
     let prefix = prefix(&ctx.db, b.space).await?;
@@ -699,7 +705,7 @@ pub async fn column(
                 .eq(Task::archived, false)
                 .eq(Task::status, status)
         })
-        .take(COLUMN_TAKE)
+        .take(limit as usize)
         .await?;
     let mut cards = Vec::with_capacity(rows.len());
     for t in &rows {

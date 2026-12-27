@@ -207,8 +207,11 @@ export const api = {
      * ids that don't exist are left out. At most 200.
      */
     chips: makeFunctionReference<"query", { tasks: Array<Id<"tasks">>, }, Array<TaskLink>>("query", "tasks:chips"),
-    /** The board's column for one open subscription: up to 200 cards in rank order, plus the full count. */
-    column: makeFunctionReference<"query", { board: Id<"boards">, status: Id<"task_statuses">, }, ColumnCards>("query", "tasks:column"),
+    /**
+     * The board's column for one open subscription: up to `limit` cards (200, at most 1000) in rank order, plus the
+     * full count.
+     */
+    column: makeFunctionReference<"query", { board: Id<"boards">, status: Id<"task_statuses">, limit?: number | null, }, ColumnCards>("query", "tasks:column"),
     create: makeFunctionReference<"mutation", { board: Id<"boards">, title: string, status?: Id<"task_statuses"> | null, assignees?: Array<Id<"_users">> | null, priority?: Priority | null, due?: number | null, labels?: Array<string> | null, parent?: Id<"tasks"> | null, sourceMessage?: Id<"messages"> | null, }, Created>("mutation", "tasks:create"),
     /**
      * Makes `task` wait for `blocker` (`on`), or not any more. Both are in one space, and no chain of

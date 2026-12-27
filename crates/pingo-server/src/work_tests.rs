@@ -32,7 +32,7 @@ async fn task(f: &Fixture, who: Id<User>, b: &BoardInfo, title: &str) -> tasks::
 }
 async fn column(f: &Fixture, who: Id<User>, b: &BoardInfo, i: usize) -> tasks::ColumnCards {
     f.t.as_user(who)
-        .query::<tasks::column>((b.board.id, b.columns[i].id))
+        .query::<tasks::column>((b.board.id, b.columns[i].id, None))
         .await
         .unwrap()
 }
@@ -83,7 +83,7 @@ async fn boards_start_with_three_columns_and_keys_count_per_space() {
     // Eve isn't in the space.
     let err =
         f.t.as_user(f.eve)
-            .query::<tasks::column>((b.board.id, b.columns[0].id))
+            .query::<tasks::column>((b.board.id, b.columns[0].id, None))
             .await;
     assert_eq!(code(err.unwrap_err()), "forbidden");
     let err =
@@ -284,7 +284,7 @@ async fn boards_in_private_rooms_are_private() {
             .await
             .map(|_| ()),
         f.t.as_user(f.bob)
-            .query::<tasks::column>((b.board.id, b.columns[0].id))
+            .query::<tasks::column>((b.board.id, b.columns[0].id, None))
             .await
             .map(|_| ()),
     ] {

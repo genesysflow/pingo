@@ -118,7 +118,7 @@ async fn a_task_is_blocked_until_everything_it_waits_for_closes() {
     let column =
         w.f.t
             .as_user(w.f.bob)
-            .query::<tasks::column>((w.b.board.id, w.b.columns[TODO].id))
+            .query::<tasks::column>((w.b.board.id, w.b.columns[TODO].id, None))
             .await
             .unwrap();
     assert_eq!(column.cards[0].blockers, Some(2));
@@ -378,4 +378,24 @@ async fn tasks_from_before_dependencies_still_load() {
         serde_json::from_value::<Task>(old).unwrap().parent,
         Some(id)
     );
+}
+
+#[tokio::test]
+async fn a_long_column_gives_more_cards_when_asked() {
+    let w = Work::new().await;
+    for i in 0..5 {
+        w.task(&format!("T{i}")).await;
+    }
+    let ann = w.f.t.as_user(w.f.ann);
+    let column = async |limit| {
+        let c = ann
+            .query::<tasks::column>((w.b.board.id, w.b.columns[TODO].id, limit))
+            .await
+            .unwrap();
+        (c.cards.len(), c.count)
+    };
+    assert_eq!(column(Some(2)).await, (2, 5));
+    assert_eq!(column(Some(4)).await, (4, 5));
+    assert_eq!(column(None).await, (5, 5));
+    assert_eq!(column(Some(0)).await, (1, 5));
 }

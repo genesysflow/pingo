@@ -87,7 +87,7 @@ GithubStatus   { configured /* the operator set up the GitHub App */, installUrl
                  returned: boolean, envs: EnvRule[], canManage }
 InstallChoice  { installation: number, account }
 BoardGithubView { auto, review?: Id<"task_statuses">, done?: Id<"task_statuses">, connected, canManage }
-ColumnCards    { status, cards: TaskCard[] /* ≤ 200, rank order */, count /* all open cards in the column */ }
+ColumnCards    { status, cards: TaskCard[] /* up to `limit`, rank order */, count /* all open cards in the column */ }
 TaskDetail     { ...TaskCard, space, boardName, boardIcon, boardRoom?, statusName, category, createdBy, createdAt,
                  sourceMessage?, archived, canEdit, discussion?: Id<"rooms">, page?: Id<"pages"> /* description */,
                  events: { actor? /* absent: GitHub did it */, kind, detail, at }[] /* newest 20; GitHub adds kinds
@@ -163,7 +163,7 @@ TaskHit        { ...TaskCard, space, boardName, boardIcon, statusName, category 
 | boards | `addColumn` | mutation | `board, name, category?` | `Id<"task_statuses">` (creator or MANAGE_WORK; default `doing`; placed before the first closed column; ≤ 20) |
 | boards | `updateColumn` | mutation | `status, name?, category?, before?, after?` | – (creator or MANAGE_WORK; can't switch between open and closed) |
 | boards | `removeColumn` | mutation | `status` | – (creator or MANAGE_WORK; `not_empty` unless empty, keeps ≥ 1 column; archived tasks move to the intake) |
-| tasks | `column` | query | `board, status` | `ColumnCards` (subscribe once per column) |
+| tasks | `column` | query | `board, status, limit?` | `ColumnCards` (subscribe once per column; `limit` cards, 200 by default and at most 1000. Older servers ignore `limit`) |
 | tasks | `get` | query | `task` | `TaskDetail` |
 | tasks | `chips` | query | `tasks: Id<"tasks">[]` | `TaskLink[]` (one subscription for every task chip on a page; unreadable tasks come back `private`; missing ids are left out; ≤ 200) |
 | tasks | `find` | query | `space, number` | `Id<"tasks"> \| null` (resolves `FW-12` links; null if unreadable) |
