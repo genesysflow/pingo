@@ -1,5 +1,7 @@
 <script lang="ts">
   import {
+    Ban,
+    ListTree,
     CalendarDays,
     Hash,
     Video,
@@ -164,6 +166,8 @@
     task: SquareCheckBig,
     notes: NotebookPen,
     list: List,
+    blocked: Ban,
+    subtasks: ListTree,
     pr: GitPullRequest,
     merge: GitMerge,
     copy: Copy,

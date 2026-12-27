@@ -21,7 +21,7 @@
   import ColumnFeed from './ColumnFeed.svelte';
   import TaskList from './TaskList.svelte';
   import ViewBar from './ViewBar.svelte';
-  import { defaultView, filtering, matches, type ViewState } from './views';
+  import { defaultView, filtering, matches, overdue, shortDate, type ViewState } from './views';
   import { workIcons } from './icons';
   import { workNav, workUi } from './ui.svelte';
 
@@ -86,6 +86,18 @@
         .sort(byRank),
     }));
   });
+  /** Card id → key, so a subtask can name its parent when that's on this board. */
+  const keys = $derived(
+    new Map(
+      Object.values(feeds).flatMap((f) => (f?.cards ?? []).map((t): [string, string] => [t._id, t.key])),
+    ),
+  );
+  const isClosed = (c?: { category: string }) => c?.category === 'done' || c?.category === 'canceled';
+  /** Moving a blocked task on is allowed, but said out loud. */
+  const stillBlocked = (t: TaskCard, to?: { category: string }) =>
+    t.blockers && to?.category !== 'todo' && to?.category !== 'canceled'
+      ? `, still waiting for ${t.blockers} open task${t.blockers === 1 ? '' : 's'}`
+      : '';
   $effect(() => {
     for (const [card, o] of Object.entries(moves)) {
       const settled = Object.values(feeds).some((f) =>
@@ -206,8 +218,11 @@
     if (t.status === columns[c]._id && t.rank > (before ?? '') && (after === undefined || t.rank < after))
       return;
     const was = { status: t.status, rank: t.rank };
-    say(t.status === columns[c]._id ? `Moved ${t.key}` : `Moved ${t.key} to ${columns[c].name}`, () =>
-      putBack(t, was.status, was.rank),
+    say(
+      t.status === columns[c]._id
+        ? `Moved ${t.key}`
+        : `Moved ${t.key} to ${columns[c].name}${stillBlocked(t, columns[c])}`,
+      () => putBack(t, was.status, was.rank),
     );
     send(t, columns[c]._id, before, after);
   }
@@ -471,7 +486,7 @@
         setStatus={(t, status) => {
           const col = columns.find((c) => c._id === status);
           if (!col || t.status === status) return;
-          say(`Moved ${t.key} to ${col.name}`, () => putBack(t, t.status, t.rank));
+          say(`Moved ${t.key} to ${col.name}${stillBlocked(t, col)}`, () => putBack(t, t.status, t.rank));
           moveTask({ task: t._id, status }).catch((e) => say(errorMessage(e)));
         }}
       />{:else}
@@ -520,7 +535,6 @@
             </h2>
             <div class="work-cards" bind:this={bodies[c]}>
               {#each col.cards.filter((x) => x._id !== drag?.card._id) as card, i (card._id)}
-                {@const who = person(card.assignees[0])}
                 <div
                   data-id={card._id}
                   role="button"
@@ -537,6 +551,14 @@
                   <p>{card.title}</p>
                   <footer>
                     <span class="key">{card.key}</span>
+                    {#if card.parent && keys.has(card.parent)}<span class="key" title="Subtask"
+                        >↳ {keys.get(card.parent)}</span
+                      >{/if}
+                    {#if card.blockers && !isClosed(col)}<span
+                        class="badge blocked"
+                        title={`Waiting for ${card.blockers} open task${card.blockers === 1 ? '' : 's'}`}
+                        ><Icon name="blocked" size={12} />Blocked</span
+                      >{/if}
                     {#if card.priority === 'high' || card.priority === 'urgent' || card.priority === 'medium'}<span
                         class="prio"
                         class:high={card.priority !== 'medium'}
@@ -544,6 +566,17 @@
                       >{/if}
                     {#each card.labels.slice(0, 2) as label}<span class="tag">#{label}</span>{/each}
                     <span class="spacer"></span>
+                    {#if card.due !== undefined && !isClosed(col)}<span
+                        class="badge"
+                        class:late={overdue(card.due, false)}
+                        title={overdue(card.due, false) ? 'Overdue' : 'Due'}
+                        ><Icon name="calendar" size={12} />{shortDate(card.due)}</span
+                      >{/if}
+                    {#if card.progress}<span
+                        class="badge"
+                        title={`${card.progress.done} of ${card.progress.total} subtasks done`}
+                        ><Icon name="subtasks" size={12} />{card.progress.done}/{card.progress.total}</span
+                      >{/if}
                     {#if card.github}{@const g = card.github}<span
                         class="gh {g.state}"
                         title={`${g.prs} pull request${g.prs === 1 ? '' : 's'}, ${g.state}${g.env ? `, in ${g.env}` : ''}`}
@@ -555,7 +588,15 @@
                     {#if card.comments}<span class="comments" title={`${card.comments} comments`}
                         ><Icon name="thread" size={12} />{card.comments}</span
                       >{/if}
-                    {#if who}<Avatar name={who.name} color={who.color} size={20} />{/if}
+                    {#if card.assignees.length}<span class="people"
+                        >{#each card.assignees.slice(0, 3) as user (user)}{@const who =
+                            person(user)}{#if who}<Avatar
+                              name={who.name}
+                              color={who.color}
+                              size={20}
+                            />{/if}{/each}{#if card.assignees.length > 3}+{card.assignees.length -
+                            3}{/if}</span
+                      >{/if}
                   </footer>
                 </div>
               {/each}
@@ -978,12 +1019,25 @@
   .gh.merged {
     color: #8250df;
   }
-  .comments {
+  .comments,
+  .badge {
     display: inline-flex;
     align-items: center;
     gap: 3px;
     font-size: 11.5px;
     color: var(--faint);
+    white-space: nowrap;
+  }
+  .badge.blocked {
+    color: var(--warn);
+  }
+  .badge.late {
+    color: var(--danger);
+  }
+  .people {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
   }
   .spacer {
     flex: 1;

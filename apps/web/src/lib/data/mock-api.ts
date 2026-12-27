@@ -122,7 +122,7 @@ export const api = {
     feedCount: q<Empty, number>('inbox:feedCount'),
   },
   notices: {
-    list: q<{ includeDone?: boolean }, NoticeView[]>('notices:list'),
+    list: q<{ includeDone?: boolean; includeUnblocked?: boolean }, NoticeView[]>('notices:list'),
     done: m<{ notice: string; done?: boolean }, null>('notices:done'),
     doneAll: m<Empty, null>('notices:doneAll'),
   },
@@ -202,6 +202,7 @@ export const api = {
       null
     >('tasks:moveMany'),
     assign: m<{ task: string; user: string; on: boolean }, null>('tasks:assign'),
+    depend: m<{ task: string; blocker: string; on: boolean }, null>('tasks:depend'),
     archive: m<{ task: string }, null>('tasks:archive'),
     restore: m<{ task: string }, null>('tasks:restore'),
     discussion: m<{ task: string }, string>('tasks:discussion'),
