@@ -32,6 +32,7 @@ pub enum NoticeKind {
 #[index(by_user_task = [user, task])]
 #[index(by_user_page = [user, page])]
 #[aggregate(pending_notices, group = [user, done])]
+#[aggregate(pending_notices_of_kind, group = [user, done, kind])]
 pub struct Notice {
     pub user: Id<User>,
     pub kind: NoticeKind,
@@ -211,6 +212,7 @@ pub async fn list(
     include_unblocked: Option<bool>,
 ) -> Result<Vec<NoticeView>> {
     let user = ctx.auth.require_user()?;
+    let unblocked = include_unblocked.unwrap_or(false);
     let mut rows = Vec::new();
     for done in [false, true] {
         if done && !include_done.unwrap_or(false) {
@@ -223,11 +225,12 @@ pub async fn list(
                     q.eq(Notice::user, user).eq(Notice::done, done)
                 })
                 .order(Order::Desc)
+                // Before `take`, so items an older app can't show don't push out ones it can.
+                .filter(move |n| unblocked || n.kind != NoticeKind::Unblocked)
                 .take(LIST_MAX)
                 .await?,
         );
     }
-    rows.retain(|n| n.kind != NoticeKind::Unblocked || include_unblocked.unwrap_or(false));
     rows.sort_by(|a, b| b.at.total_cmp(&a.at));
     rows.truncate(LIST_MAX);
     let mut readable = pages::Readable::default();
@@ -304,14 +307,15 @@ pub async fn pending_count(db: &QueryDb, user: Id<User>, unblocked: bool) -> Res
         return Ok(all);
     }
     let hidden = db
-        .query::<Notice>()
-        .with_index(Notice::by_user_done, |q| {
-            q.eq(Notice::user, user).eq(Notice::done, false)
+        .aggregate(Notice::pending_notices_of_kind)
+        .get(|q| {
+            q.eq(Notice::user, user)
+                .eq(Notice::done, false)
+                .eq(Notice::kind, NoticeKind::Unblocked)
         })
-        .filter(|n| n.kind == NoticeKind::Unblocked)
-        .take(500)
-        .await?;
-    Ok(all.saturating_sub(hidden.len() as u64))
+        .await?
+        .count;
+    Ok(all.saturating_sub(hidden))
 }
 
 /// Marks one of the caller's notices done (or not done again, for undo).

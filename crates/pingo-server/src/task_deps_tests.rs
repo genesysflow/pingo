@@ -399,3 +399,100 @@ async fn a_long_column_gives_more_cards_when_asked() {
     assert_eq!(column(None).await, (5, 5));
     assert_eq!(column(Some(0)).await, (1, 5));
 }
+
+/// Creates `n` tasks, letting the rate limit's window pass as often as needed.
+async fn many(w: &Work, n: usize, parent: Option<Id<Task>>) -> Vec<Id<Task>> {
+    let mut out = Vec::new();
+    for i in 0..n {
+        if i % 50 == 0 {
+            w.f.t
+                .advance_time(std::time::Duration::from_secs(120))
+                .await
+                .unwrap();
+        }
+        out.push(w.add(&w.b, &format!("T{i}"), parent).await);
+    }
+    out
+}
+
+#[tokio::test]
+async fn unblocked_notices_never_push_out_what_an_older_app_can_show() {
+    let w = Work::new().await;
+    let ann = w.f.t.as_user(w.f.ann);
+    let bob = w.f.t.as_user(w.f.bob);
+    // More than one list's worth of tasks for Bob, 30 behind each blocker.
+    let tasks = many(&w, 105, None).await;
+    let blockers = many(&w, 4, None).await;
+    for (i, t) in tasks.iter().enumerate() {
+        ann.mutation::<tasks::assign>((*t, w.f.bob, true))
+            .await
+            .unwrap();
+        w.depend(*t, blockers[i / 30], true).await.unwrap();
+    }
+    while bob.query::<inbox::feedCount>((None,)).await.unwrap() > 0 {
+        bob.mutation::<notices::doneAll>(()).await.unwrap();
+    }
+    ann.mutation::<tasks::assign>((blockers[0], w.f.bob, true))
+        .await
+        .unwrap();
+    for b in blockers {
+        w.move_to(b, DONE).await;
+    }
+    let badge = async |unblocked| bob.query::<inbox::feedCount>((unblocked,)).await.unwrap();
+    assert_eq!((badge(Some(true)).await, badge(None).await), (106, 1));
+    let old = bob.query::<notices::list>((None, None)).await.unwrap();
+    assert_eq!(
+        old.iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [NoticeKind::Assigned]
+    );
+}
+
+#[tokio::test]
+async fn unblocked_news_goes_when_it_no_longer_concerns_someone() {
+    let w = Work::new().await;
+    let ann = w.f.t.as_user(w.f.ann);
+    let (ship, build) = (w.task("Ship").await, w.task("Build").await);
+    let assign = async |on| {
+        ann.mutation::<tasks::assign>((ship, w.f.bob, on))
+            .await
+            .unwrap()
+    };
+    assign(true).await;
+    w.depend(ship, build, true).await.unwrap();
+    w.move_to(build, DONE).await;
+    assert_eq!(w.unblocked().await, 1);
+    assign(false).await;
+    assert_eq!(w.unblocked().await, 0, "not Bob's any more");
+
+    assign(true).await;
+    // Closed together, in either order: there's nothing left to start.
+    for both in [vec![build, ship], vec![ship, build]] {
+        let to = |column: usize| (both.clone(), Some(w.b.columns[column].id), None, None, None);
+        ann.mutation::<tasks::moveMany>(to(TODO)).await.unwrap();
+        ann.mutation::<tasks::moveMany>(to(DONE)).await.unwrap();
+        assert_eq!(w.unblocked().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn restoring_a_subtask_keeps_to_the_limit() {
+    let w = Work::new().await;
+    let ann = w.f.t.as_user(w.f.ann);
+    let parent = w.task("Parent").await;
+    let subtasks = many(&w, 100, Some(parent)).await;
+    ann.mutation::<tasks::archive>((subtasks[0],))
+        .await
+        .unwrap();
+    let extra = w.add(&w.b, "Extra", Some(parent)).await;
+    assert!(
+        ann.mutation::<tasks::restore>((subtasks[0],))
+            .await
+            .is_err()
+    );
+    assert_eq!(w.progress(parent).await, Some((0, 100)));
+    ann.mutation::<tasks::archive>((extra,)).await.unwrap();
+    ann.mutation::<tasks::restore>((subtasks[0],))
+        .await
+        .unwrap();
+    assert_eq!(w.progress(parent).await, Some((0, 100)));
+}

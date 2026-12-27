@@ -569,6 +569,13 @@ async fn sync_related(ctx: &MutationCtx, t: &Doc<Task>, actor: Option<Id<User>>)
     if let Some(parent) = t.parent {
         sync_progress(ctx, parent).await?;
     }
+    // Finished or put away, it no longer matters that it can start. This also covers a bulk move that closes
+    // a task right after its last blocker.
+    if let Some(now) = ctx.db.get(t.id).await?.filter(|t| !is_open(t)) {
+        for user in &now.assignees {
+            notices::withdraw(ctx, *user, NoticeKind::Unblocked, Subject::Task(t.id)).await?;
+        }
+    }
     Ok(())
 }
 
@@ -1317,7 +1324,9 @@ async fn set_assignee(
             let rest: Vec<_> = t.assignees.iter().copied().filter(|u| *u != user).collect();
             ctx.db.patch(task, json!({ "assignees": rest })).await?;
             log(ctx, task, me, "unassigned", user.to_string()).await?;
-            notices::withdraw(ctx, user, NoticeKind::Assigned, Subject::Task(task)).await?;
+            for kind in [NoticeKind::Assigned, NoticeKind::Unblocked] {
+                notices::withdraw(ctx, user, kind, Subject::Task(task)).await?;
+            }
         }
         _ => {}
     }
@@ -1422,6 +1431,15 @@ async fn set_archived(ctx: &MutationCtx, task: Id<Task>, archived: bool) -> Resu
     let (t, _, _) = require_task(&ctx.db, task, user, Perm::EDIT_WORK).await?;
     if t.archived == archived {
         return Ok(());
+    }
+    if !archived
+        && let Some(parent) = t.parent
+        && children(&ctx.db, parent).await?.len() >= MAX_SUBTASKS
+    {
+        return Err(user_error(
+            "too_large",
+            "Its parent already has 100 subtasks",
+        ));
     }
     let status = boards::column(&ctx.db, t.status).await?;
     // Back at the edge of its column, so it doesn't collide with a rank taken meanwhile.
